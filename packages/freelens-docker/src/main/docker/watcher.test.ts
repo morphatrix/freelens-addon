@@ -248,6 +248,62 @@ describe("HostWatcher", () => {
     w.stop();
   });
 
+  it("a stats request that never settles is aborted after 15 s and frees the host", async () => {
+    const containers = Array.from({ length: 20 }, (_, i) => info(`c${i}`, "running"));
+    const a = fake({ containers });
+    const sample = {
+      cpu_stats: { cpu_usage: { total_usage: 200 }, system_cpu_usage: 2000, online_cpus: 1 },
+      precpu_stats: { cpu_usage: { total_usage: 100 }, system_cpu_usage: 1000 },
+      memory_stats: { usage: 1000, limit: 4000, stats: {} },
+    };
+    let hung = true;
+    let call = 0;
+    a.stats.mockImplementation((opts: { abortSignal?: AbortSignal }) => {
+      call++;
+      if (call !== 4 || !hung) return Promise.resolve(sample);
+      hung = false;
+      return new Promise((_resolve, reject) => {
+        opts.abortSignal?.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    });
+    const { w, emit } = setup({ a });
+    w.start();
+    await vi.advanceTimersByTimeAsync(10);
+    w.select("a");
+    await vi.advanceTimersByTimeAsync(10);
+    const statsCalls = () => emit.mock.calls.filter((c) => c[0] === IPC.evStats);
+    expect(a.stats).toHaveBeenCalledTimes(20);
+    expect(statsCalls()).toEqual([]);
+    // The 5 s cycles meanwhile find the host busy.
+    await vi.advanceTimersByTimeAsync(14000);
+    expect(a.stats).toHaveBeenCalledTimes(20);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(statsCalls()[0]![2] as ContainerStats[]).toHaveLength(19);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(a.stats.mock.calls.length).toBeGreaterThanOrEqual(40);
+    expect(statsCalls().at(-1)![2] as ContainerStats[]).toHaveLength(20);
+    w.stop();
+  });
+
+  it("deselecting a host aborts its open stats requests", async () => {
+    const a = fake();
+    const signals: AbortSignal[] = [];
+    a.stats.mockImplementation((opts: { abortSignal?: AbortSignal }) => {
+      signals.push(opts.abortSignal!);
+      return new Promise(() => {});
+    });
+    const { w } = setup({ a });
+    w.start();
+    await vi.advanceTimersByTimeAsync(10);
+    w.select("a");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(signals).toHaveLength(1);
+    expect(signals[0]!.aborted).toBe(false);
+    w.select(null);
+    expect(signals[0]!.aborted).toBe(true);
+    w.stop();
+  });
+
   it("a batch stops issuing requests once its host is deselected", async () => {
     const containers = Array.from({ length: 12 }, (_, i) => info(`c${i}`, "running"));
     const a = fake({ containers });

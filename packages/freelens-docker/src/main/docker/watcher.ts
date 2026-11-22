@@ -63,6 +63,8 @@ export class HostWatcher {
   private statsTimer?: ReturnType<typeof setInterval>;
   /** The stats batch open per host; a host gets no new batch until its last one has settled. */
   private readonly statsBusy = new Map<HostId, Promise<unknown>>();
+  /** One controller per stats request in flight, aborted on deselect and stop. */
+  private readonly statsAborts = new Set<AbortController>();
   private readonly timeouts = new Set<ReturnType<typeof setTimeout>>();
   private selected: HostId | null = null;
   private running = false;
@@ -85,6 +87,7 @@ export class HostWatcher {
 
   select(hostId: HostId | null): void {
     this.selected = hostId;
+    this.abortStats();
     if (this.statsTimer) clearInterval(this.statsTimer);
     this.statsTimer = undefined;
     if (!this.running || hostId === null) return;
@@ -143,6 +146,7 @@ export class HostWatcher {
     this.statsTimer = undefined;
     for (const t of this.timeouts) clearTimeout(t);
     this.timeouts.clear();
+    this.abortStats();
     this.statsBusy.clear();
     for (const r of this.runtimes.values()) this.dispose(r);
     this.runtimes.clear();
@@ -303,6 +307,26 @@ export class HostWatcher {
     }, DEBOUNCE_MS);
   }
 
+  private abortStats(): void {
+    for (const ac of this.statsAborts) ac.abort();
+    this.statsAborts.clear();
+  }
+
+  /** One stats request, aborted after the call timeout: aborting closes its SSH channel. */
+  private async statsOf(docker: DockerLike, id: string): Promise<ContainerStats> {
+    const ac = new AbortController();
+    this.statsAborts.add(ac);
+    const t = setTimeout(() => ac.abort(), CALL_TIMEOUT_MS);
+    // docker-modem passes `abortSignal` to the HTTP request; @types/dockerode does not declare it for stats.
+    const opts = { stream: false as const, abortSignal: ac.signal };
+    try {
+      return toStats(id, await docker.getContainer(id).stats(opts));
+    } finally {
+      clearTimeout(t);
+      this.statsAborts.delete(ac);
+    }
+  }
+
   private async pollStats(): Promise<void> {
     const hostId = this.selected;
     if (!this.running || hostId === null || this.statsBusy.has(hostId)) return;
@@ -313,10 +337,10 @@ export class HostWatcher {
       settleLimited(ids, STATS_CONCURRENCY, async (id) => {
         // The rest of a batch is dropped once nobody will read it.
         if (!this.running || this.selected !== hostId) throw new Error("stats no longer wanted");
-        return toStats(id, await docker.getContainer(id).stats({ stream: false }));
+        return this.statsOf(docker, id);
       }),
     );
-    // The timeout below only stops waiting; the host stays busy until every request has settled.
+    // Each request is bounded by its own timeout, so the batch always settles and frees the host.
     const settled = batch.then(
       () => undefined,
       () => undefined,
@@ -326,7 +350,7 @@ export class HostWatcher {
       if (this.statsBusy.get(hostId) === settled) this.statsBusy.delete(hostId);
     });
     try {
-      const results = await this.withTimeout(batch);
+      const results = await batch;
       if (!this.running || this.selected !== hostId) return;
       const out = results.flatMap((x) => (x.status === "fulfilled" ? [x.value] : [])) as ContainerStats[];
       this.deps.emit(IPC.evStats, hostId, out);
