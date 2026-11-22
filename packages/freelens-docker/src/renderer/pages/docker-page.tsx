@@ -7,14 +7,15 @@ import { ContainersTable } from "../components/containers-table";
 import { ExecForm, ExecPanel } from "../components/exec-terminal";
 import { HostForm } from "../components/host-form";
 import { HostList } from "../components/host-list";
+import { openDetail, openLogs } from "../detail-target";
 import { closeExecTab, openExecTab } from "../exec-tabs";
 import { errorMessage } from "../format";
 import { isHostKeyMismatch } from "../host-wizard";
 import { DockerStore } from "../store";
 
 import type { ContainerAction, ContainerSummary, HostConfig } from "../../common/types";
-import type { TabId } from "../components/container-details";
 import type { ExecChoice, ExecTabInfo, ExecTarget } from "../components/exec-terminal";
+import type { DetailTarget } from "../detail-target";
 import type { ExecTabs } from "../exec-tabs";
 import type { IpcLike } from "../store";
 
@@ -34,7 +35,7 @@ interface HostFormTarget {
 export const DockerPage = observer(({ ipc }: DockerPageProps) => {
   const [store] = useState(() => new DockerStore());
   const [hostForm, setHostForm] = useState<HostFormTarget | null>(null);
-  const [detail, setDetail] = useState<{ hostId: string; container: ContainerSummary; tab?: TabId } | null>(null);
+  const [detail, setDetail] = useState<DetailTarget | null>(null);
   const [execTarget, setExecTarget] = useState<ExecTarget | null>(null);
   const [exec, setExec] = useState<ExecTabs<ExecTabInfo>>({ tabs: [], active: null });
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
@@ -192,10 +193,10 @@ export const DockerPage = observer(({ ipc }: DockerPageProps) => {
               containers={store.visibleContainers}
               stats={store.stats.get(host.id)}
               busy={busy}
-              onOpenDetail={(c) => setDetail({ hostId: host.id, container: c })}
+              onOpenDetail={(c) => setDetail((d) => openDetail(d, host.id, c))}
               onAction={onAction}
               onExec={(c) => openExec(host.id, c)}
-              onLogs={(c) => setDetail({ hostId: host.id, container: c, tab: "logs" })}
+              onLogs={(c) => setDetail((d) => openLogs(d, host.id, c))}
             />
           )}
         </div>

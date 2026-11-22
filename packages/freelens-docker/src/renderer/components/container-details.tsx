@@ -5,7 +5,8 @@ import { IPC } from "../../common/types";
 import { errorMessage, portRows, stateColor } from "../format";
 import { LogsView } from "./logs-view";
 
-import type { ContainerDetail, ContainerSummary, HostId } from "../../common/types";
+import type { ContainerDetail, ContainerSummary } from "../../common/types";
+import type { DetailTarget, TabId } from "../detail-target";
 import type { IpcLike } from "../store";
 
 const {
@@ -25,8 +26,6 @@ const {
   Tabs,
 } = Renderer.Component;
 
-export type TabId = "summary" | "compose" | "ports" | "networks" | "storage" | "env" | "logs";
-
 const TABS: [TabId, string][] = [
   ["summary", "Résumé"],
   ["compose", "Compose"],
@@ -43,7 +42,7 @@ const MASK = "••••••";
 export interface ContainerDetailsProps {
   ipc: IpcLike;
   /** `tab`: the tab to open on, Résumé by default. */
-  target: { hostId: HostId; container: ContainerSummary; tab?: TabId } | null;
+  target: DetailTarget | null;
   onClose: () => void;
   onExec: (container: ContainerSummary) => void;
 }
@@ -51,15 +50,8 @@ export interface ContainerDetailsProps {
 export function ContainerDetails({ ipc, target, onClose, onExec }: ContainerDetailsProps) {
   return (
     <Drawer open={target !== null} title={target?.container.name ?? ""} onClose={onClose} size="720px">
-      {/* A new tab asked for the same container opens on it too. */}
-      {target && (
-        <DetailBody
-          key={`${target.hostId}/${target.container.id}/${target.tab ?? ""}`}
-          ipc={ipc}
-          {...target}
-          onExec={onExec}
-        />
-      )}
+      {/* Remounted for another container only: a tab asked for switches the open one. */}
+      {target && <DetailBody key={`${target.hostId}/${target.container.id}`} ipc={ipc} {...target} onExec={onExec} />}
     </Drawer>
   );
 }
@@ -68,16 +60,18 @@ function DetailBody({
   ipc,
   hostId,
   container,
-  tab: initialTab = "summary",
+  tab: requested,
+  nonce,
   onExec,
-}: {
+}: DetailTarget & {
   ipc: IpcLike;
-  hostId: HostId;
-  container: ContainerSummary;
-  tab?: TabId;
   onExec: (container: ContainerSummary) => void;
 }) {
-  const [tab, setTab] = useState<TabId>(initialTab);
+  const [tab, setTab] = useState<TabId>(requested ?? "summary");
+  // Each request (new nonce) switches to its tab, even when it is the one asked last time.
+  useEffect(() => {
+    if (requested) setTab(requested);
+  }, [requested, nonce]);
   const [detail, setDetail] = useState<ContainerDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
