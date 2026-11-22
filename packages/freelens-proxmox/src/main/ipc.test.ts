@@ -27,6 +27,15 @@ function harness(opts: { probe?: TlsProbe | Error; request?: (m: string, p: stri
   const secrets = new Map<string, string>();
   const requests: { m: string; p: string; q?: unknown; secret: string }[] = [];
   const created: { secret: string; fp?: string }[] = [];
+  const consoles = {
+    startTerm: vi.fn(async () => undefined),
+    startVnc: vi.fn(async () => ({ password: "pw" })),
+    input: vi.fn(),
+    resize: vi.fn(),
+    send: vi.fn(),
+    stop: vi.fn(),
+    stopHost: vi.fn(),
+  };
   const watcher = { states: vi.fn(() => []), select: vi.fn(), refresh: vi.fn(async () => undefined) };
   const registry = {
     list: () => [...hosts.values()],
@@ -59,6 +68,7 @@ function harness(opts: { probe?: TlsProbe | Error; request?: (m: string, p: stri
     secrets: secretStore,
     transports: createTransports(registry, secretStore, createTransport),
     watcher: watcher as unknown as IpcDeps["watcher"],
+    consoles,
     probeTls: async () => {
       const p = opts.probe ?? tlsOk();
       if (p instanceof Error) throw p;
@@ -69,7 +79,7 @@ function harness(opts: { probe?: TlsProbe | Error; request?: (m: string, p: stri
   };
   registerHandlers({ handle: (ch, fn) => void handlers.set(ch, fn) }, deps);
   const call = (ch: string, ...a: unknown[]) => handlers.get(ch)!(undefined, ...a);
-  return { call, hosts, secrets, requests, created, watcher };
+  return { call, hosts, secrets, requests, created, watcher, consoles };
 }
 
 const draft = (over: Partial<HostDraft> = {}): HostDraft => ({
@@ -156,6 +166,71 @@ describe("hostsSave", () => {
     expect(h.hosts.size).toBe(0);
     expect(h.secrets.size).toBe(0);
     expect(h.watcher.refresh).toHaveBeenCalled();
+    expect(h.consoles.stopHost).toHaveBeenCalledWith("gen-id");
+  });
+
+  it("stops the consoles of a host whose endpoint changed, not on a rename", async () => {
+    const h = harness();
+    await h.call(IPC.hostsSave, draft());
+    await h.call(IPC.hostsSave, draft({ id: "gen-id", name: "Renamed", tokenSecret: "" }));
+    expect(h.consoles.stopHost).not.toHaveBeenCalled();
+    await h.call(IPC.hostsSave, draft({ id: "gen-id", tokenSecret: "new", address: "10.0.0.21" }));
+    expect(h.consoles.stopHost).toHaveBeenCalledWith("gen-id");
+  });
+});
+
+describe("consoles", () => {
+  const ID = "11111111-1111-4111-8111-111111111111";
+  const setup = async () => {
+    const h = harness();
+    await h.call(IPC.hostsSave, draft());
+    return h;
+  };
+
+  it("starts a terminal with validated parameters", async () => {
+    const h = await setup();
+    await h.call(IPC.consoleTermStart, ID, "gen-id", "pve1", 80, 24);
+    expect(h.consoles.startTerm).toHaveBeenCalledWith(ID, "gen-id", "pve1", 80, 24);
+    await expect(h.call(IPC.consoleTermStart, ID, "nope", "pve1", 80, 24)).rejects.toThrow("hote inconnu");
+    await expect(h.call(IPC.consoleTermStart, "bad", "gen-id", "pve1", 80, 24)).rejects.toThrow("session");
+    await expect(h.call(IPC.consoleTermStart, ID, "gen-id", "a/b", 80, 24)).rejects.toThrow("noeud");
+    for (const [c, r] of [
+      [0, 24],
+      [80, 1001],
+      [1.5, 24],
+      ["80", 24],
+    ]) {
+      await expect(h.call(IPC.consoleTermStart, ID, "gen-id", "pve1", c, r)).rejects.toThrow("taille");
+    }
+    expect(h.consoles.startTerm).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts vnc and returns the password", async () => {
+    const h = await setup();
+    expect(await h.call(IPC.consoleVncStart, ID, "gen-id", "pve1", "qemu", 101)).toEqual({ password: "pw" });
+    await expect(h.call(IPC.consoleVncStart, ID, "gen-id", "pve1", "disk", 101)).rejects.toThrow("type");
+    await expect(h.call(IPC.consoleVncStart, ID, "gen-id", "pve1", "lxc", 0)).rejects.toThrow("vmid");
+    await expect(h.call(IPC.consoleVncStart, ID, "gen-id", "../x", "lxc", 100)).rejects.toThrow("noeud");
+    expect(h.consoles.startVnc).toHaveBeenCalledTimes(1);
+  });
+
+  it("validates input, resize, send and stop", async () => {
+    const h = await setup();
+    await h.call(IPC.consoleInput, ID, "é");
+    expect(h.consoles.input).toHaveBeenCalledWith(ID, "é");
+    await expect(h.call(IPC.consoleInput, ID, "a".repeat(64 * 1024 + 1))).rejects.toThrow("entree");
+    await expect(h.call(IPC.consoleInput, ID, 5)).rejects.toThrow("entree");
+    await expect(h.call(IPC.consoleInput, "bad", "a")).rejects.toThrow("session");
+    await h.call(IPC.consoleResize, ID, 100, 40);
+    expect(h.consoles.resize).toHaveBeenCalledWith(ID, 100, 40);
+    await expect(h.call(IPC.consoleResize, ID, 0, 40)).rejects.toThrow("taille");
+    await h.call(IPC.consoleSend, ID, new Uint8Array([1]));
+    expect(h.consoles.send).toHaveBeenCalledTimes(1);
+    await expect(h.call(IPC.consoleSend, ID, new Uint8Array(1024 * 1024 + 1))).rejects.toThrow("trame");
+    await expect(h.call(IPC.consoleSend, ID, "text")).rejects.toThrow("trame");
+    await h.call(IPC.consoleStop, ID);
+    expect(h.consoles.stop).toHaveBeenCalledWith(ID);
+    await expect(h.call(IPC.consoleStop, "bad")).rejects.toThrow("session");
   });
 });
 

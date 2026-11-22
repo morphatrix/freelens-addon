@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { Common, Main } from "@freelensapp/extensions";
 import { observable } from "mobx";
 import { ProxmoxCategory, proxmoxEntity } from "../common/catalog";
+import { ConsoleManager } from "./consoles";
 import { HostRegistry } from "./hosts/registry";
 import { HostSecrets } from "./hosts/secrets";
 import { createTransports, registerHandlers } from "./ipc";
@@ -13,6 +14,7 @@ const CATALOG_SOURCE = "freelens-proxmox";
 
 export default class ProxmoxMain extends Main.LensExtension {
   private watcher?: HostWatcher;
+  private consoles?: ConsoleManager;
   private disposeCategory?: () => void;
 
   async onActivate(): Promise<void> {
@@ -20,6 +22,8 @@ export default class ProxmoxMain extends Main.LensExtension {
     try {
       await this.start(ipc);
     } catch (e) {
+      this.consoles?.stopAll();
+      this.consoles = undefined;
       this.watcher?.stop();
       this.watcher = undefined;
       ProxmoxIpcMain.resetInstance();
@@ -36,7 +40,9 @@ export default class ProxmoxMain extends Main.LensExtension {
     const transports = createTransports(registry, secrets);
     const watcher = new HostWatcher({ hosts: () => registry.list(), transport: transports.get, emit });
     this.watcher = watcher;
-    registerHandlers(ipc, { registry, secrets, watcher, transports });
+    const consoles = new ConsoleManager({ transport: transports.get, emit });
+    this.consoles = consoles;
+    registerHandlers(ipc, { registry, secrets, watcher, transports, consoles });
     watcher.start();
     // Main's entity registry keeps only the entities whose category it knows.
     this.disposeCategory = Main.Catalog.catalogCategories.add(new ProxmoxCategory());
@@ -47,6 +53,8 @@ export default class ProxmoxMain extends Main.LensExtension {
     this.removeCatalogSource(CATALOG_SOURCE);
     this.disposeCategory?.();
     this.disposeCategory = undefined;
+    this.consoles?.stopAll();
+    this.consoles = undefined;
     this.watcher?.stop();
     this.watcher = undefined;
     ProxmoxIpcMain.resetInstance();

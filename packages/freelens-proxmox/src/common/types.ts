@@ -88,6 +88,12 @@ export interface ConnectionTest {
   error?: string;
 }
 
+export type VncKind = "qemu" | "lxc";
+
+export interface VncStart {
+  password: string;
+}
+
 export const IPC = {
   hostsList: "hosts:list",
   hostsStates: "hosts:states",
@@ -99,7 +105,16 @@ export const IPC = {
   guestAction: "guest:action",
   taskStatus: "task:status",
   taskLog: "task:log",
+  consoleTermStart: "console:term-start",
+  consoleVncStart: "console:vnc-start",
+  consoleInput: "console:input",
+  consoleResize: "console:resize",
+  consoleSend: "console:send",
+  consoleStop: "console:stop",
   evHostsState: "ev:hosts-state",
   evResources: "ev:resources",
   evTasks: "ev:tasks",
+  evConsoleData: "ev:console-data",
+  evConsoleBinary: "ev:console-binary",
+  evConsoleEnd: "ev:console-end",
 } as const;

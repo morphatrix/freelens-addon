@@ -12,7 +12,9 @@ import type {
   HostState,
   TaskLogLine,
   TaskStatus,
+  VncStart,
 } from "../common/types";
+import type { ConsoleManager } from "./consoles";
 import type { HostRegistry } from "./hosts/registry";
 import type { HostSecrets } from "./hosts/secrets";
 import type { HttpsTransportOptions, PveTransport } from "./pve/client";
@@ -27,6 +29,7 @@ export interface IpcDeps {
   secrets: HostSecrets;
   watcher: Pick<HostWatcher, "states" | "select" | "refresh">;
   transports: Transports;
+  consoles: Pick<ConsoleManager, "startTerm" | "startVnc" | "input" | "resize" | "send" | "stop" | "stopHost">;
   probeTls?: typeof probeTls;
   createTransport?: (opts: HttpsTransportOptions) => PveTransport;
   newId?: () => string;
@@ -34,6 +37,10 @@ export interface IpcDeps {
 
 const FINGERPRINT = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
 const LOG_LIMIT = 500;
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const MAX_INPUT_BYTES = 64 * 1024;
+const MAX_FRAME_BYTES = 1024 * 1024;
+const isSize = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 1000;
 
 export type Transports = ReturnType<typeof createTransports>;
 
@@ -90,7 +97,7 @@ function checkDraft(draft: HostDraft): Omit<HostConfig, "id"> {
 }
 
 export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void {
-  const { registry, secrets, watcher } = deps;
+  const { registry, secrets, watcher, consoles } = deps;
   const probe = deps.probeTls ?? probeTls;
   const create = deps.createTransport ?? createHttpsTransport;
   const newId = deps.newId ?? randomUUID;
@@ -111,6 +118,14 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
   const knownHost = (id: unknown): string => {
     if (typeof id !== "string" || !registry.get(id)) throw new Error("hote inconnu");
     return id;
+  };
+
+  const sessionId = (id: unknown): string => {
+    if (typeof id !== "string" || !SESSION_ID.test(id)) throw new Error("session invalide");
+    return id;
+  };
+  const checkSize = (cols: unknown, rows: unknown) => {
+    if (!isSize(cols) || !isSize(rows)) throw new Error("taille invalide");
   };
 
   on(IPC.hostsList, (): HostConfig[] => registry.list());
@@ -139,6 +154,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
       throw e;
     }
     invalidate(host.id);
+    if (existing && !sameEndpoint(existing, fields)) consoles.stopHost(host.id);
     refresh();
     return host;
   });
@@ -148,6 +164,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     await registry.delete(id);
     await secrets.delete(id).catch(() => undefined);
     invalidate(id);
+    consoles.stopHost(id);
     refresh();
   });
 
@@ -246,5 +263,53 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     // PVE answers an empty log file with a single placeholder line.
     if (out.length === 1 && out[0]!.n === 1 && out[0]!.t === "no content") return [];
     return out;
+  });
+
+  on(
+    IPC.consoleTermStart,
+    async (id: string, hostId: string, node: string, cols: number, rows: number): Promise<void> => {
+      sessionId(id);
+      knownHost(hostId);
+      if (!isNodeName(node)) throw new Error("noeud invalide");
+      checkSize(cols, rows);
+      await consoles.startTerm(id, hostId, node, cols, rows);
+    },
+  );
+
+  on(
+    IPC.consoleVncStart,
+    async (id: string, hostId: string, node: string, kind: string, vmid: number): Promise<VncStart> => {
+      sessionId(id);
+      knownHost(hostId);
+      if (!isNodeName(node)) throw new Error("noeud invalide");
+      if (kind !== "qemu" && kind !== "lxc") throw new Error("type invalide");
+      if (!isVmid(vmid)) throw new Error("vmid invalide");
+      return consoles.startVnc(id, hostId, node, kind, vmid);
+    },
+  );
+
+  on(IPC.consoleInput, (id: string, data: string): void => {
+    sessionId(id);
+    if (typeof data !== "string" || Buffer.byteLength(data, "utf8") > MAX_INPUT_BYTES) {
+      throw new Error("entree invalide");
+    }
+    consoles.input(id, data);
+  });
+
+  on(IPC.consoleResize, (id: string, cols: number, rows: number): void => {
+    sessionId(id);
+    checkSize(cols, rows);
+    consoles.resize(id, cols, rows);
+  });
+
+  on(IPC.consoleSend, (id: string, data: Uint8Array): void => {
+    sessionId(id);
+    if (!(data instanceof Uint8Array) || data.byteLength > MAX_FRAME_BYTES) throw new Error("trame invalide");
+    consoles.send(id, data);
+  });
+
+  on(IPC.consoleStop, (id: string): void => {
+    sessionId(id);
+    consoles.stop(id);
   });
 }
