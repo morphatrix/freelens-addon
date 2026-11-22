@@ -44,7 +44,7 @@
   // Binaries that no dependency provides: yq, which the workflows call, comes
   // from mise (see mise.toml), and kubectl, which the integration tests call,
   // from the system, or from helm/kind-action in CI.
-  "ignoreBinaries": ["kubectl", "yq"],
+  "ignoreBinaries": ["kubectl", "openssl", "yq"],
 
   "ignoreDependencies": [
     // host-provided modules. The bundle maps them onto

@@ -1,20 +1,153 @@
 import { Renderer } from "@freelensapp/extensions";
+import { observer } from "mobx-react";
+import { useEffect, useState } from "react";
 import { PROXMOX_ICON } from "../../common/catalog";
+import { HostForm } from "../components/host-form";
+import { HostList } from "../components/host-list";
+import { ResourceDetails } from "../components/resource-details";
+import { ResourceTable } from "../components/resource-table";
+import { TasksPanel } from "../components/tasks-panel";
+import { errorMessage } from "../format";
+import { ProxmoxStore } from "../store";
 
-const { Icon } = Renderer.Component;
+import type { HostConfig } from "../../common/types";
+import type { TaskTarget } from "../components/tasks-panel";
+import type { IpcLike, TypeFilter } from "../store";
+
+const { Button, Icon, Notifications, SearchInput, Spinner } = Renderer.Component;
 
 export interface ProxmoxPageProps {
-  ipc: unknown;
+  ipc: IpcLike;
 }
 
-export function ProxmoxPage(_props: ProxmoxPageProps) {
+interface HostFormTarget {
+  key: number;
+  host?: HostConfig;
+}
+
+const TYPE_FILTERS: [TypeFilter, string][] = [
+  ["all", "Tous"],
+  ["qemu", "VM"],
+  ["lxc", "CT"],
+  ["node", "Nœuds"],
+  ["storage", "Stockages"],
+];
+
+export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
+  const [store] = useState(() => new ProxmoxStore());
+  const [hostForm, setHostForm] = useState<HostFormTarget | null>(null);
+  const [task, setTask] = useState<TaskTarget | null>(null);
+
+  useEffect(() => {
+    const dispose = store.attach(ipc);
+    return () => {
+      store.select(null);
+      dispose();
+    };
+  }, [store, ipc]);
+
+  // A task log opened on a host does not follow the selection to another one.
+  useEffect(() => setTask(null), [store.selectedHostId]);
+
+  const openHostForm = (host?: HostConfig) => setHostForm({ key: Date.now(), ...(host ? { host } : {}) });
+
+  const onHostSaved = async (saved: HostConfig) => {
+    setHostForm(null);
+    await store.reloadHosts().catch(() => undefined);
+    if (store.hosts.some((h) => h.id === saved.id)) store.select(saved.id);
+  };
+
+  const hostFormDialog = hostForm && (
+    <HostForm
+      key={hostForm.key}
+      ipc={ipc}
+      host={hostForm.host}
+      onClose={() => setHostForm(null)}
+      onSaved={(saved) => void onHostSaved(saved)}
+    />
+  );
+
+  const root = { width: "100%", height: "100%", zIndex: 1, display: "flex" } as const;
+  const centered = {
+    ...root,
+    flexDirection: "column",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 16,
+  } as const;
+
+  if (!store.hostsLoaded) {
+    const error = store.loadError;
+    return (
+      <div style={centered}>
+        {error === null ? (
+          <Spinner center />
+        ) : (
+          <>
+            <p style={{ color: "var(--colorError)" }}>Impossible de lire les hôtes : {error}</p>
+            <Button primary label="Réessayer" onClick={() => store.reloadHosts().catch(() => undefined)} />
+          </>
+        )}
+      </div>
+    );
+  }
+
+  if (store.hosts.length === 0) {
+    return (
+      <div style={centered}>
+        <Icon material={PROXMOX_ICON} big />
+        <p>Aucun hôte Proxmox</p>
+        <Button primary label="Ajouter" onClick={() => openHostForm()} />
+        {hostFormDialog}
+      </div>
+    );
+  }
+
+  const host = store.selectedHost;
+  const state = host ? store.states.get(host.id) : undefined;
+
   return (
-    <div className="flex column gaps pl-5 pr-5 pt-5">
-      <h2 className="flex items-center gaps">
-        <Icon material={PROXMOX_ICON} />
-        <span>Proxmox</span>
-      </h2>
-      <p>Aucun hôte Proxmox</p>
+    <div style={root}>
+      <HostList store={store} onAdd={() => openHostForm()} onEdit={(h) => openHostForm(h)} />
+      <div style={{ flex: 1, minWidth: 0, height: "100%", display: "flex", flexDirection: "column" }}>
+        <div style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "var(--padding) calc(var(--padding) * 2)" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16 }}>
+            <h2 style={{ margin: 0, flex: 1 }}>{host?.name ?? ""}</h2>
+            {TYPE_FILTERS.map(([t, label]) => (
+              <Button key={t} primary={store.typeFilter === t} label={label} onClick={() => store.setTypeFilter(t)} />
+            ))}
+            <SearchInput value={store.filter} onChange={(v) => store.setFilter(v)} placeholder="Filtrer" />
+            <Icon
+              material="refresh"
+              interactive
+              tooltip="Rafraîchir"
+              onClick={() => store.refresh().catch((e: unknown) => Notifications.error(errorMessage(e)))}
+            />
+          </div>
+          {store.watchError !== null && (
+            <div style={{ color: "var(--colorError)", marginBottom: 12 }}>{store.watchError}</div>
+          )}
+          {state?.status === "down" && (
+            <div style={{ color: "var(--colorError)", marginBottom: 12 }}>{state.error ?? "injoignable"}</div>
+          )}
+          {host && store.resources.length === 0 && state?.status !== "down" && <Spinner center />}
+          {host && store.resources.length > 0 && (
+            <ResourceTable
+              resources={store.visibleResources}
+              selectedId={store.selectedResourceId}
+              onOpen={(r) => store.selectResource(r.id)}
+            />
+          )}
+        </div>
+        {host && <TasksPanel ipc={ipc} hostId={host.id} tasks={store.tasks} active={task} onOpen={setTask} />}
+      </div>
+      <ResourceDetails
+        resource={store.selectedResource}
+        onAction={(r, act) => store.guestAction(r, act)}
+        onTask={(upid, node) => host && setTask({ hostId: host.id, node, upid })}
+        onClose={() => store.selectResource(null)}
+      />
+      {hostFormDialog}
     </div>
   );
-}
+});
