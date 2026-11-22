@@ -39,10 +39,8 @@ const probe = vi.hoisted(() => ({
   probeHost:
     vi.fn<
       (
-        address: string,
-        port: number,
-        username: string,
-        privateKey: string,
+        target: { address: string; port: number; username: string; dockerCommand: string },
+        auth: { privateKey: string } | { password: string },
       ) => Promise<{ fingerprint: string; dockerVersion?: string; error?: string }>
     >(),
 }));
@@ -107,6 +105,8 @@ const draft: HostDraft = {
   auth: "key",
   dockerCommand: "docker system dial-stdio",
 };
+
+const target = { address: "10.0.0.5", port: 22, username: "freelens", dockerCommand: "docker system dial-stdio" };
 
 let dir: string;
 let handlers: Map<string, Handler>;
@@ -362,10 +362,9 @@ describe("registerHandlers", () => {
     expect(restart).toHaveBeenCalled();
     expect(docker.options[0]).toMatchObject({ protocol: "http", host: "docker", port: 80 });
     expect((docker.options[0] as { agent: unknown }).agent).toBeInstanceOf(http.Agent);
-    expect(deps.pool.agentFor).toHaveBeenCalledWith(
-      expect.objectContaining({ id }),
-      await deps.secrets.getPrivateKey(id),
-    );
+    expect(deps.pool.agentFor).toHaveBeenCalledWith(expect.objectContaining({ id }), {
+      privateKey: await deps.secrets.getPrivateKey(id),
+    });
   });
 
   it("action rejects an unknown action", async () => {
@@ -384,7 +383,7 @@ describe("registerHandlers", () => {
     probe.probeHost.mockResolvedValue({ fingerprint: fp, dockerVersion: "27.3.1" });
     const result = await call(IPC.hostsTest, draft, keyId);
     expect(result).toEqual({ ok: true, fingerprint: fp, knownHostsMatch: true, dockerVersion: "27.3.1" });
-    expect(probe.probeHost).toHaveBeenCalledWith("10.0.0.5", 22, "freelens", deps.pendingKeys.get(keyId));
+    expect(probe.probeHost).toHaveBeenCalledWith(target, { privateKey: deps.pendingKeys.get(keyId) });
   });
 
   it("test without key exchange has no fingerprint", async () => {
@@ -399,7 +398,7 @@ describe("registerHandlers", () => {
     probe.probeHost.mockResolvedValue({ fingerprint: "SHA256:pinned", dockerVersion: "27.3.1" });
     const result = await call(IPC.hostsTest, { ...draft, id });
     expect(result).toMatchObject({ ok: true, knownHostsMatch: false });
-    expect(probe.probeHost).toHaveBeenCalledWith("10.0.0.5", 22, "freelens", await deps.secrets.getPrivateKey(id));
+    expect(probe.probeHost).toHaveBeenCalledWith(target, { privateKey: await deps.secrets.getPrivateKey(id) });
   });
 
   it("session channels take the renderer session id first", async () => {

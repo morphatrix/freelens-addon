@@ -59,7 +59,7 @@ export type DockerClients = ReturnType<typeof dockerClients>;
  * dockerode clients over the SSH pool, one per host. A client is built only for
  * the host config the registry currently holds (every save replaces the object)
  * and the pool's current generation for it, so nothing is served for a
- * superseded address, user, pinned key or private key.
+ * superseded address, user, docker command, pinned key or credential.
  */
 export function dockerClients(registry: HostRegistry, secrets: HostSecrets, pool: SshPool) {
   const cache = new Map<HostId, { host: HostConfig; generation: number; docker: Promise<Docker> }>();
@@ -70,7 +70,7 @@ export function dockerClients(registry: HostRegistry, secrets: HostSecrets, pool
     if (!current(host, generation)) return Promise.reject(new Error(`host configuration changed: ${host.id}`));
     const cached = cache.get(host.id);
     if (cached?.host === host && cached.generation === generation) return cached.docker;
-    const docker = secrets.getPrivateKey(host.id).then((key) => {
+    const docker = secrets.authFor(host).then((auth) => {
       // The host may have been saved or deleted while the key was read.
       if (!current(host, generation)) throw new Error(`host configuration changed: ${host.id}`);
       // docker-modem passes `agent` to http.request; @types/dockerode does not declare it.
@@ -78,7 +78,7 @@ export function dockerClients(registry: HostRegistry, secrets: HostSecrets, pool
         protocol: "http",
         host: "docker",
         port: 80,
-        agent: pool.agentFor(host, key),
+        agent: pool.agentFor(host, auth),
       };
       return new Docker(opts);
     });
@@ -180,7 +180,8 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: MainDeps): void
     if (keyId !== undefined) key = pendingKey(keyId);
     else if (draft.id && registry.get(draft.id)) key = await secrets.getPrivateKey(draft.id);
     else throw new Error("a private key is required");
-    const probe = await probeHost(draft.address, draft.port, draft.username, key);
+    const { address, port, username, dockerCommand } = draft;
+    const probe = await probeHost({ address, port, username, dockerCommand }, { privateKey: key });
     // An empty fingerprint means the connection failed before key exchange.
     const fingerprint = probe.fingerprint || undefined;
     return {

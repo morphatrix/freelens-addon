@@ -3,11 +3,9 @@ import { Client } from "ssh2";
 import { fingerprintOf } from "./host-key";
 import type { Duplex } from "node:stream";
 
-import type { ConnectConfig } from "ssh2";
+import type { ConnectConfig, KeyboardInteractiveCallback, Prompt } from "ssh2";
 
 import type { HostConfig, HostId } from "../../common/types";
-
-const DIAL_STDIO = "docker system dial-stdio";
 
 /** The credential a connection authenticates with. */
 export type SshAuth = { privateKey: string } | { password: string };
@@ -19,6 +17,16 @@ export interface SshClientLike {
   on(event: "ready", listener: () => void): unknown;
   on(event: "error", listener: (err: Error) => void): unknown;
   on(event: "close", listener: () => void): unknown;
+  on(
+    event: "keyboard-interactive",
+    listener: (
+      name: string,
+      instructions: string,
+      lang: string,
+      prompts: Prompt[],
+      finish: KeyboardInteractiveCallback,
+    ) => void,
+  ): unknown;
   connect(config: ConnectConfig): unknown;
   exec(command: string, callback: (err: Error | undefined, stream: Duplex) => void): unknown;
   end(): unknown;
@@ -34,8 +42,33 @@ export class HostKeyMismatchError extends Error {
   }
 }
 
+/** ssh2 reports with this level that the server refused every authentication method tried. */
+const AUTH_REFUSED = "authentification refusée";
+
+/** The error to report for an ssh2 error: a refused authentication says so, and nothing more. */
+function sshError(err: Error): Error {
+  return (err as { level?: string }).level === "client-authentication" ? new Error(AUTH_REFUSED) : err;
+}
+
+/**
+ * The credential part of an ssh2 config. A password is also answered to every keyboard-interactive
+ * prompt: many servers (Synology DSM among them) offer only that method for passwords. ssh2 checks
+ * the host key before any of it.
+ */
+function authenticate(
+  client: SshClientLike,
+  auth: SshAuth,
+): Pick<ConnectConfig, "privateKey" | "password" | "tryKeyboard"> {
+  if ("privateKey" in auth) return { privateKey: auth.privateKey };
+  const { password } = auth;
+  client.on("keyboard-interactive", (_name, _instructions, _lang, prompts, finish) =>
+    finish(prompts.map(() => password)),
+  );
+  return { password, tryKeyboard: true };
+}
+
 export interface SshPoolOptions {
-  connect: (host: HostConfig, privateKey: string) => SshClientLike;
+  connect: (host: HostConfig, auth: SshAuth) => SshClientLike;
   maxChannelsPerConnection?: number;
 }
 
@@ -47,12 +80,16 @@ interface Connection {
   closed: boolean;
 }
 
-function connectConfig(host: HostConfig, privateKey: string, hostVerifier: (key: Buffer) => boolean): ConnectConfig {
+function connectConfig(
+  host: HostConfig,
+  credential: ReturnType<typeof authenticate>,
+  hostVerifier: (key: Buffer) => boolean,
+): ConnectConfig {
   return {
     host: host.address,
     port: host.port,
     username: host.username,
-    privateKey,
+    ...credential,
     hostVerifier,
     keepaliveInterval: KEEPALIVE_INTERVAL,
     readyTimeout: READY_TIMEOUT,
@@ -61,7 +98,7 @@ function connectConfig(host: HostConfig, privateKey: string, hostVerifier: (key:
 
 /**
  * SSH connections per host, each multiplexing up to `maxChannelsPerConnection`
- * `docker system dial-stdio` channels. The host key is checked against the
+ * channels running the host's `dockerCommand` (a `docker system dial-stdio`). The host key is checked against the
  * pinned fingerprint in `hostVerifier`, before authentication and any channel.
  */
 export class SshPool {
@@ -77,7 +114,7 @@ export class SshPool {
   }
 
   /** http.Agent whose sockets are dial-stdio channels from this pool (for dockerode `protocol: "http"`). */
-  agentFor(host: HostConfig, privateKey: string): http.Agent {
+  agentFor(host: HostConfig, auth: SshAuth): http.Agent {
     const generation = this.generation(host.id);
     const agent = new http.Agent({ keepAlive: false });
     (agent as unknown as { createConnection: unknown }).createConnection = (
@@ -93,7 +130,7 @@ export class SshPool {
         cb(new Error(`host configuration changed: ${host.id}`));
         return;
       }
-      this.openChannel(host, privateKey).then(
+      this.openChannel(host, auth).then(
         (stream) => cb(null, stream),
         (err: Error) => cb(err),
       );
@@ -101,12 +138,12 @@ export class SshPool {
     return agent;
   }
 
-  async openChannel(host: HostConfig, privateKey: string): Promise<Duplex> {
-    const conn = this.reserve(host, privateKey);
+  async openChannel(host: HostConfig, auth: SshAuth): Promise<Duplex> {
+    const conn = this.reserve(host, auth);
     try {
       await conn.ready;
       const stream = await new Promise<Duplex>((resolve, reject) => {
-        conn.client.exec(DIAL_STDIO, (err, s) => (err ? reject(err) : resolve(s)));
+        conn.client.exec(host.dockerCommand, (err, s) => (err ? reject(err) : resolve(s)));
       });
       stream.once("close", () => this.release(host.id, conn));
       return stream;
@@ -138,7 +175,7 @@ export class SshPool {
   }
 
   /** Takes a channel slot on a connection with room, opening a new connection when all are full. */
-  private reserve(host: HostConfig, privateKey: string): Connection {
+  private reserve(host: HostConfig, auth: SshAuth): Connection {
     let conns = this.hosts.get(host.id);
     if (!conns) {
       conns = [];
@@ -146,15 +183,15 @@ export class SshPool {
     }
     let conn = conns.find((c) => !c.closed && c.channels < this.maxChannels);
     if (!conn) {
-      conn = this.open(host, privateKey);
+      conn = this.open(host, auth);
       conns.push(conn);
     }
     conn.channels++;
     return conn;
   }
 
-  private open(host: HostConfig, privateKey: string): Connection {
-    const client = this.connectClient(host, privateKey);
+  private open(host: HostConfig, auth: SshAuth): Connection {
+    const client = this.connectClient(host, auth);
     let presented: string | undefined;
     const hostVerifier = (key: Buffer): boolean => {
       presented = fingerprintOf(key);
@@ -170,7 +207,7 @@ export class SshPool {
       client.on("ready", () => resolve());
       client.on("error", (err: Error) => {
         this.forget(host.id, conn);
-        reject(mismatch() ?? err);
+        reject(mismatch() ?? sshError(err));
       });
       client.on("close", () => {
         this.forget(host.id, conn);
@@ -180,7 +217,7 @@ export class SshPool {
     // Rejections are delivered through openChannel; avoid an unhandled rejection
     // when the connection fails after its last waiter is gone.
     conn.ready.catch(() => undefined);
-    client.connect(connectConfig(host, privateKey, hostVerifier));
+    client.connect(connectConfig(host, authenticate(client, auth), hostVerifier));
     return conn;
   }
 
@@ -214,18 +251,21 @@ export class SshPool {
 /** Real ssh2 client factory for SshPool. */
 export const connectSsh2: SshPoolOptions["connect"] = () => new Client();
 
+/** What a connection test reaches, from the draft. */
+export type ProbeTarget = Pick<HostConfig, "address" | "port" | "username" | "dockerCommand">;
+
 /**
  * Connects accepting any host key, only to capture its fingerprint for the user
- * to confirm, then asks Docker for its version. Persists nothing.
+ * to confirm, then asks Docker for its version through the draft's docker command.
+ * Persists nothing.
  */
 export function probeHost(
-  address: string,
-  port: number,
-  username: string,
-  privateKey: string,
+  target: ProbeTarget,
+  auth: SshAuth,
+  createClient: () => SshClientLike = () => new Client(),
 ): Promise<{ fingerprint: string; dockerVersion?: string; error?: string }> {
   return new Promise((resolve) => {
-    const client = new Client();
+    const client = createClient();
     let fingerprint = "";
     let settled = false;
     const finish = (result: { dockerVersion?: string; error?: string }) => {
@@ -238,14 +278,14 @@ export function probeHost(
     timer.unref();
     client.on("error", (err) => {
       clearTimeout(timer);
-      finish({ error: err.message });
+      finish({ error: sshError(err).message });
     });
     client.on("close", () => {
       clearTimeout(timer);
       finish({ error: "connection closed" });
     });
     client.on("ready", () => {
-      client.exec(DIAL_STDIO, (err, stream) => {
+      client.exec(target.dockerCommand, (err, stream) => {
         if (err) {
           clearTimeout(timer);
           finish({ error: err.message });
@@ -278,10 +318,10 @@ export function probeHost(
       });
     });
     client.connect({
-      host: address,
-      port,
-      username,
-      privateKey,
+      host: target.address,
+      port: target.port,
+      username: target.username,
+      ...authenticate(client, auth),
       readyTimeout: READY_TIMEOUT,
       hostVerifier: (key: Buffer) => {
         fingerprint = fingerprintOf(key);

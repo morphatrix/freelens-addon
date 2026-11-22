@@ -1,14 +1,14 @@
 import { EventEmitter, once } from "node:events";
 import { PassThrough } from "node:stream";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fingerprintOf } from "./host-key";
-import { HostKeyMismatchError, SshPool } from "./pool";
+import { HostKeyMismatchError, probeHost, SshPool } from "./pool";
 import type { Duplex } from "node:stream";
 
-import type { ConnectConfig } from "ssh2";
+import type { ConnectConfig, Prompt } from "ssh2";
 
 import type { HostConfig } from "../../common/types";
-import type { SshClientLike } from "./pool";
+import type { SshAuth, SshClientLike } from "./pool";
 
 const SERVER_KEY = Buffer.from("server-host-key");
 const host: HostConfig = {
@@ -23,15 +23,26 @@ const host: HostConfig = {
   hostKeyFingerprint: fingerprintOf(SERVER_KEY),
 };
 
+const KEY: SshAuth = { privateKey: "PEM" };
+const PASSWORD = "correct horse battery staple";
+
+interface FakeOptions {
+  presentedKey?: Buffer;
+  closeFirst?: boolean;
+  /** Fails authentication as ssh2 does once every method was refused. */
+  refuseAuth?: boolean;
+  /** Prompts sent as keyboard-interactive; authentication succeeds when every answer is the password. */
+  keyboardPrompts?: Prompt[];
+}
+
 class FakeClient extends EventEmitter implements SshClientLike {
   execCalls = 0;
+  commands: string[] = [];
   ended = false;
   config?: ConnectConfig;
+  answers?: string[];
 
-  constructor(
-    private readonly presentedKey: Buffer,
-    private readonly closeFirst = false,
-  ) {
+  constructor(private readonly opts: FakeOptions = {}) {
     super();
   }
 
@@ -39,17 +50,34 @@ class FakeClient extends EventEmitter implements SshClientLike {
     this.config = config;
     setImmediate(() => {
       const verify = config.hostVerifier as (key: Buffer) => boolean;
-      if (verify(this.presentedKey)) this.emit("ready");
-      else if (this.closeFirst) {
-        this.emit("close");
+      if (!verify(this.opts.presentedKey ?? SERVER_KEY)) {
+        if (this.opts.closeFirst) this.emit("close");
         this.emit("error", new Error("Host denied (verification failed)"));
-      } else this.emit("error", new Error("Host denied (verification failed)"));
+        return;
+      }
+      if (this.opts.refuseAuth) {
+        this.emit(
+          "error",
+          Object.assign(new Error("All configured authentication methods failed"), { level: "client-authentication" }),
+        );
+        return;
+      }
+      const prompts = this.opts.keyboardPrompts;
+      if (prompts) {
+        this.emit("keyboard-interactive", "", "", "", prompts, (answers: string[]) => {
+          this.answers = answers;
+          this.emit("ready");
+        });
+        return;
+      }
+      this.emit("ready");
     });
     return this;
   }
 
-  exec(_command: string, cb: (err: Error | undefined, stream: Duplex) => void): this {
+  exec(command: string, cb: (err: Error | undefined, stream: Duplex) => void): this {
     this.execCalls++;
+    this.commands.push(command);
     setImmediate(() => cb(undefined, new PassThrough()));
     return this;
   }
@@ -61,11 +89,11 @@ class FakeClient extends EventEmitter implements SshClientLike {
   }
 }
 
-function setup(presentedKey = SERVER_KEY, closeFirst = false) {
+function setup(presentedKey = SERVER_KEY, closeFirst = false, extra: FakeOptions = {}) {
   const clients: FakeClient[] = [];
   const pool = new SshPool({
     connect: () => {
-      const c = new FakeClient(presentedKey, closeFirst);
+      const c = new FakeClient({ presentedKey, closeFirst, ...extra });
       clients.push(c);
       return c;
     },
@@ -73,7 +101,7 @@ function setup(presentedKey = SERVER_KEY, closeFirst = false) {
   return { pool, clients };
 }
 
-const open = (pool: SshPool, n: number) => Promise.all(Array.from({ length: n }, () => pool.openChannel(host, "PEM")));
+const open = (pool: SshPool, n: number) => Promise.all(Array.from({ length: n }, () => pool.openChannel(host, KEY)));
 
 describe("SshPool", () => {
   it("reuses connection under limit", async () => {
@@ -106,13 +134,13 @@ describe("SshPool", () => {
     a.destroy();
     await once(a, "close");
     expect(pool.channelCount("h1")).toBe(7);
-    await pool.openChannel(host, "PEM");
+    await pool.openChannel(host, KEY);
     expect(clients).toHaveLength(1);
   });
 
   it("rejects changed host key", async () => {
     const { pool, clients } = setup(Buffer.from("attacker-key"));
-    const err = await pool.openChannel(host, "PEM").catch((e: unknown) => e);
+    const err = await pool.openChannel(host, KEY).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(HostKeyMismatchError);
     expect((err as Error).message).toBe(
       `host key mismatch: expected ${host.hostKeyFingerprint}, got ${fingerprintOf(Buffer.from("attacker-key"))}`,
@@ -123,14 +151,14 @@ describe("SshPool", () => {
 
   it("rejects changed host key even when close comes before error", async () => {
     const { pool } = setup(Buffer.from("attacker-key"), true);
-    const err = await pool.openChannel(host, "PEM").catch((e: unknown) => e);
+    const err = await pool.openChannel(host, KEY).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(HostKeyMismatchError);
   });
 
   it("dispose closes all connections", async () => {
     const { pool, clients } = setup();
     await open(pool, 9);
-    await pool.openChannel({ ...host, id: "h2" }, "PEM");
+    await pool.openChannel({ ...host, id: "h2" }, KEY);
     pool.dispose();
     expect(clients).toHaveLength(3);
     expect(clients.every((c) => c.ended)).toBe(true);
@@ -140,15 +168,15 @@ describe("SshPool", () => {
 
   it("closeHost closes only that host", async () => {
     const { pool, clients } = setup();
-    await pool.openChannel(host, "PEM");
-    await pool.openChannel({ ...host, id: "h2" }, "PEM");
+    await pool.openChannel(host, KEY);
+    await pool.openChannel({ ...host, id: "h2" }, KEY);
     pool.closeHost("h1");
     expect(clients.map((c) => c.ended)).toEqual([true, false]);
   });
 
   it("agentFor opens its sockets through the pool", async () => {
     const { pool, clients } = setup();
-    const agent = pool.agentFor(host, "PEM");
+    const agent = pool.agentFor(host, KEY);
     const create = (
       agent as unknown as { createConnection: (o: object, cb: (e: Error | null, s?: Duplex) => void) => void }
     ).createConnection;
@@ -162,25 +190,118 @@ describe("SshPool", () => {
 
   it("an agent made before closeHost opens no connection after it", async () => {
     const { pool, clients } = setup();
-    const agent = pool.agentFor(host, "OLD-PEM");
+    const agent = pool.agentFor(host, { privateKey: "OLD-PEM" });
     await connectVia(agent);
     pool.closeHost("h1");
     await expect(connectVia(agent)).rejects.toThrow("host configuration changed: h1");
     expect(clients).toHaveLength(1);
     expect(clients[0].ended).toBe(true);
     expect(pool.channelCount("h1")).toBe(0);
-    const fresh = pool.agentFor({ ...host, address: "10.0.0.6" }, "NEW-PEM");
+    const fresh = pool.agentFor({ ...host, address: "10.0.0.6" }, { privateKey: "NEW-PEM" });
     await connectVia(fresh);
     expect(clients).toHaveLength(2);
     expect(clients[1].config).toMatchObject({ host: "10.0.0.6", privateKey: "NEW-PEM" });
   });
 
+  it("authenticates a key host with its key only", async () => {
+    const { pool, clients } = setup();
+    await pool.openChannel(host, KEY);
+    expect(clients[0].config).not.toHaveProperty("password");
+    expect(clients[0].config?.tryKeyboard).toBeFalsy();
+  });
+
+  it("authenticates a password host with the password, and keyboard-interactive answering it", async () => {
+    const prompts = [
+      { prompt: "Password: ", echo: false },
+      { prompt: "Password again: ", echo: false },
+    ];
+    const { pool, clients } = setup(SERVER_KEY, false, { keyboardPrompts: prompts });
+    await pool.openChannel({ ...host, auth: "password" }, { password: PASSWORD });
+    expect(clients[0].config).toMatchObject({ username: "docker", password: PASSWORD, tryKeyboard: true });
+    expect(clients[0].config).not.toHaveProperty("privateKey");
+    expect(clients[0].answers).toEqual([PASSWORD, PASSWORD]);
+  });
+
+  it("runs the host's docker command on each channel", async () => {
+    const { pool, clients } = setup();
+    await pool.openChannel({ ...host, dockerCommand: "sudo -n /usr/local/bin/docker system dial-stdio" }, KEY);
+    expect(clients[0].commands).toEqual(["sudo -n /usr/local/bin/docker system dial-stdio"]);
+  });
+
+  it.each([
+    ["key", KEY],
+    ["password", { password: PASSWORD }],
+  ] as const)("reports a refused %s authentication as such, without the secret", async (auth, credential) => {
+    const { pool, clients } = setup(SERVER_KEY, false, { refuseAuth: true });
+    const err = (await pool.openChannel({ ...host, auth }, credential).catch((e: unknown) => e)) as Error;
+    expect(err.message).toBe("authentification refusée");
+    expect(err.message).not.toContain(PASSWORD);
+    expect(clients[0].execCalls).toBe(0);
+    expect(pool.channelCount("h1")).toBe(0);
+  });
+
+  it("checks the host key before authenticating with a password", async () => {
+    const prompts = [{ prompt: "Password: ", echo: false }];
+    const { pool, clients } = setup(Buffer.from("attacker-key"), false, { keyboardPrompts: prompts });
+    const err = await pool.openChannel({ ...host, auth: "password" }, { password: PASSWORD }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HostKeyMismatchError);
+    expect(clients[0].answers).toBeUndefined();
+  });
+
   it("no agent opens a connection after dispose", async () => {
     const { pool, clients } = setup();
-    const agent = pool.agentFor(host, "PEM");
+    const agent = pool.agentFor(host, KEY);
     pool.dispose();
     await expect(connectVia(agent)).rejects.toThrow("ssh pool disposed");
     expect(clients).toHaveLength(0);
+  });
+});
+
+describe("probeHost", () => {
+  const target = {
+    address: "10.0.0.5",
+    port: 2222,
+    username: "admin",
+    dockerCommand: "sudo -n docker system dial-stdio",
+  };
+
+  it("authenticates with the password and keyboard-interactive, and runs the draft's docker command", async () => {
+    const client = new FakeClient({ keyboardPrompts: [{ prompt: "Password: ", echo: false }] });
+    const exec = vi.spyOn(client, "exec").mockImplementation((command, cb) => {
+      client.commands.push(command);
+      setImmediate(() => cb(new Error("exec refused"), new PassThrough()));
+      return client;
+    });
+    const result = await probeHost(target, { password: PASSWORD }, () => client);
+    expect(client.config).toMatchObject({
+      host: "10.0.0.5",
+      port: 2222,
+      username: "admin",
+      password: PASSWORD,
+      tryKeyboard: true,
+    });
+    expect(client.answers).toEqual([PASSWORD]);
+    expect(exec).toHaveBeenCalledOnce();
+    expect(client.commands).toEqual(["sudo -n docker system dial-stdio"]);
+    expect(result).toEqual({ fingerprint: host.hostKeyFingerprint, error: "exec refused" });
+  });
+
+  it.each([
+    ["key", KEY],
+    ["password", { password: PASSWORD }],
+  ] as const)("reports a refused %s authentication as such", async (_auth, credential) => {
+    const client = new FakeClient({ refuseAuth: true });
+    const result = await probeHost(target, credential, () => client);
+    expect(result).toEqual({ fingerprint: host.hostKeyFingerprint, error: "authentification refusée" });
+    expect(JSON.stringify(result)).not.toContain(PASSWORD);
+  });
+
+  it("uses the key alone for a key", async () => {
+    const client = new FakeClient({ refuseAuth: true });
+    await probeHost(target, KEY, () => client);
+    expect(client.config).toMatchObject({ privateKey: "PEM" });
+    expect(client.config).not.toHaveProperty("password");
+    expect(client.config?.tryKeyboard).toBeFalsy();
   });
 });
 
