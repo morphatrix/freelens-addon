@@ -1,7 +1,7 @@
 import http from "node:http";
 import { Client } from "ssh2";
 import { fingerprintOf } from "./host-key";
-import type { Duplex } from "node:stream";
+import type { Duplex, Readable } from "node:stream";
 
 import type { ConnectConfig, KeyboardInteractiveCallback, Prompt } from "ssh2";
 
@@ -50,10 +50,34 @@ function sshError(err: Error): Error {
   return (err as { level?: string }).level === "client-authentication" ? new Error(AUTH_REFUSED) : err;
 }
 
+const SUDO_REFUSED = "sudo refusé : autorisez la commande Docker sans mot de passe (sudoers)";
+
+/** What `sudo -n` writes to stderr when no sudoers rule lets the command run without a password. */
+const SUDO_ERROR = /^sudo:|a password is required/m;
+
 /**
- * The credential part of an ssh2 config. A password is also answered to every keyboard-interactive
- * prompt: many servers (Synology DSM among them) offer only that method for passwords. ssh2 checks
- * the host key before any of it.
+ * Watches a docker channel's stderr: a `sudo -n` refusal ends the channel with a readable error
+ * instead of an HTTP parse error. Returns whether it happened.
+ */
+function watchSudo(stream: Duplex): () => boolean {
+  let refused = false;
+  const stderr = (stream as Duplex & { stderr?: Readable }).stderr;
+  stderr?.on("data", (chunk: Buffer | string) => {
+    if (refused || !SUDO_ERROR.test(String(chunk))) return;
+    refused = true;
+    stream.destroy(new Error(SUDO_REFUSED));
+  });
+  return () => refused;
+}
+
+/** Password prompts of keyboard-interactive: hidden input, and a prompt that asks for a password. */
+const PASSWORD_PROMPT = /password|mot de passe/i;
+
+/**
+ * The credential part of an ssh2 config. A password is also answered to the password prompts of
+ * keyboard-interactive (other prompts get an empty answer): many servers (Synology DSM among them)
+ * offer only that method for passwords. ssh2 checks the host key (hostVerifier) during key
+ * exchange, before any of it is sent.
  */
 function authenticate(
   client: SshClientLike,
@@ -62,7 +86,7 @@ function authenticate(
   if ("privateKey" in auth) return { privateKey: auth.privateKey };
   const { password } = auth;
   client.on("keyboard-interactive", (_name, _instructions, _lang, prompts, finish) =>
-    finish(prompts.map(() => password)),
+    finish(prompts.map((p) => (!p.echo && PASSWORD_PROMPT.test(p.prompt) ? password : ""))),
   );
   return { password, tryKeyboard: true };
 }
@@ -146,6 +170,7 @@ export class SshPool {
         conn.client.exec(host.dockerCommand, (err, s) => (err ? reject(err) : resolve(s)));
       });
       stream.once("close", () => this.release(host.id, conn));
+      watchSudo(stream);
       return stream;
     } catch (err) {
       this.release(host.id, conn);
@@ -254,43 +279,97 @@ export const connectSsh2: SshPoolOptions["connect"] = () => new Client();
 /** What a connection test reaches, from the draft. */
 export type ProbeTarget = Pick<HostConfig, "address" | "port" | "username" | "dockerCommand">;
 
+const newClient = (): SshClientLike => new Client();
+
 /**
- * Connects accepting any host key, only to capture its fingerprint for the user
- * to confirm, then asks Docker for its version through the draft's docker command.
- * Persists nothing.
+ * Phase 1 of a password test: connects only to capture the host key's fingerprint, and refuses
+ * the key, so the connection ends during key exchange, before any authentication. An empty
+ * fingerprint means the connection failed before key exchange.
  */
-export function probeHost(
-  target: ProbeTarget,
-  auth: SshAuth,
-  createClient: () => SshClientLike = () => new Client(),
-): Promise<{ fingerprint: string; dockerVersion?: string; error?: string }> {
+export function scanHostKey(
+  target: Pick<HostConfig, "address" | "port" | "username">,
+  createClient: () => SshClientLike = newClient,
+): Promise<{ fingerprint: string; error?: string }> {
   return new Promise((resolve) => {
     const client = createClient();
     let fingerprint = "";
     let settled = false;
+    const finish = (error: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      client.end();
+      resolve(fingerprint ? { fingerprint } : { fingerprint, error });
+    };
+    const timer = setTimeout(() => finish("timed out"), READY_TIMEOUT * 2);
+    timer.unref();
+    client.on("error", (err) => finish(err.message));
+    client.on("close", () => finish("connection closed"));
+    client.on("ready", () => finish("host key accepted unexpectedly"));
+    client.connect({
+      host: target.address,
+      port: target.port,
+      username: target.username,
+      readyTimeout: READY_TIMEOUT,
+      hostVerifier: (key: Buffer) => {
+        fingerprint = fingerprintOf(key);
+        return false;
+      },
+    });
+  });
+}
+
+export interface ProbeOptions {
+  /**
+   * The host key to require, checked before authentication. Required for a password: a password
+   * goes only to a host key that is pinned or that the user confirmed. Without it (key auth), any
+   * key is accepted, only to show its fingerprint: a key signature is useless to another server.
+   */
+  expectedFingerprint?: string;
+  createClient?: () => SshClientLike;
+}
+
+/**
+ * Connects, then asks Docker for its version through the draft's docker command. Persists
+ * nothing. The fingerprint returned is the one the host presented.
+ */
+export function probeHost(
+  target: ProbeTarget,
+  auth: SshAuth,
+  { expectedFingerprint, createClient = newClient }: ProbeOptions = {},
+): Promise<{ fingerprint: string; dockerVersion?: string; error?: string }> {
+  if ("password" in auth && !expectedFingerprint) {
+    return Promise.resolve({ fingerprint: "", error: "host key not verified" });
+  }
+  return new Promise((resolve) => {
+    const client = createClient();
+    let fingerprint = "";
+    let settled = false;
+    let sudoRefused = () => false;
     const finish = (result: { dockerVersion?: string; error?: string }) => {
       if (settled) return;
       settled = true;
       client.end();
       resolve({ fingerprint, ...result });
     };
-    const timer = setTimeout(() => finish({ error: "timed out" }), READY_TIMEOUT * 2);
+    const fail = (message: string) => {
+      clearTimeout(timer);
+      if (expectedFingerprint && fingerprint && fingerprint !== expectedFingerprint) {
+        message = new HostKeyMismatchError(expectedFingerprint, fingerprint).message;
+      } else if (sudoRefused()) message = SUDO_REFUSED;
+      finish({ error: message });
+    };
+    const timer = setTimeout(() => fail("timed out"), READY_TIMEOUT * 2);
     timer.unref();
-    client.on("error", (err) => {
-      clearTimeout(timer);
-      finish({ error: sshError(err).message });
-    });
-    client.on("close", () => {
-      clearTimeout(timer);
-      finish({ error: "connection closed" });
-    });
+    client.on("error", (err) => fail(sshError(err).message));
+    client.on("close", () => fail("connection closed"));
     client.on("ready", () => {
       client.exec(target.dockerCommand, (err, stream) => {
         if (err) {
-          clearTimeout(timer);
-          finish({ error: err.message });
+          fail(err.message);
           return;
         }
+        sudoRefused = watchSudo(stream);
         const req = http.get({ host: "docker", path: "/version", createConnection: () => stream }, (res) => {
           let body = "";
           res.setEncoding("utf8");
@@ -311,10 +390,7 @@ export function probeHost(
             }
           });
         });
-        req.on("error", (e) => {
-          clearTimeout(timer);
-          finish({ error: e.message });
-        });
+        req.on("error", (e) => fail(e.message));
       });
     });
     client.connect({
@@ -325,7 +401,7 @@ export function probeHost(
       readyTimeout: READY_TIMEOUT,
       hostVerifier: (key: Buffer) => {
         fingerprint = fingerprintOf(key);
-        return true;
+        return expectedFingerprint === undefined || fingerprint === expectedFingerprint;
       },
     });
   });

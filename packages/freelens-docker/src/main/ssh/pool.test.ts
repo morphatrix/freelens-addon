@@ -2,7 +2,7 @@ import { EventEmitter, once } from "node:events";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { fingerprintOf } from "./host-key";
-import { HostKeyMismatchError, probeHost, SshPool } from "./pool";
+import { HostKeyMismatchError, probeHost, SshPool, scanHostKey } from "./pool";
 import type { Duplex } from "node:stream";
 
 import type { ConnectConfig, Prompt } from "ssh2";
@@ -41,6 +41,9 @@ class FakeClient extends EventEmitter implements SshClientLike {
   ended = false;
   config?: ConnectConfig;
   answers?: string[];
+  /** The password as the server would receive it: only once the host key was accepted. */
+  sentPassword?: string;
+  stderr?: PassThrough;
 
   constructor(private readonly opts: FakeOptions = {}) {
     super();
@@ -55,6 +58,7 @@ class FakeClient extends EventEmitter implements SshClientLike {
         this.emit("error", new Error("Host denied (verification failed)"));
         return;
       }
+      if (config.password !== undefined) this.sentPassword = config.password;
       if (this.opts.refuseAuth) {
         this.emit(
           "error",
@@ -78,7 +82,9 @@ class FakeClient extends EventEmitter implements SshClientLike {
   exec(command: string, cb: (err: Error | undefined, stream: Duplex) => void): this {
     this.execCalls++;
     this.commands.push(command);
-    setImmediate(() => cb(undefined, new PassThrough()));
+    const stream = new PassThrough();
+    if (this.stderr) Object.assign(stream, { stderr: this.stderr });
+    setImmediate(() => cb(undefined, stream));
     return this;
   }
 
@@ -222,6 +228,30 @@ describe("SshPool", () => {
     expect(clients[0].answers).toEqual([PASSWORD, PASSWORD]);
   });
 
+  it("answers the password only to password prompts that do not echo", async () => {
+    const prompts = [
+      { prompt: "Password: ", echo: false },
+      { prompt: "Mot de passe : ", echo: false },
+      { prompt: "Verification code: ", echo: false },
+      { prompt: "Password (shown): ", echo: true },
+    ];
+    const { pool, clients } = setup(SERVER_KEY, false, { keyboardPrompts: prompts });
+    await pool.openChannel({ ...host, auth: "password" }, { password: PASSWORD });
+    expect(clients[0].answers).toEqual([PASSWORD, PASSWORD, "", ""]);
+  });
+
+  it("ends a channel refused by sudo -n with a readable error", async () => {
+    const { pool, clients } = setup();
+    const opening = pool.openChannel(host, KEY);
+    const stderr = new PassThrough();
+    clients[0]!.stderr = stderr;
+    const channel = await opening;
+    const failed = once(channel, "error");
+    stderr.write("sudo: a password is required\n");
+    const [err] = (await failed) as [Error];
+    expect(err.message).toBe("sudo refusé : autorisez la commande Docker sans mot de passe (sudoers)");
+  });
+
   it("runs the host's docker command on each channel", async () => {
     const { pool, clients } = setup();
     await pool.openChannel({ ...host, dockerCommand: "sudo -n /usr/local/bin/docker system dial-stdio" }, KEY);
@@ -257,6 +287,33 @@ describe("SshPool", () => {
   });
 });
 
+describe("scanHostKey", () => {
+  const target = { address: "10.0.0.5", port: 2222, username: "admin" };
+
+  it("captures the fingerprint and refuses the key, so nothing is authenticated", async () => {
+    const client = new FakeClient({ keyboardPrompts: [{ prompt: "Password: ", echo: false }] });
+    const result = await scanHostKey(target, () => client);
+    expect(result).toEqual({ fingerprint: host.hostKeyFingerprint });
+    expect(client.config).not.toHaveProperty("password");
+    expect(client.config).not.toHaveProperty("privateKey");
+    expect(client.config?.tryKeyboard).toBeFalsy();
+    expect(client.answers).toBeUndefined();
+  });
+
+  it("reports a failure before key exchange", async () => {
+    const client = new FakeClient();
+    client.connect = function (this: FakeClient, config: ConnectConfig) {
+      this.config = config;
+      setImmediate(() => this.emit("error", new Error("connect ECONNREFUSED 10.0.0.5:2222")));
+      return this;
+    };
+    expect(await scanHostKey(target, () => client)).toEqual({
+      fingerprint: "",
+      error: "connect ECONNREFUSED 10.0.0.5:2222",
+    });
+  });
+});
+
 describe("probeHost", () => {
   const target = {
     address: "10.0.0.5",
@@ -264,6 +321,7 @@ describe("probeHost", () => {
     username: "admin",
     dockerCommand: "sudo -n docker system dial-stdio",
   };
+  const expectedFingerprint = host.hostKeyFingerprint;
 
   it("authenticates with the password and keyboard-interactive, and runs the draft's docker command", async () => {
     const client = new FakeClient({ keyboardPrompts: [{ prompt: "Password: ", echo: false }] });
@@ -272,7 +330,7 @@ describe("probeHost", () => {
       setImmediate(() => cb(new Error("exec refused"), new PassThrough()));
       return client;
     });
-    const result = await probeHost(target, { password: PASSWORD }, () => client);
+    const result = await probeHost(target, { password: PASSWORD }, { expectedFingerprint, createClient: () => client });
     expect(client.config).toMatchObject({
       host: "10.0.0.5",
       port: 2222,
@@ -286,22 +344,64 @@ describe("probeHost", () => {
     expect(result).toEqual({ fingerprint: host.hostKeyFingerprint, error: "exec refused" });
   });
 
+  it("never sends a password to a host key other than the expected one", async () => {
+    const client = new FakeClient({
+      presentedKey: Buffer.from("attacker-key"),
+      keyboardPrompts: [{ prompt: "Password: ", echo: false }],
+    });
+    const result = await probeHost(target, { password: PASSWORD }, { expectedFingerprint, createClient: () => client });
+    expect(client.sentPassword).toBeUndefined();
+    expect(client.answers).toBeUndefined();
+    expect(result).toEqual({
+      fingerprint: fingerprintOf(Buffer.from("attacker-key")),
+      error: `host key mismatch: expected ${expectedFingerprint}, got ${fingerprintOf(Buffer.from("attacker-key"))}`,
+    });
+  });
+
+  it("refuses a password probe without an expected fingerprint, before connecting", async () => {
+    const createClient = vi.fn(() => new FakeClient());
+    const result = await probeHost(target, { password: PASSWORD }, { createClient });
+    expect(createClient).not.toHaveBeenCalled();
+    expect(result).toEqual({ fingerprint: "", error: "host key not verified" });
+  });
+
+  it("a key probe without expected fingerprint accepts the key, to show it", async () => {
+    const client = new FakeClient({ presentedKey: Buffer.from("other-key"), refuseAuth: true });
+    const result = await probeHost(target, KEY, { createClient: () => client });
+    expect(result.fingerprint).toBe(fingerprintOf(Buffer.from("other-key")));
+  });
+
   it.each([
     ["key", KEY],
     ["password", { password: PASSWORD }],
   ] as const)("reports a refused %s authentication as such", async (_auth, credential) => {
     const client = new FakeClient({ refuseAuth: true });
-    const result = await probeHost(target, credential, () => client);
+    const result = await probeHost(target, credential, { expectedFingerprint, createClient: () => client });
     expect(result).toEqual({ fingerprint: host.hostKeyFingerprint, error: "authentification refusée" });
     expect(JSON.stringify(result)).not.toContain(PASSWORD);
   });
 
   it("uses the key alone for a key", async () => {
     const client = new FakeClient({ refuseAuth: true });
-    await probeHost(target, KEY, () => client);
+    await probeHost(target, KEY, { createClient: () => client });
     expect(client.config).toMatchObject({ privateKey: "PEM" });
     expect(client.config).not.toHaveProperty("password");
     expect(client.config?.tryKeyboard).toBeFalsy();
+  });
+
+  it("reports a sudo -n refusal readably", async () => {
+    const client = new FakeClient();
+    client.stderr = new PassThrough();
+    vi.spyOn(client, "exec").mockImplementation((_command, cb) => {
+      const stream = Object.assign(new PassThrough(), { stderr: client.stderr });
+      setImmediate(() => {
+        cb(undefined, stream);
+        client.stderr!.write("sudo: a password is required\n");
+      });
+      return client;
+    });
+    const result = await probeHost(target, KEY, { createClient: () => client });
+    expect(result.error).toBe("sudo refusé : autorisez la commande Docker sans mot de passe (sudoers)");
   });
 });
 
