@@ -64,9 +64,27 @@ function KubeObjectListLayout({ store, renderTableContents }: KubeObjectListLayo
   );
 }
 
+type Props = { children?: React.ReactNode; onClick?: (e: React.MouseEvent) => void; style?: React.CSSProperties };
+
+// Table parts and icons as plain elements that keep their click handlers, for the containers table.
+const plain =
+  (className: string) =>
+  ({ children, onClick, style }: Props) =>
+    React.createElement("div", { className, onClick, style }, children);
+
+function Icon({ material, tooltip, onClick }: { material: string; tooltip?: string; onClick?: Props["onClick"] }) {
+  return React.createElement("i", { "aria-label": tooltip ?? material, onClick }, material);
+}
+
 export const Renderer = {
   Component: {
     KubeObjectListLayout,
+    Icon,
+    Spinner: plain("Spinner"),
+    Table: plain("Table"),
+    TableHead: plain("TableHead"),
+    TableRow: plain("TableRow"),
+    TableCell: plain("TableCell"),
   },
   K8sApi: {
     LensExtensionKubeObject,

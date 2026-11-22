@@ -25,7 +25,7 @@ const {
   Tabs,
 } = Renderer.Component;
 
-type TabId = "summary" | "compose" | "ports" | "networks" | "storage" | "env" | "logs";
+export type TabId = "summary" | "compose" | "ports" | "networks" | "storage" | "env" | "logs";
 
 const TABS: [TabId, string][] = [
   ["summary", "Résumé"],
@@ -42,7 +42,8 @@ const MASK = "••••••";
 
 export interface ContainerDetailsProps {
   ipc: IpcLike;
-  target: { hostId: HostId; container: ContainerSummary } | null;
+  /** `tab`: the tab to open on, Résumé by default. */
+  target: { hostId: HostId; container: ContainerSummary; tab?: TabId } | null;
   onClose: () => void;
   onExec: (container: ContainerSummary) => void;
 }
@@ -50,7 +51,15 @@ export interface ContainerDetailsProps {
 export function ContainerDetails({ ipc, target, onClose, onExec }: ContainerDetailsProps) {
   return (
     <Drawer open={target !== null} title={target?.container.name ?? ""} onClose={onClose} size="720px">
-      {target && <DetailBody key={`${target.hostId}/${target.container.id}`} ipc={ipc} {...target} onExec={onExec} />}
+      {/* A new tab asked for the same container opens on it too. */}
+      {target && (
+        <DetailBody
+          key={`${target.hostId}/${target.container.id}/${target.tab ?? ""}`}
+          ipc={ipc}
+          {...target}
+          onExec={onExec}
+        />
+      )}
     </Drawer>
   );
 }
@@ -59,14 +68,16 @@ function DetailBody({
   ipc,
   hostId,
   container,
+  tab: initialTab = "summary",
   onExec,
 }: {
   ipc: IpcLike;
   hostId: HostId;
   container: ContainerSummary;
+  tab?: TabId;
   onExec: (container: ContainerSummary) => void;
 }) {
-  const [tab, setTab] = useState<TabId>("summary");
+  const [tab, setTab] = useState<TabId>(initialTab);
   const [detail, setDetail] = useState<ContainerDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 

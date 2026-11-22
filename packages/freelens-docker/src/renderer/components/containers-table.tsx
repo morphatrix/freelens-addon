@@ -16,12 +16,20 @@ export interface ContainersTableProps {
   onOpenDetail: (container: ContainerSummary) => void;
   onAction: (container: ContainerSummary, action: ContainerAction) => void;
   onExec: (container: ContainerSummary) => void;
+  /** Opens the detail on its Logs tab. */
+  onLogs: (container: ContainerSummary) => void;
 }
 
 const mono = { fontFamily: "var(--font-monospace)" };
 
+/** An icon's click runs its action only: the row under it must not open the detail. */
+const only = (run: () => void) => (e: MouseEvent) => {
+  e.stopPropagation();
+  run();
+};
+
 export const ContainersTable = observer(
-  ({ containers, stats, busy, onOpenDetail, onAction, onExec }: ContainersTableProps) => (
+  ({ containers, stats, busy, onOpenDetail, onAction, onExec, onLogs }: ContainersTableProps) => (
     <Table selectable scrollable={false}>
       <TableHead>
         <TableCell style={{ flex: 2 }}>Nom</TableCell>
@@ -36,12 +44,17 @@ export const ContainersTable = observer(
       {containers.map((c) => {
         const s = stats?.get(c.id);
         const running = c.state === "running";
-        const act = (action: ContainerAction) => (e: MouseEvent) => {
+        const act = (action: ContainerAction) => only(() => onAction(c, action));
+        // Freelens' Drawer closes on a window click outside it that is not default-prevented,
+        // and the click that opens it is one: without this, it closed at once. Stopped as well,
+        // so the click never reaches window listeners.
+        const open = (e: MouseEvent) => {
+          e.preventDefault();
           e.stopPropagation();
-          onAction(c, action);
+          onOpenDetail(c);
         };
         return (
-          <TableRow key={c.id} onClick={() => onOpenDetail(c)}>
+          <TableRow key={c.id} onClick={open}>
             <TableCell style={{ flex: 2 }}>{c.name}</TableCell>
             <TableCell style={{ flex: 2, ...mono }}>{c.image}</TableCell>
             <TableCell>
@@ -52,21 +65,14 @@ export const ContainersTable = observer(
             <TableCell>{running && s ? formatMemory(s.memBytes) : ""}</TableCell>
             <TableCell style={{ flex: 2, ...mono }}>{portsCell(c)}</TableCell>
             <TableCell>
+              <Icon material="subject" interactive tooltip="Logs" onClick={only(() => onLogs(c))} />
               {busy.has(c.id) ? (
                 <Spinner />
               ) : running ? (
                 <>
                   <Icon material="stop" interactive tooltip="Stop" onClick={act("stop")} />
                   <Icon material="restart_alt" interactive tooltip="Restart" onClick={act("restart")} />
-                  <Icon
-                    material="terminal"
-                    interactive
-                    tooltip="Exec"
-                    onClick={(e: MouseEvent) => {
-                      e.stopPropagation();
-                      onExec(c);
-                    }}
-                  />
+                  <Icon material="terminal" interactive tooltip="Exec" onClick={only(() => onExec(c))} />
                 </>
               ) : (
                 <Icon material="play_arrow" interactive tooltip="Start" onClick={act("start")} />
