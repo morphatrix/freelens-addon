@@ -12,11 +12,12 @@ export function validateDraft(d: HostDraft): string[] {
   return errors;
 }
 
-const slugify = (name: string) =>
-  name
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "") || "host";
+const MAX_ID_LENGTH = 64;
+
+const trimDashes = (s: string) => s.replace(/^-+|-+$/g, "");
+
+const slugify = (name: string, max = MAX_ID_LENGTH) =>
+  trimDashes(trimDashes(name.toLowerCase().replace(/[^a-z0-9]+/g, "-")).slice(0, max)) || "host";
 
 export class HostRegistry {
   private hosts: HostConfig[] = [];
@@ -73,7 +74,10 @@ export class HostRegistry {
   private freeId(name: string): HostId {
     const base = slugify(name);
     let id = base;
-    for (let n = 2; this.get(id); n++) id = `${base}-${n}`;
+    for (let n = 2; this.get(id); n++) {
+      const suffix = `-${n}`;
+      id = `${slugify(name, MAX_ID_LENGTH - suffix.length)}${suffix}`;
+    }
     return id;
   }
 

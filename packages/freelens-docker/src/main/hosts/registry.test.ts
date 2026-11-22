@@ -32,6 +32,18 @@ describe("HostRegistry", () => {
     expect(reg2.list()[0].hostKeyFingerprint).toBe("SHA256:abc");
   });
 
+  it("caps slug ids at 64 chars including the numeric suffix", async () => {
+    const reg = new HostRegistry(file);
+    const long = "a".repeat(40) + " " + "b".repeat(100);
+    const ids: string[] = [];
+    for (let i = 0; i < 12; i++) ids.push((await reg.upsert(draft({ name: long }), "fp")).id);
+    for (const id of ids) {
+      expect(id.length).toBeLessThanOrEqual(64);
+      expect(id).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+    }
+    expect(new Set(ids).size).toBe(12);
+  });
+
   it("assigns slug id", async () => {
     const reg = new HostRegistry(file);
     const a = await reg.upsert(draft(), "fp");

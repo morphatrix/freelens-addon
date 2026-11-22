@@ -7,7 +7,7 @@ export interface CredentialStore {
   delete(key: string): Promise<void>;
 }
 
-const keyOf = (id: HostId) => `host:${id}:privateKey`;
+const keyOf = (id: HostId) => `host.${id}.privateKey`;
 
 export class HostSecrets {
   constructor(private readonly store: CredentialStore) {}
