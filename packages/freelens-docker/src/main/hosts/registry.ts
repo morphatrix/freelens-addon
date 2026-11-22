@@ -1,4 +1,5 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
 import type { HostConfig, HostDraft, HostId } from "../../common/types";
@@ -19,8 +20,13 @@ const trimDashes = (s: string) => s.replace(/^-+|-+$/g, "");
 const slugify = (name: string, max = MAX_ID_LENGTH) =>
   trimDashes(trimDashes(name.toLowerCase().replace(/[^a-z0-9]+/g, "-")).slice(0, max)) || "host";
 
+/**
+ * Hosts persisted in one JSON file. A change is written first and applied in memory only once the
+ * file holds it; changes are written one at a time, in call order.
+ */
 export class HostRegistry {
   private hosts: HostConfig[] = [];
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly file: string) {}
 
@@ -53,22 +59,34 @@ export class HostRegistry {
     return this.hosts.find((h) => h.id === id);
   }
 
-  async upsert(draft: HostDraft, fingerprint: string): Promise<HostConfig> {
-    const existing = draft.id ? this.get(draft.id) : undefined;
-    const { id: _id, ...fields } = draft;
-    const host: HostConfig = {
-      ...fields,
-      id: existing?.id ?? this.freeId(draft.name),
-      hostKeyFingerprint: fingerprint,
-    };
-    this.hosts = existing ? this.hosts.map((h) => (h.id === host.id ? host : h)) : [...this.hosts, host];
-    await this.save();
-    return host;
+  upsert(draft: HostDraft, fingerprint: string): Promise<HostConfig> {
+    return this.change(() => {
+      const existing = draft.id ? this.get(draft.id) : undefined;
+      const { id: _id, ...fields } = draft;
+      const host: HostConfig = {
+        ...fields,
+        id: existing?.id ?? this.freeId(draft.name),
+        hostKeyFingerprint: fingerprint,
+      };
+      const next = existing ? this.hosts.map((h) => (h.id === host.id ? host : h)) : [...this.hosts, host];
+      return { next, result: host };
+    });
   }
 
-  async remove(id: HostId): Promise<void> {
-    this.hosts = this.hosts.filter((h) => h.id !== id);
-    await this.save();
+  remove(id: HostId): Promise<void> {
+    return this.change(() => ({ next: this.hosts.filter((h) => h.id !== id), result: undefined }));
+  }
+
+  /** Queues a change: computed from the list as the previous changes left it, written, then applied. */
+  private change<T>(compute: () => { next: HostConfig[]; result: T }): Promise<T> {
+    const run = this.queue.then(async () => {
+      const { next, result } = compute();
+      await this.write(next);
+      this.hosts = next;
+      return result;
+    });
+    this.queue = run.catch(() => undefined);
+    return run;
   }
 
   private freeId(name: string): HostId {
@@ -81,10 +99,15 @@ export class HostRegistry {
     return id;
   }
 
-  private async save(): Promise<void> {
+  private async write(hosts: HostConfig[]): Promise<void> {
     await mkdir(dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.tmp`;
-    await writeFile(tmp, `${JSON.stringify(this.hosts, null, 2)}\n`, "utf8");
-    await rename(tmp, this.file);
+    const tmp = `${this.file}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(tmp, `${JSON.stringify(hosts, null, 2)}\n`, "utf8");
+      await rename(tmp, this.file);
+    } catch (e) {
+      await rm(tmp, { force: true }).catch(() => undefined);
+      throw e;
+    }
   }
 }

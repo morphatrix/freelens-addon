@@ -1,7 +1,7 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { beforeEach, describe, expect, it } from "vitest";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HostRegistry, validateDraft } from "./registry";
 
 import type { HostDraft } from "../../common/types";
@@ -19,6 +19,12 @@ let file: string;
 beforeEach(async () => {
   file = join(await mkdtemp(join(tmpdir(), "registry-")), "hosts.json");
 });
+afterEach(async () => {
+  await chmod(dirname(file), 0o700);
+});
+
+/** Makes every later write of the registry file fail (EACCES), as a full or read-only disk would. */
+const failWrites = () => chmod(dirname(file), 0o500);
 
 describe("HostRegistry", () => {
   it("persists without secrets", async () => {
@@ -68,6 +74,51 @@ describe("HostRegistry", () => {
     await reg.remove(a.id);
     expect(reg.get(a.id)).toBeUndefined();
     expect(JSON.parse(await readFile(file, "utf8"))).toEqual([]);
+  });
+
+  it("a failed write of an existing host leaves memory and file unchanged", async () => {
+    const reg = new HostRegistry(file);
+    const a = await reg.upsert(draft(), "fp");
+    const before = reg.get(a.id);
+    await failWrites();
+    await expect(reg.upsert(draft({ id: a.id, address: "10.0.0.6" }), "fp2")).rejects.toThrow();
+    expect(reg.get(a.id)).toBe(before);
+    expect(reg.list()).toEqual([before]);
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual([before]);
+  });
+
+  it("a failed write of a new host or a removal leaves memory unchanged", async () => {
+    const reg = new HostRegistry(file);
+    const a = await reg.upsert(draft(), "fp");
+    await failWrites();
+    await expect(reg.upsert(draft({ name: "Other" }), "fp")).rejects.toThrow();
+    await expect(reg.remove(a.id)).rejects.toThrow();
+    expect(reg.list().map((h) => h.id)).toEqual([a.id]);
+  });
+
+  it("concurrent saves are all persisted, with distinct ids and no leftover temp file", async () => {
+    const reg = new HostRegistry(file);
+    const saved = await Promise.all([
+      reg.upsert(draft(), "fp1"),
+      reg.upsert(draft(), "fp2"),
+      reg.upsert(draft({ name: "Pi" }), "fp3"),
+    ]);
+    expect(saved.map((h) => h.id)).toEqual(["event-horizon", "event-horizon-2", "pi"]);
+    const onDisk = JSON.parse(await readFile(file, "utf8")) as { id: string }[];
+    expect(onDisk.map((h) => h.id)).toEqual(["event-horizon", "event-horizon-2", "pi"]);
+    expect(reg.list()).toEqual(onDisk);
+    expect(await readdir(dirname(file))).toEqual(["hosts.json"]);
+  });
+
+  it("a failed save does not block the next one", async () => {
+    const reg = new HostRegistry(file);
+    await reg.upsert(draft(), "fp");
+    await failWrites();
+    const failed = reg.upsert(draft({ name: "B" }), "fp");
+    await expect(failed).rejects.toThrow();
+    await chmod(dirname(file), 0o700);
+    await reg.upsert(draft({ name: "C" }), "fp");
+    expect(reg.list().map((h) => h.id)).toEqual(["event-horizon", "c"]);
   });
 
   it("missing file yields empty list", async () => {

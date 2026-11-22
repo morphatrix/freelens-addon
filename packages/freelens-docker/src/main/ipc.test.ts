@@ -411,6 +411,43 @@ describe("host edit and delete retire old connections", () => {
     expect(deps.pendingKeys.has(keyId)).toBe(true);
   });
 
+  it("a failed registry write on save keeps memory unchanged and retires connections", async () => {
+    const { id } = await savedHost();
+    const before = deps.registry.get(id);
+    const { keyId } = (await call(IPC.keyGenerate)) as { keyId: string };
+    vi.spyOn(deps.registry as unknown as { write: () => Promise<void> }, "write").mockRejectedValueOnce(
+      new Error("disk full"),
+    );
+    calls = [];
+    await expect(call(IPC.hostsSave, { ...draft, id, address: "10.0.0.9" }, "SHA256:new", keyId)).rejects.toThrow(
+      "disk full",
+    );
+    expect(deps.registry.get(id)).toBe(before);
+    expect(calls).toEqual(["pool.closeHost"]);
+  });
+
+  it("a new host whose key cannot be stored is removed and its connections retired", async () => {
+    const { keyId } = (await call(IPC.keyGenerate)) as { keyId: string };
+    vi.spyOn(store, "set").mockRejectedValueOnce(new Error("keychain locked"));
+    calls = [];
+    await expect(call(IPC.hostsSave, draft, "SHA256:pinned", keyId)).rejects.toThrow("keychain locked");
+    expect(deps.registry.list()).toEqual([]);
+    expect(calls).toEqual(["pool.closeHost"]);
+  });
+
+  it("a failed registry remove keeps the host and its key", async () => {
+    const { id } = await savedHost();
+    const pem = await deps.secrets.getPrivateKey(id);
+    vi.spyOn(deps.registry as unknown as { write: () => Promise<void> }, "write").mockRejectedValueOnce(
+      new Error("disk full"),
+    );
+    calls = [];
+    await expect(call(IPC.hostsDelete, id)).rejects.toThrow("disk full");
+    expect(deps.registry.get(id)).toBeDefined();
+    expect(await deps.secrets.getPrivateKey(id)).toBe(pem);
+    expect(calls).toEqual(["pool.closeHost", "pool.closeHost", "watcher.refresh"]);
+  });
+
   it("save of an existing host leaves the entry unchanged when the secret write fails", async () => {
     const { id } = await savedHost();
     const before = deps.registry.get(id);

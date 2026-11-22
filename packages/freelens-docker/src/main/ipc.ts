@@ -184,6 +184,8 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: MainDeps): void
       try {
         host = await registry.upsert(draft, fingerprint);
       } catch (e) {
+        // A client may have reached the new key meanwhile.
+        pool.closeHost(existing.id);
         if (pem !== undefined) {
           await (previous === undefined
             ? secrets.delete(existing.id)
@@ -198,7 +200,11 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: MainDeps): void
       try {
         await secrets.setPrivateKey(host.id, pem);
       } catch (e) {
-        await registry.remove(host.id);
+        try {
+          await registry.remove(host.id);
+        } finally {
+          pool.closeHost(host.id);
+        }
         throw e;
       }
     }
@@ -214,14 +220,12 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: MainDeps): void
     sessions.stopHost(id);
     try {
       await registry.remove(id);
+      // Only once the host is gone from the file: a failed write keeps the host, so it keeps its key.
+      await secrets.delete(id);
     } finally {
-      try {
-        await secrets.delete(id);
-      } finally {
-        // Again: a client built before the registry change may have reconnected meanwhile.
-        pool.closeHost(id);
-        refresh();
-      }
+      // Again: a client built before the registry change may have reconnected meanwhile.
+      pool.closeHost(id);
+      refresh();
     }
   });
 
