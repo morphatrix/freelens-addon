@@ -1,0 +1,184 @@
+import { describe, expect, it } from "vitest";
+import {
+  canSave,
+  confirmFingerprint,
+  draftComplete,
+  fingerprintToSave,
+  hasKey,
+  initialWizard,
+  isHostKeyMismatch,
+  needsConfirmation,
+  needsTest,
+  recordTest,
+  setDraft,
+  setKey,
+  testParams,
+} from "./host-wizard";
+
+import type { ConnectionTest, HostConfig } from "../common/types";
+
+const host: HostConfig = {
+  id: "h1",
+  name: "eventhorizon",
+  transport: "ssh",
+  address: "10.0.0.5",
+  port: 22,
+  username: "freelens",
+  hostKeyFingerprint: "SHA256:old",
+};
+
+const ok = (over: Partial<ConnectionTest> = {}): ConnectionTest => ({
+  ok: true,
+  fingerprint: "SHA256:new",
+  knownHostsMatch: false,
+  dockerVersion: "27.0.1",
+  ...over,
+});
+
+/** A wizard whose current parameters were tested with `result`. */
+function tested(w: ReturnType<typeof initialWizard>, result: ConnectionTest) {
+  return recordTest(w, testParams(w), result);
+}
+
+describe("initialWizard", () => {
+  it("starts a new host with port 22, user freelens, at step 1", () => {
+    const w = initialWizard();
+    expect(w.draft).toEqual({ name: "", transport: "ssh", address: "", port: 22, username: "freelens" });
+    expect(w.step).toBe(1);
+    expect(hasKey(w)).toBe(false);
+  });
+
+  it("edits a host with its id and keeps its key", () => {
+    const w = initialWizard(host);
+    expect(w.draft).toEqual({
+      id: "h1",
+      name: "eventhorizon",
+      transport: "ssh",
+      address: "10.0.0.5",
+      port: 22,
+      username: "freelens",
+    });
+    expect(hasKey(w)).toBe(true);
+    expect(w.step).toBe(1);
+  });
+
+  it("opens the review of the fingerprint at step 3", () => {
+    expect(initialWizard(host, true).step).toBe(3);
+  });
+});
+
+describe("draftComplete", () => {
+  it("requires name, address, user and a valid port", () => {
+    const w = initialWizard();
+    expect(draftComplete(w.draft)).toBe(false);
+    const full = setDraft(w, { name: "a", address: "b" }).draft;
+    expect(draftComplete(full)).toBe(true);
+    expect(draftComplete({ ...full, port: 0 })).toBe(false);
+    expect(draftComplete({ ...full, port: 65536 })).toBe(false);
+    expect(draftComplete({ ...full, port: 22.5 })).toBe(false);
+    expect(draftComplete({ ...full, username: " " })).toBe(false);
+  });
+});
+
+describe("save decision", () => {
+  const fresh = () => setKey(setDraft(initialWizard(), { name: "a", address: "10.0.0.5" }), "k1");
+
+  it("cannot save before a test", () => {
+    expect(canSave(fresh())).toBe(false);
+    expect(needsTest(fresh())).toBe(true);
+    // Editing too: the pinned fingerprint is not reused without a test.
+    expect(canSave(initialWizard(host))).toBe(false);
+  });
+
+  it("saves the tested fingerprint when known_hosts has it", () => {
+    const w = tested(fresh(), ok({ knownHostsMatch: true }));
+    expect(needsConfirmation(w)).toBe(false);
+    expect(canSave(w)).toBe(true);
+    expect(fingerprintToSave(w)).toBe("SHA256:new");
+  });
+
+  it("requires the explicit confirmation when known_hosts does not have it", () => {
+    let w = tested(fresh(), ok());
+    expect(needsConfirmation(w)).toBe(true);
+    expect(canSave(w)).toBe(false);
+    w = confirmFingerprint(w, true);
+    expect(canSave(w)).toBe(true);
+    expect(fingerprintToSave(w)).toBe("SHA256:new");
+    expect(canSave(confirmFingerprint(w, false))).toBe(false);
+  });
+
+  it("cannot save after a failed test, even with a fingerprint", () => {
+    const w = confirmFingerprint(tested(fresh(), ok({ ok: false, error: "permission denied" })), true);
+    expect(canSave(w)).toBe(false);
+    expect(needsConfirmation(w)).toBe(false);
+  });
+
+  it("cannot save without a fingerprint (failure before key exchange)", () => {
+    const w = tested(fresh(), { ok: false, knownHostsMatch: false, error: "ECONNREFUSED" });
+    expect(needsConfirmation(w)).toBe(false);
+    expect(canSave(w)).toBe(false);
+    expect(fingerprintToSave(w)).toBeNull();
+  });
+
+  it.each([
+    ["the address", { address: "10.0.0.6" }],
+    ["the port", { port: 2222 }],
+    ["the user", { username: "other" }],
+  ])("changing %s invalidates the test and the confirmation", (_label, patch) => {
+    const w = confirmFingerprint(tested(fresh(), ok()), true);
+    const changed = setDraft(w, patch);
+    expect(needsTest(changed)).toBe(true);
+    expect(canSave(changed)).toBe(false);
+    expect(changed.confirmed).toBe(false);
+  });
+
+  it("changing the name keeps the test", () => {
+    const w = confirmFingerprint(tested(fresh(), ok()), true);
+    expect(canSave(setDraft(w, { name: "renamed" }))).toBe(true);
+  });
+
+  it("a new key invalidates the test", () => {
+    const w = tested(fresh(), ok({ knownHostsMatch: true }));
+    expect(canSave(setKey(w, "k2"))).toBe(false);
+  });
+
+  it("ignores a test result for parameters that changed while it ran", () => {
+    const w = fresh();
+    const params = testParams(w);
+    const moved = setDraft(w, { address: "10.0.0.9" });
+    const after = recordTest(moved, params, ok({ knownHostsMatch: true }));
+    expect(after.test).toBeNull();
+    expect(canSave(after)).toBe(false);
+  });
+
+  it("a new test clears the previous confirmation", () => {
+    const w = confirmFingerprint(tested(fresh(), ok()), true);
+    expect(tested(w, ok({ fingerprint: "SHA256:other" })).confirmed).toBe(false);
+  });
+
+  it("edits with the existing key: the test runs without key id and the fingerprint comes from it", () => {
+    const w = initialWizard(host, true);
+    expect(testParams(w).keyId).toBeUndefined();
+    const t = confirmFingerprint(tested(w, ok()), true);
+    expect(fingerprintToSave(t)).toBe("SHA256:new");
+  });
+
+  it("cannot confirm without a current test", () => {
+    expect(confirmFingerprint(fresh(), true).confirmed).toBe(false);
+  });
+});
+
+describe("isHostKeyMismatch", () => {
+  const down = (error?: string) => ({ hostId: "h1", status: "down" as const, error, running: 0, total: 0 });
+
+  it("matches a down host with the pool's mismatch error", () => {
+    expect(isHostKeyMismatch(down("host key mismatch: expected SHA256:a, got SHA256:b"))).toBe(true);
+  });
+
+  it("ignores other errors and states", () => {
+    expect(isHostKeyMismatch(down("ECONNREFUSED"))).toBe(false);
+    expect(isHostKeyMismatch(down())).toBe(false);
+    expect(isHostKeyMismatch({ ...down("host key mismatch: x"), status: "up" })).toBe(false);
+    expect(isHostKeyMismatch(undefined)).toBe(false);
+  });
+});

@@ -2,6 +2,7 @@ import { Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
 import { useState } from "react";
 import { errorMessage, hostStatusColor } from "../format";
+import { isHostKeyMismatch } from "../host-wizard";
 
 import type { HostConfig, HostState } from "../../common/types";
 import type { DockerStore } from "../store";
@@ -12,6 +13,8 @@ export interface HostListProps {
   store: DockerStore;
   onAdd: () => void;
   onEdit: (host: HostConfig) => void;
+  /** Opens the connection test of a host refused for a changed host key. */
+  onReview: (host: HostConfig) => void;
 }
 
 interface HostItemProps {
@@ -20,14 +23,16 @@ interface HostItemProps {
   selected: boolean;
   onSelect: () => void;
   onEdit: () => void;
+  onReview: () => void;
   onDelete: () => void;
 }
 
 const domId = (id: string) => `docker-host-${id.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 
-function HostItem({ host, state, selected, onSelect, onEdit, onDelete }: HostItemProps) {
+function HostItem({ host, state, selected, onSelect, onEdit, onReview, onDelete }: HostItemProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const id = domId(host.id);
+  const mismatch = isHostKeyMismatch(state);
   return (
     <>
       <div
@@ -50,6 +55,18 @@ function HostItem({ host, state, selected, onSelect, onEdit, onDelete }: HostIte
           tooltip={state?.error ?? state?.status ?? "connecting"}
         />
         <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{host.name}</span>
+        {mismatch && (
+          <Icon
+            material="key"
+            small
+            interactive
+            tooltip="Revoir l'empreinte"
+            onClick={(e) => {
+              e.stopPropagation();
+              onReview();
+            }}
+          />
+        )}
         <small>{state ? `${state.running}/${state.total}` : ""}</small>
       </div>
       <Menu
@@ -61,13 +78,14 @@ function HostItem({ host, state, selected, onSelect, onEdit, onDelete }: HostIte
         close={() => setMenuOpen(false)}
       >
         <MenuItem onClick={onEdit}>Modifier</MenuItem>
+        {mismatch && <MenuItem onClick={onReview}>Revoir l'empreinte</MenuItem>}
         <MenuItem onClick={onDelete}>Supprimer</MenuItem>
       </Menu>
     </>
   );
 }
 
-export const HostList = observer(({ store, onAdd, onEdit }: HostListProps) => {
+export const HostList = observer(({ store, onAdd, onEdit, onReview }: HostListProps) => {
   const remove = (host: HostConfig) =>
     ConfirmDialog.open({
       message: `Supprimer l'hôte ${host.name} et sa clé ?`,
@@ -97,6 +115,7 @@ export const HostList = observer(({ store, onAdd, onEdit }: HostListProps) => {
           selected={store.selected === host.id}
           onSelect={() => store.select(host.id)}
           onEdit={() => onEdit(host)}
+          onReview={() => onReview(host)}
           onDelete={() => remove(host)}
         />
       ))}

@@ -4,26 +4,32 @@ import { useEffect, useState } from "react";
 import { ContainerDetails } from "../components/container-details";
 import { ContainersTable } from "../components/containers-table";
 import { ExecForm, ExecPanel } from "../components/exec-terminal";
+import { HostForm } from "../components/host-form";
 import { HostList } from "../components/host-list";
 import { errorMessage } from "../format";
+import { isHostKeyMismatch } from "../host-wizard";
 import { DockerStore } from "../store";
 
-import type { ExecChoice, ExecTabInfo, ExecTarget } from "../components/exec-terminal";
 import type { ContainerAction, ContainerSummary, HostConfig } from "../../common/types";
+import type { ExecChoice, ExecTabInfo, ExecTarget } from "../components/exec-terminal";
 import type { IpcLike } from "../store";
 
 const { Button, ConfirmDialog, Icon, Notifications, SearchInput, Spinner } = Renderer.Component;
 
 export interface DockerPageProps {
   ipc: IpcLike;
-  /** The host form (Task 11), empty for a new host. */
-  onEditHost?: (host?: HostConfig) => void;
 }
 
-const todo = () => Notifications.info("todo");
+/** The open host form: a new host without `host`; `review` opens it at the connection test. */
+interface HostFormTarget {
+  key: number;
+  host?: HostConfig;
+  review: boolean;
+}
 
-export const DockerPage = observer(({ ipc, onEditHost = todo }: DockerPageProps) => {
+export const DockerPage = observer(({ ipc }: DockerPageProps) => {
   const [store] = useState(() => new DockerStore());
+  const [hostForm, setHostForm] = useState<HostFormTarget | null>(null);
   const [detail, setDetail] = useState<{ hostId: string; container: ContainerSummary } | null>(null);
   const [execTarget, setExecTarget] = useState<ExecTarget | null>(null);
   const [execTabs, setExecTabs] = useState<ExecTabInfo[]>([]);
@@ -85,6 +91,28 @@ export const DockerPage = observer(({ ipc, onEditHost = todo }: DockerPageProps)
     if (execActive === key) setExecActive(rest.at(-1)?.key ?? null);
   };
 
+  // A new key each time, so the form never keeps the state of a previous opening.
+  const openHostForm = (host?: HostConfig, review = false) =>
+    setHostForm({ key: Date.now(), ...(host ? { host } : {}), review });
+
+  const onHostSaved = async (saved: HostConfig) => {
+    setHostForm(null);
+    // reloadHosts records its failure in loadError, which the page shows.
+    await store.reloadHosts().catch(() => undefined);
+    if (store.hosts.some((h) => h.id === saved.id)) store.select(saved.id);
+  };
+
+  const hostFormDialog = hostForm && (
+    <HostForm
+      key={hostForm.key}
+      ipc={ipc}
+      host={hostForm.host}
+      reviewFingerprint={hostForm.review}
+      onClose={() => setHostForm(null)}
+      onSaved={(saved) => void onHostSaved(saved)}
+    />
+  );
+
   const root = { width: "100%", height: "100%", zIndex: 1, display: "flex" } as const;
 
   if (!store.hostsLoaded) {
@@ -108,7 +136,8 @@ export const DockerPage = observer(({ ipc, onEditHost = todo }: DockerPageProps)
       <div style={{ ...root, flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 16 }}>
         <Icon material="deployed_code" big />
         <p>Aucun hôte Docker.</p>
-        <Button primary label="Ajouter un hôte" onClick={() => onEditHost()} />
+        <Button primary label="Ajouter un hôte" onClick={() => openHostForm()} />
+        {hostFormDialog}
       </div>
     );
   }
@@ -119,7 +148,12 @@ export const DockerPage = observer(({ ipc, onEditHost = todo }: DockerPageProps)
 
   return (
     <div style={root}>
-      <HostList store={store} onAdd={() => onEditHost()} onEdit={(h) => onEditHost(h)} />
+      <HostList
+        store={store}
+        onAdd={() => openHostForm()}
+        onEdit={(h) => openHostForm(h)}
+        onReview={(h) => openHostForm(h, true)}
+      />
       <div style={{ flex: 1, minWidth: 0, height: "100%", display: "flex", flexDirection: "column" }}>
         <div
           style={{
@@ -143,7 +177,14 @@ export const DockerPage = observer(({ ipc, onEditHost = todo }: DockerPageProps)
             <div style={{ color: "var(--colorError)", marginBottom: 12 }}>{store.watchError}</div>
           )}
           {state?.status === "down" && (
-            <div style={{ color: "var(--colorError)", marginBottom: 12 }}>{state.error ?? "down"}</div>
+            <div
+              style={{ color: "var(--colorError)", marginBottom: 12, display: "flex", alignItems: "center", gap: 12 }}
+            >
+              <span>{state.error ?? "down"}</span>
+              {host && isHostKeyMismatch(state) && (
+                <Button primary label="Revoir l'empreinte" onClick={() => openHostForm(host, true)} />
+              )}
+            </div>
           )}
           {host && !loaded && state?.status !== "down" && <Spinner center />}
           {host && loaded && (
@@ -166,6 +207,7 @@ export const DockerPage = observer(({ ipc, onEditHost = todo }: DockerPageProps)
         onExec={(c) => detail && openExec(detail.hostId, c)}
       />
       <ExecForm target={execTarget} onSubmit={startExec} onCancel={() => setExecTarget(null)} />
+      {hostFormDialog}
     </div>
   );
 });
