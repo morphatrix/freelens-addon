@@ -13,7 +13,7 @@ import type {
 
 export type DockerLike = Pick<
   Docker,
-  "listContainers" | "getContainer" | "getEvents" | "getExec"
+  "listContainers" | "getContainer" | "getEvents"
 >;
 
 export interface HostWatcherDeps {

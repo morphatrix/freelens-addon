@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { IPC } from "../../common/types";
@@ -26,20 +27,28 @@ function setup(opts: { tty?: boolean; exitCode?: number } = {}) {
     logs: vi.fn(async () => logStream),
     exec: vi.fn(async () => exec),
   };
-  const docker = { getContainer: vi.fn(() => container) } as unknown as DockerLike;
+  const docker = {
+    getContainer: vi.fn(() => container),
+  } as unknown as DockerLike;
   const emit = vi.fn();
   const mgr = new SessionManager({ docker: async () => docker, emit });
   return { mgr, emit, container, exec, logStream, execStream };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 10));
-const ends = (emit: ReturnType<typeof vi.fn>) => emit.mock.calls.filter((c) => c[0] === IPC.evSessionEnd);
+const ends = (emit: ReturnType<typeof vi.fn>) =>
+  emit.mock.calls.filter((c) => c[0] === IPC.evSessionEnd);
 
 describe("SessionManager", () => {
   it("logs session streams demuxed text and ends on stop", async () => {
     const { mgr, emit, container, logStream } = setup();
-    const id = await mgr.startLogs("h", "c1", { tail: 50, timestamps: true });
-    expect(container.logs).toHaveBeenCalledWith(expect.objectContaining({ follow: true, tail: 50, timestamps: true }));
+    const id = await mgr.startLogs(randomUUID(), "h", "c1", {
+      tail: 50,
+      timestamps: true,
+    });
+    expect(container.logs).toHaveBeenCalledWith(
+      expect.objectContaining({ follow: true, tail: 50, timestamps: true }),
+    );
     const f = frame("hello\n");
     logStream.write(f.subarray(0, 5));
     logStream.write(f.subarray(5));
@@ -55,7 +64,10 @@ describe("SessionManager", () => {
 
   it("logs of a tty container bypass demux and keep split multibyte characters", async () => {
     const { mgr, emit, logStream } = setup({ tty: true });
-    const id = await mgr.startLogs("h", "c1", { tail: 10, timestamps: false });
+    const id = await mgr.startLogs(randomUUID(), "h", "c1", {
+      tail: 10,
+      timestamps: false,
+    });
     const b = Buffer.from("aéb", "utf8");
     logStream.write(b.subarray(0, 2));
     logStream.write(b.subarray(2));
@@ -69,7 +81,12 @@ describe("SessionManager", () => {
 
   it("exec forwards input and output", async () => {
     const { mgr, emit, container, exec, execStream } = setup();
-    const id = await mgr.startExec("h", "c1", { shell: "/bin/sh", user: "root", cols: 80, rows: 24 });
+    const id = await mgr.startExec(randomUUID(), "h", "c1", {
+      shell: "/bin/sh",
+      user: "root",
+      cols: 80,
+      rows: 24,
+    });
     expect(container.exec).toHaveBeenCalledWith({
       Cmd: ["/bin/sh"],
       Tty: true,
@@ -92,7 +109,11 @@ describe("SessionManager", () => {
 
   it("exec end on remote exit emits session end", async () => {
     const { mgr, emit, execStream } = setup();
-    const id = await mgr.startExec("h", "c1", { shell: "/bin/sh", cols: 80, rows: 24 });
+    const id = await mgr.startExec(randomUUID(), "h", "c1", {
+      shell: "/bin/sh",
+      cols: 80,
+      rows: 24,
+    });
     execStream.end();
     await tick();
     expect(ends(emit)).toEqual([[IPC.evSessionEnd, id]]);
@@ -106,16 +127,29 @@ describe("SessionManager", () => {
 
   it("exec reports shell not found on exit code 127", async () => {
     const { mgr, emit, execStream } = setup({ exitCode: 127 });
-    const id = await mgr.startExec("h", "c1", { shell: "/bin/zsh", cols: 80, rows: 24 });
+    const id = await mgr.startExec(randomUUID(), "h", "c1", {
+      shell: "/bin/zsh",
+      cols: 80,
+      rows: 24,
+    });
     execStream.end();
     await tick();
-    expect(ends(emit)).toEqual([[IPC.evSessionEnd, id, "shell not found: /bin/zsh"]]);
+    expect(ends(emit)).toEqual([
+      [IPC.evSessionEnd, id, "shell not found: /bin/zsh"],
+    ]);
   });
 
   it("stopAll closes every session", async () => {
     const { mgr, emit, logStream, execStream } = setup();
-    await mgr.startLogs("h", "c1", { tail: 1, timestamps: false });
-    await mgr.startExec("h", "c1", { shell: "/bin/sh", cols: 80, rows: 24 });
+    await mgr.startLogs(randomUUID(), "h", "c1", {
+      tail: 1,
+      timestamps: false,
+    });
+    await mgr.startExec(randomUUID(), "h", "c1", {
+      shell: "/bin/sh",
+      cols: 80,
+      rows: 24,
+    });
     expect(mgr.count()).toBe(2);
     mgr.stopAll();
     expect(logStream.destroyed).toBe(true);
@@ -123,5 +157,55 @@ describe("SessionManager", () => {
     expect(mgr.count()).toBe(0);
     await tick();
     expect(ends(emit)).toHaveLength(2);
+  });
+
+  it("rejects malformed and duplicate session ids before any docker call", async () => {
+    const { mgr, container } = setup();
+    await expect(
+      mgr.startExec("nope", "h", "c1", { shell: "/bin/sh", cols: 1, rows: 1 }),
+    ).rejects.toThrow();
+    const id = randomUUID();
+    await mgr.startLogs(id, "h", "c1", { tail: 1, timestamps: false });
+    container.exec.mockClear();
+    await expect(
+      mgr.startExec(id, "h", "c1", { shell: "/bin/sh", cols: 1, rows: 1 }),
+    ).rejects.toThrow(/in use/);
+    expect(container.exec).not.toHaveBeenCalled();
+  });
+
+  it("an end emitted before start resolves carries the caller id", async () => {
+    const { mgr, emit, exec, execStream } = setup({ exitCode: 127 });
+    const id = randomUUID();
+    exec.start.mockImplementation(async () => {
+      setTimeout(() => execStream.end(), 0);
+      return execStream;
+    });
+    exec.resize.mockImplementation(() => new Promise(() => undefined));
+    const p = mgr.startExec(id, "h", "c1", {
+      shell: "/bin/zsh",
+      cols: 80,
+      rows: 24,
+    });
+    await expect(p).resolves.toBe(id);
+    await tick();
+    expect(ends(emit)).toEqual([
+      [IPC.evSessionEnd, id, "shell not found: /bin/zsh"],
+    ]);
+  });
+
+  it("input after remote end does not mask shell not found and inspect runs once", async () => {
+    const { mgr, emit, exec, execStream } = setup({ exitCode: 126 });
+    const id = await mgr.startExec(randomUUID(), "h", "c1", {
+      shell: "/bin/zsh",
+      cols: 80,
+      rows: 24,
+    });
+    execStream.end();
+    mgr.input(id, "late");
+    await tick();
+    expect(exec.inspect).toHaveBeenCalledTimes(1);
+    expect(ends(emit)).toEqual([
+      [IPC.evSessionEnd, id, "shell not found: /bin/zsh"],
+    ]);
   });
 });

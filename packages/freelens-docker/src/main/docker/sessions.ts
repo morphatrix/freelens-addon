@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { IPC } from "../../common/types";
 import { demuxLogFrames } from "./mapping";
@@ -21,8 +20,11 @@ interface ExecHandle {
 interface Session {
   stream: NodeJS.ReadableStream;
   exec?: ExecHandle;
+  ending?: boolean;
 }
 
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHELL_NOT_FOUND_CODES = new Set([126, 127]);
 
 function messageOf(e: unknown): string {
@@ -31,10 +33,47 @@ function messageOf(e: unknown): string {
 
 export class SessionManager {
   private readonly sessions = new Map<string, Session>();
+  private readonly pending = new Set<string>();
 
   constructor(private readonly deps: SessionManagerDeps) {}
 
   async startLogs(
+    sessionId: string,
+    hostId: HostId,
+    containerId: string,
+    opts: { tail: number; timestamps: boolean },
+  ): Promise<string> {
+    this.reserve(sessionId);
+    try {
+      return await this.openLogs(sessionId, hostId, containerId, opts);
+    } finally {
+      this.pending.delete(sessionId);
+    }
+  }
+
+  async startExec(
+    sessionId: string,
+    hostId: HostId,
+    containerId: string,
+    opts: ExecOptions,
+  ): Promise<string> {
+    this.reserve(sessionId);
+    try {
+      return await this.openExec(sessionId, hostId, containerId, opts);
+    } finally {
+      this.pending.delete(sessionId);
+    }
+  }
+
+  private reserve(sessionId: string): void {
+    if (!UUID_RE.test(sessionId)) throw new Error("invalid session id");
+    if (this.sessions.has(sessionId) || this.pending.has(sessionId))
+      throw new Error("session id already in use");
+    this.pending.add(sessionId);
+  }
+
+  private async openLogs(
+    id: string,
     hostId: HostId,
     containerId: string,
     opts: { tail: number; timestamps: boolean },
@@ -51,12 +90,12 @@ export class SessionManager {
       timestamps: opts.timestamps,
     })) as unknown as NodeJS.ReadableStream;
 
-    const id = randomUUID();
     this.sessions.set(id, { stream });
     const decoder = new StringDecoder("utf8");
     let rest: Buffer = Buffer.alloc(0);
     stream.on("data", (chunk: Buffer | string) => {
-      const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+      const buf =
+        typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
       let text: string;
       if (tty) {
         text = decoder.write(buf);
@@ -73,7 +112,12 @@ export class SessionManager {
     return id;
   }
 
-  async startExec(hostId: HostId, containerId: string, opts: ExecOptions): Promise<string> {
+  private async openExec(
+    id: string,
+    hostId: HostId,
+    containerId: string,
+    opts: ExecOptions,
+  ): Promise<string> {
     const docker = await this.deps.docker(hostId);
     const exec = await docker.getContainer(containerId).exec({
       Cmd: [opts.shell],
@@ -83,30 +127,33 @@ export class SessionManager {
       AttachStderr: true,
       ...(opts.user ? { User: opts.user } : {}),
     });
-    const stream = (await exec.start({ hijack: true, stdin: true })) as unknown as Duplex;
-    const id = randomUUID();
+    const stream = (await exec.start({
+      hijack: true,
+      stdin: true,
+    })) as unknown as Duplex;
     this.sessions.set(id, { stream, exec });
     const decoder = new StringDecoder("utf8");
     stream.on("data", (chunk: Buffer | string) => {
       const text = typeof chunk === "string" ? chunk : decoder.write(chunk);
       if (text) this.deps.emit(IPC.evSessionData, id, text);
     });
-    stream.on("error", (e: Error) => this.end(id, messageOf(e)));
+    stream.on("error", (e: Error) => {
+      if (this.sessions.get(id)?.ending) return;
+      this.end(id, messageOf(e));
+    });
     const onRemoteEnd = () => void this.endExec(id, opts.shell);
     stream.on("end", onRemoteEnd);
     stream.on("close", onRemoteEnd);
-    try {
-      await exec.resize({ h: opts.rows, w: opts.cols });
-    } catch {
-      // The initial size is best effort, the exec may already be gone.
-    }
+    exec.resize({ h: opts.rows, w: opts.cols }).catch(() => undefined);
     return id;
   }
 
   input(sessionId: string, data: string): void {
     const s = this.sessions.get(sessionId);
-    if (!s?.exec) return;
-    (s.stream as Duplex).write(data);
+    if (!s?.exec || s.ending) return;
+    const stream = s.stream as Duplex;
+    if (stream.writableEnded || stream.destroyed) return;
+    stream.write(data);
   }
 
   async resize(sessionId: string, cols: number, rows: number): Promise<void> {
@@ -133,11 +180,13 @@ export class SessionManager {
 
   private async endExec(id: string, shell: string): Promise<void> {
     const s = this.sessions.get(id);
-    if (!s?.exec) return;
+    if (!s?.exec || s.ending) return;
+    s.ending = true;
     let error: string | undefined;
     try {
       const { ExitCode } = await s.exec.inspect();
-      if (typeof ExitCode === "number" && SHELL_NOT_FOUND_CODES.has(ExitCode)) error = `shell not found: ${shell}`;
+      if (typeof ExitCode === "number" && SHELL_NOT_FOUND_CODES.has(ExitCode))
+        error = `shell not found: ${shell}`;
     } catch {
       // Exit code unavailable: end without error.
     }
