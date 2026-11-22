@@ -32,7 +32,8 @@ function messageOf(e: unknown): string {
 
 export class SessionManager {
   private readonly sessions = new Map<string, Session>();
-  private readonly pending = new Set<string>();
+  /** Starts in flight; a stop that arrives meanwhile marks them cancelled. */
+  private readonly pending = new Map<string, { hostId: HostId; cancelled: boolean }>();
 
   constructor(private readonly deps: SessionManagerDeps) {}
 
@@ -42,27 +43,34 @@ export class SessionManager {
     containerId: string,
     opts: { tail: number; timestamps: boolean },
   ): Promise<string> {
-    this.reserve(sessionId);
-    try {
-      return await this.openLogs(sessionId, hostId, containerId, opts);
-    } finally {
-      this.pending.delete(sessionId);
-    }
+    this.reserve(sessionId, hostId);
+    return this.settle(sessionId, this.openLogs(sessionId, hostId, containerId, opts));
   }
 
   async startExec(sessionId: string, hostId: HostId, containerId: string, opts: ExecOptions): Promise<string> {
-    this.reserve(sessionId);
+    this.reserve(sessionId, hostId);
+    return this.settle(sessionId, this.openExec(sessionId, hostId, containerId, opts));
+  }
+
+  private reserve(sessionId: string, hostId: HostId): void {
+    if (!UUID_RE.test(sessionId)) throw new Error("invalid session id");
+    if (this.sessions.has(sessionId) || this.pending.has(sessionId)) throw new Error("session id already in use");
+    this.pending.set(sessionId, { hostId, cancelled: false });
+  }
+
+  /** Ends at once a session stopped while it was opening: the view that asked for it is gone. */
+  private async settle(sessionId: string, opening: Promise<string>): Promise<string> {
     try {
-      return await this.openExec(sessionId, hostId, containerId, opts);
+      const id = await opening;
+      if (this.pending.get(sessionId)?.cancelled) this.end(id);
+      return id;
     } finally {
       this.pending.delete(sessionId);
     }
   }
 
-  private reserve(sessionId: string): void {
-    if (!UUID_RE.test(sessionId)) throw new Error("invalid session id");
-    if (this.sessions.has(sessionId) || this.pending.has(sessionId)) throw new Error("session id already in use");
-    this.pending.add(sessionId);
+  private cancel(predicate: (id: string, hostId: HostId) => boolean): void {
+    for (const [id, p] of this.pending) if (predicate(id, p.hostId)) p.cancelled = true;
   }
 
   private async openLogs(
@@ -154,14 +162,17 @@ export class SessionManager {
   }
 
   stop(sessionId: string): void {
+    this.cancel((id) => id === sessionId);
     this.end(sessionId);
   }
 
   stopAll(): void {
+    this.cancel(() => true);
     for (const id of [...this.sessions.keys()]) this.end(id);
   }
 
   stopHost(hostId: HostId): void {
+    this.cancel((_id, h) => h === hostId);
     for (const [id, s] of [...this.sessions]) if (s.hostId === hostId) this.end(id);
   }
 

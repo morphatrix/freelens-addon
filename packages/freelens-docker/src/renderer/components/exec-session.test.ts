@@ -118,4 +118,26 @@ describe("ExecSession", () => {
     expect(ipc.count()).toBe(0);
     expect(onEnd).toHaveBeenCalledWith("container is not running");
   });
+  it("stop while execStart is pending still sends execStop, and the late start reports nothing", async () => {
+    const ipc = new FakeIpc();
+    let finish!: () => void;
+    const invoke = ipc.invoke.bind(ipc);
+    ipc.invoke = async (ch, ...a) => {
+      const r = await invoke(ch, ...a);
+      if (ch === IPC.execStart)
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+      return r;
+    };
+    const { s, onEnd } = make(ipc);
+    const started = s.start();
+    await Promise.resolve();
+    await s.stop();
+    expect(ipc.invokes.map(([c]) => c)).toEqual([IPC.execStart, IPC.execStop]);
+    expect(ipc.count()).toBe(0);
+    finish();
+    await started;
+    expect(onEnd).not.toHaveBeenCalled();
+  });
 });

@@ -207,4 +207,74 @@ describe("SessionManager", () => {
     expect(exec.inspect).toHaveBeenCalledTimes(1);
     expect(ends(emit)).toEqual([[IPC.evSessionEnd, id, "shell not found: /bin/zsh"]]);
   });
+  describe("stop while start is pending", () => {
+    function deferred<T>() {
+      let resolve!: (v: T) => void;
+      const promise = new Promise<T>((r) => {
+        resolve = r;
+      });
+      return { promise, resolve };
+    }
+
+    it.each(["stop", "stopHost", "stopAll"] as const)("%s ends a pending logs session once it opens", async (how) => {
+      const { mgr, emit, container, logStream } = setup();
+      const inspect = deferred<{ Config: { Tty: boolean } }>();
+      container.inspect.mockImplementation(() => inspect.promise);
+      const id = randomUUID();
+      const p = mgr.startLogs(id, "h", "c1", { tail: 1, timestamps: false });
+      await tick();
+      if (how === "stop") mgr.stop(id);
+      else if (how === "stopHost") mgr.stopHost("h");
+      else mgr.stopAll();
+      inspect.resolve({ Config: { Tty: false } });
+      await expect(p).resolves.toBe(id);
+      expect(mgr.count()).toBe(0);
+      expect(logStream.destroyed).toBe(true);
+      await tick();
+      expect(ends(emit)).toEqual([[IPC.evSessionEnd, id]]);
+    });
+
+    it("stopHost of another host leaves a pending session alone", async () => {
+      const { mgr, container } = setup();
+      const inspect = deferred<{ Config: { Tty: boolean } }>();
+      container.inspect.mockImplementation(() => inspect.promise);
+      const p = mgr.startLogs(randomUUID(), "h", "c1", { tail: 1, timestamps: false });
+      await tick();
+      mgr.stopHost("g");
+      inspect.resolve({ Config: { Tty: false } });
+      await p;
+      expect(mgr.count()).toBe(1);
+    });
+
+    it("stop ends a pending exec once it opens, with one end event", async () => {
+      const { mgr, emit, exec, execStream } = setup();
+      const started = deferred<PassThrough>();
+      exec.start.mockImplementation(() => started.promise);
+      const id = randomUUID();
+      const p = mgr.startExec(id, "h", "c1", { shell: "/bin/sh", cols: 80, rows: 24 });
+      await tick();
+      mgr.stop(id);
+      started.resolve(execStream);
+      await expect(p).resolves.toBe(id);
+      expect(mgr.count()).toBe(0);
+      expect(execStream.destroyed).toBe(true);
+      await tick();
+      expect(ends(emit)).toEqual([[IPC.evSessionEnd, id]]);
+    });
+
+    it("a cancelled start that fails leaves no cancellation behind", async () => {
+      const { mgr, emit, container } = setup();
+      const inspect = deferred<{ Config: { Tty: boolean } }>();
+      container.inspect.mockImplementationOnce(() => inspect.promise.then(() => Promise.reject(new Error("gone"))));
+      const id = randomUUID();
+      const p = mgr.startLogs(id, "h", "c1", { tail: 1, timestamps: false });
+      await tick();
+      mgr.stop(id);
+      inspect.resolve({ Config: { Tty: false } });
+      await expect(p).rejects.toThrow("gone");
+      await mgr.startLogs(id, "h", "c1", { tail: 1, timestamps: false });
+      expect(mgr.count()).toBe(1);
+      expect(ends(emit)).toEqual([]);
+    });
+  });
 });
