@@ -8,10 +8,16 @@ export function confirmMessage(r: PveResource, act: GuestAction): string {
   return `${actionLabel(act)} ${r.type} ${r.vmid} (${r.name}) ?`;
 }
 
-export function confirmAction(r: PveResource, act: GuestAction, run: () => void | Promise<void>): void {
+export function confirmAction(
+  r: PveResource,
+  act: GuestAction,
+  run: () => void | Promise<void>,
+  onDismiss?: () => void,
+): void {
   Renderer.Component.ConfirmDialog.open({
     message: confirmMessage(r, act),
     labelOk: actionLabel(act),
     ok: run,
+    cancel: onDismiss,
   });
 }

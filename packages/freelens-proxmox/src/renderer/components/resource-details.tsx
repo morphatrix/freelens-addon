@@ -47,8 +47,16 @@ export function ResourceDetails({ resource, onAction, onTask, onClose }: Resourc
   };
 
   const trigger = (r: PveResource, act: GuestAction) => {
-    if (DESTRUCTIVE_ACTIONS.has(act)) confirmAction(r, act, () => run(r, act));
-    else void run(r, act);
+    if (DESTRUCTIVE_ACTIONS.has(act)) {
+      // Disabled while the dialog is open, so that it cannot be opened twice.
+      setBusy(true);
+      confirmAction(
+        r,
+        act,
+        () => run(r, act),
+        () => setBusy(false),
+      );
+    } else void run(r, act);
   };
 
   const r = resource;
