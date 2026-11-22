@@ -1,3 +1,37 @@
-import { Main } from "@freelensapp/extensions";
+import { join } from "node:path";
+import { Common, Main } from "@freelensapp/extensions";
+import { SessionManager } from "./docker/sessions";
+import { HostWatcher } from "./docker/watcher";
+import { HostRegistry } from "./hosts/registry";
+import { HostSecrets } from "./hosts/secrets";
+import { dockerClients, registerHandlers, shutdown } from "./ipc";
+import { connectSsh2, SshPool } from "./ssh/pool";
 
-export default class DockerMain extends Main.LensExtension {}
+import type { MainDeps } from "./ipc";
+
+export class DockerIpcMain extends Main.Ipc {}
+
+export default class DockerMain extends Main.LensExtension {
+  private deps?: MainDeps;
+
+  async onActivate(): Promise<void> {
+    const ipc = DockerIpcMain.createInstance(this);
+    const emit = (channel: string, ...args: unknown[]) => ipc.broadcast(channel, ...args);
+    const registry = new HostRegistry(join(await this.getExtensionFileFolder(), "hosts.json"));
+    await registry.load();
+    const secrets = new HostSecrets(Common.Credentials.forExtension(this));
+    const pool = new SshPool({ connect: connectSsh2 });
+    const docker = dockerClients(registry, secrets, pool);
+    const watcher = new HostWatcher({ hosts: () => registry.list(), docker: docker.forHost, emit });
+    const sessions = new SessionManager({ docker: docker.forId, emit });
+    this.deps = { registry, secrets, pool, watcher, sessions, pendingKeys: new Map() };
+    registerHandlers(ipc, this.deps);
+    watcher.start();
+  }
+
+  onDeactivate(): void {
+    if (this.deps) shutdown(this.deps);
+    this.deps = undefined;
+    DockerIpcMain.resetInstance();
+  }
+}
