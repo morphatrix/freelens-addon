@@ -1,0 +1,213 @@
+import { execFileSync } from "node:child_process";
+import { X509Certificate } from "node:crypto";
+import fs from "node:fs";
+import https from "node:https";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createHttpsTransport, PveError } from "./client";
+import { probeTls } from "./tls";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+
+type Handler = (req: IncomingMessage, res: ServerResponse, body: string) => void;
+
+let dir: string;
+let cert: string;
+let key: string;
+let server: https.Server;
+let port: number;
+let calls = 0;
+let handler: Handler;
+
+const json = (res: ServerResponse, status: number, obj: unknown) => {
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(obj));
+};
+
+beforeAll(async () => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "pve-test-"));
+  const k = path.join(dir, "k");
+  const c = path.join(dir, "c");
+  execFileSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "ec",
+      "-pkeyopt",
+      "ec_paramgen_curve:prime256v1",
+      "-nodes",
+      "-subj",
+      "/CN=localhost",
+      "-addext",
+      "subjectAltName=DNS:localhost",
+      "-days",
+      "1",
+      "-keyout",
+      k,
+      "-out",
+      c,
+    ],
+    { stdio: "ignore" },
+  );
+  cert = fs.readFileSync(c, "utf8");
+  key = fs.readFileSync(k, "utf8");
+  server = https.createServer({ cert, key }, (req, res) => {
+    calls++;
+    const chunks: Buffer[] = [];
+    req.on("data", (d) => chunks.push(d));
+    req.on("end", () => handler(req, res, Buffer.concat(chunks).toString()));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  port = (server.address() as AddressInfo).port;
+});
+
+afterAll(async () => {
+  server?.closeAllConnections();
+  await new Promise<void>((r) => (server ? server.close(() => r()) : r()));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+const base = () => ({ address: "localhost", port, tokenId: "a@pve!x", secret: "s3cret", ca: [cert] });
+const fp = () => new X509Certificate(cert).fingerprint256;
+
+describe("createHttpsTransport", () => {
+  it("GET returns data", async () => {
+    handler = (req, res) => {
+      expect(req.url).toBe("/api2/json/version?a=1");
+      json(res, 200, { data: { version: "8.2" } });
+    };
+    const t = createHttpsTransport(base());
+    expect(await t.request("GET", "/version", { a: 1 })).toEqual({ version: "8.2" });
+  });
+
+  it("sends token header", async () => {
+    let auth = "";
+    handler = (req, res) => {
+      auth = String(req.headers.authorization);
+      json(res, 200, { data: 1 });
+    };
+    await createHttpsTransport(base()).request("GET", "/version");
+    expect(auth).toBe("PVEAPIToken=a@pve!x=s3cret");
+  });
+
+  it("POST form encoding", async () => {
+    let ct = "";
+    let got = "";
+    handler = (req, res, body) => {
+      ct = String(req.headers["content-type"]);
+      got = body;
+      json(res, 200, { data: "UPID" });
+    };
+    await createHttpsTransport(base()).request("POST", "/x", { a: "b c", n: 2, f: true });
+    expect(ct).toBe("application/x-www-form-urlencoded");
+    expect(new URLSearchParams(got).get("a")).toBe("b c");
+    expect(new URLSearchParams(got).get("n")).toBe("2");
+    expect(new URLSearchParams(got).get("f")).toBe("true");
+  });
+
+  it("PVE error message surfaces", async () => {
+    handler = (_req, res) => json(res, 500, { data: null, message: "VM 100 not running\n" });
+    const err = await createHttpsTransport(base())
+      .request("POST", "/x")
+      .then(
+        () => {
+          throw new Error("expected rejection");
+        },
+        (e: PveError) => e,
+      );
+    expect(err).toBeInstanceOf(PveError);
+    expect(err.status).toBe(500);
+    expect(err.message).toContain("VM 100 not running");
+    expect(err.message).not.toContain("s3cret");
+    expect(err.message).not.toContain("PVEAPIToken");
+  });
+
+  it("falls back to HTTP status", async () => {
+    handler = (_req, res) => {
+      res.writeHead(403);
+      res.end("nope");
+    };
+    const err = await createHttpsTransport(base())
+      .request("GET", "/x")
+      .then(
+        () => {
+          throw new Error("expected rejection");
+        },
+        (e: PveError) => e,
+      );
+    expect(err.message).toBe("HTTP 403");
+  });
+
+  it("untrusted cert rejected", async () => {
+    calls = 0;
+    handler = (_req, res) => json(res, 200, { data: 1 });
+    const { ca: _ca, ...o } = base();
+    const err = await createHttpsTransport(o)
+      .request("GET", "/version")
+      .then(
+        () => {
+          throw new Error("expected rejection");
+        },
+        (e: PveError) => e,
+      );
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).not.toContain("s3cret");
+    expect(calls).toBe(0);
+  });
+
+  it("pinned fingerprint accepted", async () => {
+    handler = (_req, res) => json(res, 200, { data: "ok" });
+    const { ca: _ca, ...o } = base();
+    const t = createHttpsTransport({ ...o, tlsFingerprint: fp().toLowerCase().replaceAll(":", "") });
+    expect(await t.request("GET", "/version")).toBe("ok");
+  });
+
+  it("pinned mismatch rejects before request", async () => {
+    calls = 0;
+    handler = (_req, res) => json(res, 200, { data: 1 });
+    const { ca: _ca, ...o } = base();
+    const bad = fp().replace(/^../, (h) => (h === "AA" ? "BB" : "AA"));
+    const err = await createHttpsTransport({ ...o, tlsFingerprint: bad })
+      .request("POST", "/x", { p: "v" })
+      .then(
+        () => {
+          throw new Error("expected rejection");
+        },
+        (e: PveError) => e,
+      );
+    expect(err).toBeInstanceOf(PveError);
+    expect(err.message).toContain("certificat change");
+    expect(err.message).toContain(fp());
+    expect(err.message).not.toContain("s3cret");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(calls).toBe(0);
+  });
+
+  it("timeout", async () => {
+    handler = () => {};
+    const err = await createHttpsTransport({ ...base(), timeoutMs: 150 })
+      .request("GET", "/version")
+      .then(
+        () => {
+          throw new Error("expected rejection");
+        },
+        (e: PveError) => e,
+      );
+    expect(err).toBeInstanceOf(PveError);
+    expect(err.message).toMatch(/timeout/i);
+  });
+});
+
+describe("probeTls", () => {
+  it("untrusted then trusted with ca", async () => {
+    const a = await probeTls("localhost", port);
+    expect(a.trusted).toBe(false);
+    expect(a.fingerprint).toBe(fp());
+    expect(a.subject).toContain("localhost");
+    const b = await probeTls("localhost", port, 5000, [cert]);
+    expect(b.trusted).toBe(true);
+  });
+});
