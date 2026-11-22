@@ -1,0 +1,101 @@
+export type HostId = string;
+export type Transport = "ssh";
+export interface HostConfig {
+  id: HostId;
+  name: string;
+  transport: Transport;
+  address: string;
+  port: number;
+  username: string;
+  hostKeyFingerprint: string;
+}
+export type HostDraft = Omit<HostConfig, "id" | "hostKeyFingerprint"> & { id?: HostId };
+export type HostStatus = "connecting" | "up" | "down";
+export interface HostState {
+  hostId: HostId;
+  status: HostStatus;
+  error?: string;
+  running: number;
+  total: number;
+}
+export interface PortMapping {
+  containerPort: number;
+  protocol: string;
+  hostIp?: string;
+  hostPort?: number;
+}
+export interface ContainerSummary {
+  id: string;
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+  ports: PortMapping[];
+}
+export interface ContainerStats {
+  id: string;
+  cpuPercent: number;
+  memBytes: number | null;
+  memLimit: number | null;
+}
+export interface NetworkAttachment {
+  name: string;
+  ip?: string;
+  gateway?: string;
+  aliases: string[];
+}
+export interface MountInfo {
+  type: string;
+  source: string;
+  destination: string;
+  readOnly: boolean;
+}
+export interface ContainerDetail extends ContainerSummary {
+  imageDigest?: string;
+  command: string;
+  entrypoint: string[];
+  restartPolicy: string;
+  restartCount: number;
+  health?: { status: string; lastOutput?: string };
+  labels: Record<string, string>;
+  networks: NetworkAttachment[];
+  mounts: MountInfo[];
+  env: { name: string; value: string }[];
+}
+export type ContainerAction = "start" | "stop" | "restart";
+export interface ConnectionTest {
+  ok: boolean;
+  fingerprint?: string;
+  knownHostsMatch: boolean;
+  dockerVersion?: string;
+  error?: string;
+}
+export interface ExecOptions {
+  shell: string;
+  user?: string;
+  cols: number;
+  rows: number;
+}
+
+export const IPC = {
+  hostsList: "hosts:list",
+  hostsSave: "hosts:save",
+  hostsDelete: "hosts:delete",
+  hostsTest: "hosts:test",
+  keyGenerate: "key:generate",
+  keyImport: "key:import",
+  containersInspect: "containers:inspect",
+  containersAction: "containers:action",
+  watchSelect: "watch:select",
+  logsStart: "logs:start",
+  logsStop: "logs:stop",
+  execStart: "exec:start",
+  execInput: "exec:input",
+  execResize: "exec:resize",
+  execStop: "exec:stop",
+  evHostsState: "ev:hosts-state",
+  evContainers: "ev:containers",
+  evStats: "ev:stats",
+  evSessionData: "ev:session-data",
+  evSessionEnd: "ev:session-end",
+} as const;
