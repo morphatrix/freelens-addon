@@ -724,14 +724,33 @@ describe("password auth", () => {
 });
 
 describe("pending keys", () => {
-  it("expire after 15 minutes", async () => {
+  const MIN = 60 * 1000;
+  const EXPIRED = "Clé expirée : régénérez la clé et redéployez le compose de l'agent.";
+
+  it("expire after 60 minutes", async () => {
     vi.useFakeTimers();
     const { keyId } = (await call(IPC.keyGenerate)) as { keyId: string };
-    vi.advanceTimersByTime(15 * 60 * 1000 - 1);
+    vi.advanceTimersByTime(60 * MIN - 1);
     expect(deps.pendingKeys.has(keyId)).toBe(true);
     vi.advanceTimersByTime(1);
     expect(deps.pendingKeys.has(keyId)).toBe(false);
-    await expect(call(IPC.hostsSave, draft, "SHA256:x", keyId)).rejects.toThrow(`unknown or expired key id: ${keyId}`);
+    await expect(call(IPC.hostsSave, draft, "SHA256:x", keyId)).rejects.toThrow(EXPIRED);
+  });
+
+  it("an unknown key id gives the French actionable error without key material", async () => {
+    await expect(call(IPC.hostsSave, draft, "SHA256:x", "nope")).rejects.toThrow(EXPIRED);
+  });
+
+  it("each use of a key id restarts its 60 minutes", async () => {
+    vi.useFakeTimers();
+    const { keyId } = (await call(IPC.keyGenerate)) as { keyId: string };
+    probe.probeHost.mockResolvedValue({ fingerprint: "SHA256:fp", dockerVersion: "27.3.1" });
+    vi.advanceTimersByTime(59 * MIN);
+    await call(IPC.hostsTest, draft, keyId);
+    vi.advanceTimersByTime(59 * MIN);
+    expect(deps.pendingKeys.has(keyId)).toBe(true);
+    await expect(call(IPC.hostsSave, draft, "SHA256:pinned", keyId)).resolves.toBeDefined();
+    expect(deps.pendingKeys.has(keyId)).toBe(false);
   });
 
   it("are capped at 16, oldest dropped first", async () => {

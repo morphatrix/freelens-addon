@@ -343,8 +343,9 @@ export function HostForm({ ipc, host, reviewFingerprint = false, onClose, onSave
               )}
               {w.editing && (
                 <small>
-                  Changer l'adresse, le port, l'utilisateur, la commande Docker ou l'authentification impose un nouveau
-                  test.
+                  {legacy
+                    ? "Changer l'adresse, le port, l'utilisateur, la commande Docker ou l'authentification impose un nouveau test."
+                    : "Changer l'adresse, le port, l'utilisateur ou l'authentification impose un nouveau test."}
                 </small>
               )}
             </div>

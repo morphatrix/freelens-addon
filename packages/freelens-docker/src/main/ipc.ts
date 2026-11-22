@@ -48,7 +48,7 @@ export interface IpcHandlerRegistrar {
 
 const KEY_COMMENT = "freelens-docker";
 const ACTIONS = new Set<ContainerAction>(["start", "stop", "restart"]);
-const PENDING_KEY_TTL_MS = 15 * 60 * 1000;
+const PENDING_KEY_TTL_MS = 60 * 60 * 1000;
 const MAX_PENDING_KEYS = 16;
 /** Image configs kept for the Compose tab; an image id names immutable content. */
 const MAX_CACHED_IMAGES = 64;
@@ -129,19 +129,25 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: MainDeps): void
     clearTimeout(pendingTimers.get(keyId));
     pendingTimers.delete(keyId);
   };
-  /** Keeps a not yet saved private key in main for 15 minutes, at most 16 of them. */
+  /** (Re)starts the expiry timer of a pending key. */
+  const armPending = (keyId: string) => {
+    clearTimeout(pendingTimers.get(keyId));
+    const timer = setTimeout(() => dropPending(keyId), PENDING_KEY_TTL_MS);
+    timer.unref?.();
+    pendingTimers.set(keyId, timer);
+  };
+  /** Keeps a not yet saved private key in main for 60 minutes since its last use, at most 16 of them. */
   const putPending = (pem: string): string => {
     while (pendingKeys.size >= MAX_PENDING_KEYS) dropPending(pendingKeys.keys().next().value!);
     const keyId = randomUUID();
     pendingKeys.set(keyId, pem);
-    const timer = setTimeout(() => dropPending(keyId), PENDING_KEY_TTL_MS);
-    timer.unref?.();
-    pendingTimers.set(keyId, timer);
+    armPending(keyId);
     return keyId;
   };
   const pendingKey = (keyId: string): string => {
     const pem = pendingKeys.get(keyId);
-    if (pem === undefined) throw new Error(`unknown or expired key id: ${keyId}`);
+    if (pem === undefined) throw new Error("Clé expirée : régénérez la clé et redéployez le compose de l'agent.");
+    armPending(keyId);
     return pem;
   };
 

@@ -31,11 +31,11 @@ services:
     build:
       dockerfile_inline: |
         FROM alpine:3.22
-        RUN apk add --no-cache openssh-server docker-cli
+        RUN apk add --no-cache openssh-server openssh-keygen docker-cli
         RUN adduser -D -s /bin/sh agent && sed -i 's/^agent:!/agent:*/' /etc/shadow
         RUN mkdir -p /etc/ssh/keys
         RUN printf '%s\n' 'Port 2222' 'HostKey /etc/ssh/keys/ssh_host_ed25519_key' 'PasswordAuthentication no' 'KbdInteractiveAuthentication no' 'PermitRootLogin no' 'PubkeyAuthentication yes' 'AllowUsers agent' 'AuthorizedKeysFile /home/agent/.ssh/authorized_keys' 'UsePAM no' 'AllowTcpForwarding no' 'X11Forwarding no' > /etc/ssh/sshd_config
-        RUN printf '%s\n' '#!/bin/sh' 'set -e' 'K=/etc/ssh/keys/ssh_host_ed25519_key' 'if [ ! -f "$$K" ]; then ssh-keygen -q -t ed25519 -N "" -f "$$K"; fi' 'G=$$(stat -c %g /var/run/docker.sock)' 'N=$$(getent group "$$G" | cut -d: -f1 || true)' 'if [ -z "$$N" ]; then addgroup -g "$$G" dockersock; N=dockersock; fi' 'addgroup agent "$$N" 2>/dev/null || true' 'mkdir -p /home/agent/.ssh' 'P="restrict,command=\"docker system dial-stdio\""' 'echo "$$P $$AGENT_PUBKEY" > /home/agent/.ssh/authorized_keys' 'chown -R agent:agent /home/agent/.ssh' 'chmod 700 /home/agent/.ssh' 'chmod 600 /home/agent/.ssh/authorized_keys' 'exec /usr/sbin/sshd -D -e' > /entrypoint.sh
+        RUN printf '%s\n' '#!/bin/sh' 'set -e' 'K=/etc/ssh/keys/ssh_host_ed25519_key' 'if [ ! -f "$$K" ]; then ssh-keygen -q -t ed25519 -N "" -f "$$K"; fi' 'G=$$(stat -c %g /var/run/docker.sock)' 'N=$$(getent group "$$G" | cut -d: -f1 || true)' 'if [ -z "$$N" ]; then addgroup -g "$$G" dockersock; N=dockersock; fi' 'addgroup agent "$$N" 2>/dev/null || id -nG agent | grep -qw "$$N" || echo "agent: cannot join group $$N" >&2' 'mkdir -p /home/agent/.ssh' 'P="restrict,command=\"docker system dial-stdio\""' 'echo "$$P $$AGENT_PUBKEY" > /home/agent/.ssh/authorized_keys' 'chown -R agent:agent /home/agent/.ssh' 'chmod 700 /home/agent/.ssh' 'chmod 600 /home/agent/.ssh/authorized_keys' 'exec /usr/sbin/sshd -D -e' > /entrypoint.sh
         RUN chmod 755 /entrypoint.sh
         ENTRYPOINT ["/entrypoint.sh"]
     image: freelens-agent:local

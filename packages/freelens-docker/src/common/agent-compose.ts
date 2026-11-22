@@ -37,7 +37,7 @@ const ENTRYPOINT = [
   `G=$$(stat -c %g ${SOCKET})`,
   'N=$$(getent group "$$G" | cut -d: -f1 || true)',
   'if [ -z "$$N" ]; then addgroup -g "$$G" dockersock; N=dockersock; fi',
-  'addgroup agent "$$N" 2>/dev/null || true',
+  'addgroup agent "$$N" 2>/dev/null || id -nG agent | grep -qw "$$N" || echo "agent: cannot join group $$N" >&2',
   "mkdir -p /home/agent/.ssh",
   `P="${AGENT_AUTHORIZED_PREFIX.replaceAll('"', '\\"')}"`,
   'echo "$$P $$AGENT_PUBKEY" > /home/agent/.ssh/authorized_keys',
@@ -54,7 +54,7 @@ function printfLines(lines: string[], target: string): string {
 function dockerfile(): string {
   return [
     "FROM alpine:3.22",
-    "RUN apk add --no-cache openssh-server docker-cli",
+    "RUN apk add --no-cache openssh-server openssh-keygen docker-cli",
     // adduser -D leaves "!" in the password field, which makes sshd refuse key logins: "*" only blocks passwords.
     "RUN adduser -D -s /bin/sh agent && sed -i 's/^agent:!/agent:*/' /etc/shadow",
     `RUN mkdir -p ${KEY_DIR}`,

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { AGENT_AUTHORIZED_PREFIX, agentCompose } from "./agent-compose";
 
@@ -69,13 +71,26 @@ describe("agentCompose", () => {
   it("socket gid", () => {
     const s = out();
     expect(s).toContain("stat -c %g /var/run/docker.sock");
-    expect(s).toContain('addgroup agent "$$N"');
+    expect(s).toContain(
+      'addgroup agent "$$N" 2>/dev/null || id -nG agent | grep -qw "$$N" || echo "agent: cannot join group $$N" >&2',
+    );
+    expect(s).not.toContain("|| true' 'mkdir");
     expect(s).toContain('addgroup -g "$$G" dockersock');
+  });
+
+  it("installs openssh-keygen explicitly", () => {
+    expect(out()).toContain("RUN apk add --no-cache openssh-server openssh-keygen docker-cli");
+  });
+
+  it("README example equals the generated compose", () => {
+    const readme = readFileSync(resolve(__dirname, "../../README.md"), "utf8");
+    const block = /```yaml\n(services:[\s\S]*?)```/.exec(readme)![1]!;
+    expect(block.replace("ssh-ed25519 <publicKey>", K)).toBe(out());
   });
 
   it("host keys generated once", () => {
     const s = out();
-    expect(s.split("ssh-keygen").length - 1).toBe(1);
+    expect(s.split("ssh-keygen -q").length - 1).toBe(1);
     expect(s).toContain('if [ ! -f "$$K" ]; then ssh-keygen');
   });
 });
