@@ -2,6 +2,8 @@ export type HostId = string;
 export type Transport = "ssh";
 /** How the SSH user authenticates: the dedicated key, or a password (also answered to keyboard-interactive). */
 export type AuthMethod = "key" | "password";
+/** How a host is reached: direct SSH to a user, through the agent container, or the legacy dedicated key. */
+export type HostMethod = "direct" | "agent" | "key";
 export interface HostConfig {
   id: HostId;
   name: string;
@@ -10,11 +12,15 @@ export interface HostConfig {
   port: number;
   username: string;
   auth: AuthMethod;
+  /** Absent means `"key"` (hosts created before the agent existed). */
+  method?: HostMethod;
   /** Command run on the host for each Docker channel; matches DOCKER_COMMAND_PATTERN. */
   dockerCommand: string;
   hostKeyFingerprint: string;
 }
 export const DEFAULT_DOCKER_COMMAND = "docker system dial-stdio";
+/** Port the agent container publishes on the host by default. */
+export const DEFAULT_AGENT_PORT = 2222;
 /** For hosts whose Docker socket is root-only, with a sudoers rule allowing only this command. */
 export const SUDO_DOCKER_COMMAND = "sudo -n docker system dial-stdio";
 /** The only commands accepted: optional `sudo -n`, then `docker` bare or by absolute path, then `system dial-stdio`. */
