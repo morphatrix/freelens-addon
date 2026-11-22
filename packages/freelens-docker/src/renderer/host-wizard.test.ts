@@ -4,7 +4,7 @@ import {
   confirmFingerprint,
   draftComplete,
   fingerprintToSave,
-  hasKey,
+  hasCredential,
   initialWizard,
   isHostKeyMismatch,
   needsConfirmation,
@@ -12,6 +12,7 @@ import {
   recordTest,
   setDraft,
   setKey,
+  setPassword,
   testParams,
 } from "./host-wizard";
 
@@ -55,7 +56,8 @@ describe("initialWizard", () => {
       dockerCommand: "docker system dial-stdio",
     });
     expect(w.step).toBe(1);
-    expect(hasKey(w)).toBe(false);
+    expect(hasCredential(w)).toBe(false);
+    expect(w.password).toBe("");
   });
 
   it("edits a host with its id and keeps its key", () => {
@@ -70,7 +72,7 @@ describe("initialWizard", () => {
       auth: "key",
       dockerCommand: "docker system dial-stdio",
     });
-    expect(hasKey(w)).toBe(true);
+    expect(hasCredential(w)).toBe(true);
     expect(w.step).toBe(1);
   });
 
@@ -89,6 +91,9 @@ describe("draftComplete", () => {
     expect(draftComplete({ ...full, port: 65536 })).toBe(false);
     expect(draftComplete({ ...full, port: 22.5 })).toBe(false);
     expect(draftComplete({ ...full, username: " " })).toBe(false);
+    expect(draftComplete({ ...full, dockerCommand: "sudo -n /usr/local/bin/docker system dial-stdio" })).toBe(true);
+    expect(draftComplete({ ...full, dockerCommand: "docker system dial-stdio; id" })).toBe(false);
+    expect(draftComplete({ ...full, dockerCommand: "" })).toBe(false);
   });
 });
 
@@ -136,6 +141,8 @@ describe("save decision", () => {
     ["the address", { address: "10.0.0.6" }],
     ["the port", { port: 2222 }],
     ["the user", { username: "other" }],
+    ["the docker command", { dockerCommand: "sudo -n docker system dial-stdio" }],
+    ["the auth method", { auth: "password" as const }],
   ])("changing %s invalidates the test and the confirmation", (_label, patch) => {
     const w = confirmFingerprint(tested(fresh(), ok()), true);
     const changed = setDraft(w, patch);
@@ -177,6 +184,65 @@ describe("save decision", () => {
 
   it("cannot confirm without a current test", () => {
     expect(confirmFingerprint(fresh(), true).confirmed).toBe(false);
+  });
+});
+
+describe("password auth", () => {
+  const pwHost: HostConfig = { ...host, auth: "password", dockerCommand: "sudo -n docker system dial-stdio" };
+  const fresh = () => setDraft(setDraft(initialWizard(), { name: "a", address: "10.0.0.5" }), { auth: "password" });
+
+  it("a new password host needs a typed password", () => {
+    const w = fresh();
+    expect(hasCredential(w)).toBe(false);
+    expect(hasCredential(setPassword(w, "s3cret"))).toBe(true);
+  });
+
+  it("tests with the typed password and not with a key chosen before", () => {
+    const w = setPassword(setKey(fresh(), "k1"), "s3cret");
+    expect(testParams(w)).toEqual({
+      address: "10.0.0.5",
+      port: 22,
+      username: "freelens",
+      auth: "password",
+      dockerCommand: "docker system dial-stdio",
+      password: "s3cret",
+    });
+  });
+
+  it("a key host tests with its key and never sends the password", () => {
+    const w = setDraft(setPassword(setKey(fresh(), "k1"), "s3cret"), { auth: "key" });
+    expect(testParams(w)).toMatchObject({ auth: "key", keyId: "k1" });
+    expect(testParams(w)).not.toHaveProperty("password");
+  });
+
+  it("changing the password invalidates the test", () => {
+    const w = confirmFingerprint(tested(setPassword(fresh(), "s3cret"), ok()), true);
+    expect(canSave(w)).toBe(true);
+    const changed = setPassword(w, "other");
+    expect(needsTest(changed)).toBe(true);
+    expect(canSave(changed)).toBe(false);
+  });
+
+  it("editing a password host keeps the stored password while the field is empty", () => {
+    const w = initialWizard(pwHost);
+    expect(w.storedAuth).toBe("password");
+    expect(hasCredential(w)).toBe(true);
+    expect(testParams(w)).not.toHaveProperty("password");
+    expect(canSave(confirmFingerprint(tested(w, ok()), true))).toBe(true);
+  });
+
+  it("switching an edited key host to password requires a password, and back to key a new key", () => {
+    const toPassword = setDraft(initialWizard(host), { auth: "password" });
+    expect(hasCredential(toPassword)).toBe(false);
+    expect(hasCredential(setPassword(toPassword, "s3cret"))).toBe(true);
+    const toKey = setDraft(initialWizard(pwHost), { auth: "key" });
+    expect(hasCredential(toKey)).toBe(false);
+    expect(hasCredential(setKey(toKey, "k1"))).toBe(true);
+  });
+
+  it("cannot save without the credential, even with a good test", () => {
+    const w = confirmFingerprint(tested(fresh(), ok()), true);
+    expect(canSave(w)).toBe(false);
   });
 });
 

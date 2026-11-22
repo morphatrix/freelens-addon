@@ -1,29 +1,35 @@
 import { Renderer } from "@freelensapp/extensions";
 import { useState } from "react";
-import { IPC } from "../../common/types";
+import { DEFAULT_DOCKER_COMMAND, IPC, isDockerCommandAllowed, SUDO_DOCKER_COMMAND } from "../../common/types";
 import { errorMessage } from "../format";
 import {
   canSave,
   confirmFingerprint,
   draftComplete,
   fingerprintToSave,
-  hasKey,
+  hasCredential,
   initialWizard,
   needsConfirmation,
   recordTest,
   setDraft,
   setKey,
+  setPassword,
   testParams,
 } from "../host-wizard";
 import { wizardCommands } from "../setup-snippet";
 
 import type { ReactNode } from "react";
 
-import type { ConnectionTest, HostConfig } from "../../common/types";
+import type { AuthMethod, ConnectionTest, HostConfig } from "../../common/types";
 import type { HostWizardState } from "../host-wizard";
 import type { IpcLike } from "../store";
 
-const { Button, Checkbox, CopyToClipboardIcon, Dialog, FilePicker, Input, Wizard, WizardStep } = Renderer.Component;
+const { Button, Checkbox, CopyToClipboardIcon, Dialog, FilePicker, Input, Radio, RadioGroup, Wizard, WizardStep } =
+  Renderer.Component;
+
+/** The docker command radio: one of the two presets, or the free field. */
+type CommandChoice = typeof DEFAULT_DOCKER_COMMAND | typeof SUDO_DOCKER_COMMAND | "custom";
+const PRESET_COMMANDS: string[] = [DEFAULT_DOCKER_COMMAND, SUDO_DOCKER_COMMAND];
 
 /** A private key file is a few KiB; anything larger is not one. */
 const MAX_KEY_FILE_BYTES = 64 * 1024;
@@ -64,7 +70,9 @@ function SetupSnippet({ editing, username, publicKey }: { editing: boolean; user
     <div style={column}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <span style={{ flex: 1 }}>
-          {editing ? "À exécuter en root sur l'hôte pour remplacer la clé :" : "À exécuter en root sur l'hôte :"}
+          {editing
+            ? "À exécuter en root sur l'hôte (Debian, Ubuntu ou équivalent) pour remplacer la clé :"
+            : "À exécuter en root sur l'hôte (Debian, Ubuntu ou équivalent) :"}
         </span>
         <CopyToClipboardIcon getText={() => text} />
       </div>
@@ -107,8 +115,10 @@ function TestResult({ w, onConfirm }: { w: HostWizardState; onConfirm: (v: boole
 }
 
 /**
- * Wizard to add or edit a host: address, key (generated or imported, kept in main), setup commands,
- * connection test with host key confirmation, save. The private key never stays in the renderer.
+ * Wizard to add or edit a host: address and docker command, authentication (key generated or
+ * imported and kept in main, or password), setup commands, connection test with host key
+ * confirmation, save. The private key never stays in the renderer; a typed password stays in the
+ * wizard state only until it saves or closes.
  */
 export function HostForm({ ipc, host, reviewFingerprint = false, onClose, onSaved }: HostFormProps) {
   const [w, setW] = useState(() => initialWizard(host, reviewFingerprint));
@@ -119,6 +129,7 @@ export function HostForm({ ipc, host, reviewFingerprint = false, onClose, onSave
   const [testError, setTestError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [customCommand, setCustomCommand] = useState(() => !PRESET_COMMANDS.includes(w.draft.dockerCommand));
 
   const takeKey = async (obtain: () => Promise<{ keyId: string; publicKey: string }>) => {
     setKeyBusy(true);
@@ -152,7 +163,7 @@ export function HostForm({ ipc, host, reviewFingerprint = false, onClose, onSave
     setTesting(true);
     setTestError(null);
     try {
-      const result: ConnectionTest = await ipc.invoke(IPC.hostsTest, { ...w.draft }, params.keyId);
+      const result: ConnectionTest = await ipc.invoke(IPC.hostsTest, { ...w.draft }, params.keyId, params.password);
       setW((cur) => recordTest(cur, params, result));
     } catch (e) {
       // Validation errors of main (validateDraft) and an expired key id land here.
@@ -166,10 +177,12 @@ export function HostForm({ ipc, host, reviewFingerprint = false, onClose, onSave
     const fingerprint = fingerprintToSave(w);
     // Enter in the step submits it even while the button is disabled.
     if (!canSave(w) || fingerprint === null || saving) return;
+    const { keyId, password } = testParams(w);
     setSaving(true);
     setSaveError(null);
     try {
-      const saved: HostConfig = await ipc.invoke(IPC.hostsSave, { ...w.draft }, fingerprint, w.keyId);
+      const saved: HostConfig = await ipc.invoke(IPC.hostsSave, { ...w.draft }, fingerprint, keyId, password);
+      setW((cur) => setPassword(cur, ""));
       onSaved(saved);
     } catch (e) {
       setSaveError(errorMessage(e));
@@ -180,14 +193,24 @@ export function HostForm({ ipc, host, reviewFingerprint = false, onClose, onSave
 
   const update = (patch: Parameters<typeof setDraft>[1]) => setW((cur) => setDraft(cur, patch));
   const fingerprint = fingerprintToSave(w);
+  const close = () => {
+    setW((cur) => setPassword(cur, ""));
+    onClose();
+  };
+  const commandChoice: CommandChoice = customCommand ? "custom" : (w.draft.dockerCommand as CommandChoice);
+  const chooseCommand = (choice: CommandChoice) => {
+    setCustomCommand(choice === "custom");
+    if (choice !== "custom") update({ dockerCommand: choice });
+  };
+  const passwordAuth = w.draft.auth === "password";
 
   return (
-    <Dialog isOpen close={onClose} modal>
+    <Dialog isOpen close={close} modal>
       <div style={{ width: 640, maxWidth: "90vw" }}>
         <Wizard
           header={<h5 style={{ margin: 0 }}>{host ? `Modifier ${host.name}` : "Ajouter un hôte Docker"}</h5>}
           step={w.step}
-          done={onClose}
+          done={close}
         >
           <WizardStep title="Hôte" prevLabel="Annuler" disabledNext={!draftComplete(w.draft)}>
             <div style={column}>
@@ -215,23 +238,85 @@ export function HostForm({ ipc, host, reviewFingerprint = false, onClose, onSave
               <Field label="Utilisateur">
                 <Input required value={w.draft.username} onChange={(v) => update({ username: v.trim() })} />
               </Field>
-              {w.editing && <small>Changer l'adresse, le port ou l'utilisateur impose un nouveau test.</small>}
+              {/* A div, not Field: a label around the radios would nest their own labels. */}
+              <div style={field}>
+                <span style={{ color: "var(--textColorSecondary)" }}>Commande Docker</span>
+                <RadioGroup<CommandChoice> value={commandChoice} onChange={chooseCommand}>
+                  <Radio label={DEFAULT_DOCKER_COMMAND} value={DEFAULT_DOCKER_COMMAND} />
+                  <Radio
+                    label={`${SUDO_DOCKER_COMMAND} (socket Docker réservé à root, Synology)`}
+                    value={SUDO_DOCKER_COMMAND}
+                  />
+                  <Radio label="Autre" value="custom" />
+                </RadioGroup>
+              </div>
+              {customCommand && (
+                <Field label="Commande personnalisée">
+                  <Input
+                    value={w.draft.dockerCommand}
+                    onChange={(v) => update({ dockerCommand: v })}
+                    placeholder="sudo -n /usr/local/bin/docker system dial-stdio"
+                  />
+                  {!isDockerCommandAllowed(w.draft.dockerCommand) && (
+                    <small style={errorStyle}>
+                      Seule « [sudo -n ][/chemin/absolu/]docker system dial-stdio » est acceptée.
+                    </small>
+                  )}
+                </Field>
+              )}
+              {w.editing && (
+                <small>
+                  Changer l'adresse, le port, l'utilisateur, la commande Docker ou l'authentification impose un nouveau
+                  test.
+                </small>
+              )}
             </div>
           </WizardStep>
-          <WizardStep title="Clé" disabledNext={!hasKey(w) || keyBusy}>
+          <WizardStep title="Authentification" disabledNext={!hasCredential(w) || keyBusy}>
             <div style={column}>
-              {w.editing && w.keyId === undefined && <div>La clé actuelle de l'hôte est conservée.</div>}
-              <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-                <Button primary label="Générer une clé ed25519" waiting={keyBusy} onClick={generate} />
-                <FilePicker label="Importer une clé privée" maxSize={MAX_KEY_FILE_BYTES} handler={importKey} />
-              </div>
-              <small>
-                Clé dédiée, sans passphrase. La clé privée reste dans le processus principal de Freelens, qui la range
-                dans son stockage sécurisé à l'enregistrement.
-              </small>
-              {keyError !== null && <div style={errorStyle}>{keyError}</div>}
-              {publicKey !== null && (
-                <SetupSnippet editing={w.editing} username={w.draft.username} publicKey={publicKey} />
+              <RadioGroup<AuthMethod> value={w.draft.auth} onChange={(auth) => update({ auth })}>
+                <Radio label="Clé dédiée (recommandé)" value="key" />
+                <Radio label="Mot de passe" value="password" />
+              </RadioGroup>
+              {passwordAuth ? (
+                <>
+                  <Field label="Mot de passe">
+                    <Input
+                      type="password"
+                      autoComplete="off"
+                      value={w.password}
+                      onChange={(v) => setW((cur) => setPassword(cur, v))}
+                      placeholder={w.storedAuth === "password" ? "Laisser vide pour conserver l'actuel" : undefined}
+                    />
+                  </Field>
+                  <div style={{ color: "var(--colorWarning)" }}>
+                    Le mot de passe donne un accès shell complet au compte : préférez une clé dédiée limitée à Docker.
+                    Le mot de passe est rangé dans le trousseau macOS.
+                  </div>
+                </>
+              ) : (
+                <>
+                  {w.storedAuth === "key" && w.keyId === undefined && (
+                    <div>La clé actuelle de l'hôte est conservée.</div>
+                  )}
+                  <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+                    <Button primary label="Générer une clé ed25519" waiting={keyBusy} onClick={generate} />
+                    <FilePicker label="Importer une clé privée" maxSize={MAX_KEY_FILE_BYTES} handler={importKey} />
+                  </div>
+                  <small>
+                    Clé dédiée, sans passphrase. La clé privée reste dans le processus principal de Freelens, qui la
+                    range dans son stockage sécurisé à l'enregistrement.
+                  </small>
+                  {keyError !== null && <div style={errorStyle}>{keyError}</div>}
+                  {publicKey !== null &&
+                    (w.draft.dockerCommand === DEFAULT_DOCKER_COMMAND ? (
+                      <SetupSnippet editing={w.editing} username={w.draft.username} publicKey={publicKey} />
+                    ) : (
+                      <small>
+                        Préparation de l'hôte pour « {w.draft.dockerCommand} » : voir le README (recette Synology DSM).
+                      </small>
+                    ))}
+                </>
               )}
             </div>
           </WizardStep>
@@ -243,7 +328,13 @@ export function HostForm({ ipc, host, reviewFingerprint = false, onClose, onSave
                 </div>
               )}
               <div>
-                <Button primary label="Tester la connexion" waiting={testing} disabled={!hasKey(w)} onClick={test} />
+                <Button
+                  primary
+                  label="Tester la connexion"
+                  waiting={testing}
+                  disabled={!hasCredential(w)}
+                  onClick={test}
+                />
               </div>
               {testError !== null && <div style={errorStyle}>{testError}</div>}
               <TestResult w={w} onConfirm={(v) => setW((cur) => confirmFingerprint(cur, v))} />
@@ -261,6 +352,10 @@ export function HostForm({ ipc, host, reviewFingerprint = false, onClose, onSave
             <div style={column}>
               <div>
                 {w.draft.name} : {w.draft.username}@{w.draft.address}:{w.draft.port}
+              </div>
+              <div>
+                {passwordAuth ? "Mot de passe" : "Clé dédiée"}, commande{" "}
+                <span style={code}>{w.draft.dockerCommand}</span>
               </div>
               {fingerprint !== null ? (
                 <div>

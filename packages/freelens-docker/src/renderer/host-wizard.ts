@@ -1,28 +1,37 @@
-import { DEFAULT_DOCKER_COMMAND } from "../common/types";
+import { DEFAULT_DOCKER_COMMAND, isDockerCommandAllowed } from "../common/types";
 
-import type { ConnectionTest, HostConfig, HostDraft, HostState } from "../common/types";
+import type { AuthMethod, ConnectionTest, HostConfig, HostDraft, HostState } from "../common/types";
 
 /** What a connection test was run with; a result counts only while they are unchanged. */
 export interface TestParams {
   address: string;
   port: number;
   username: string;
-  /** The new key, or undefined for the key the host already has. */
+  auth: AuthMethod;
+  dockerCommand: string;
+  /** Key auth: the new key, or undefined for the key the host already has. */
   keyId?: string;
+  /** Password auth: the typed password, or undefined for the password the host already has. */
+  password?: string;
 }
 
 /**
  * Decision state of the host wizard, plain data. The private key never appears here:
- * main keeps it and the wizard knows its key id only.
+ * main keeps it and the wizard knows its key id only. A typed password stays here until
+ * the wizard saves or closes, which clear it.
  */
 export interface HostWizardState {
   /** Step to open the wizard at, 1-based: 3 to review the fingerprint of a host. */
   step: number;
-  /** True when editing: the host's stored key is used unless a new one is chosen. */
+  /** True when editing: the host's stored secret is used unless a new one is given. */
   editing: boolean;
+  /** Auth method the edited host was saved with: its stored secret is for that method only. */
+  storedAuth?: AuthMethod;
   draft: HostDraft;
   /** Key generated or imported in this wizard, held by main. */
   keyId?: string;
+  /** Password typed in this wizard; empty keeps the stored one of a password host. */
+  password: string;
   test: { params: TestParams; result: ConnectionTest } | null;
   /** The user checked "J'ai vérifié cette empreinte" for the current test. */
   confirmed: boolean;
@@ -49,7 +58,15 @@ export function initialWizard(host?: HostConfig, reviewFingerprint = false): Hos
         auth: "key",
         dockerCommand: DEFAULT_DOCKER_COMMAND,
       };
-  return { step: host && reviewFingerprint ? 3 : 1, editing: host !== undefined, draft, test: null, confirmed: false };
+  return {
+    step: host && reviewFingerprint ? 3 : 1,
+    editing: host !== undefined,
+    ...(host ? { storedAuth: host.auth } : {}),
+    draft,
+    password: "",
+    test: null,
+    confirmed: false,
+  };
 }
 
 export function draftComplete(d: HostDraft): boolean {
@@ -59,21 +76,41 @@ export function draftComplete(d: HostDraft): boolean {
     d.username.trim() !== "" &&
     Number.isInteger(d.port) &&
     d.port >= 1 &&
-    d.port <= 65535
+    d.port <= 65535 &&
+    isDockerCommandAllowed(d.dockerCommand)
   );
 }
 
-export function hasKey(w: HostWizardState): boolean {
-  return w.keyId !== undefined || w.editing;
+/** A credential for the draft's auth method: given in this wizard, or stored with the edited host. */
+export function hasCredential(w: HostWizardState): boolean {
+  const given = w.draft.auth === "password" ? w.password !== "" : w.keyId !== undefined;
+  return given || w.storedAuth === w.draft.auth;
 }
 
+/** Also the secret arguments of hostsTest and hostsSave: only the one of the draft's auth method. */
 export function testParams(w: HostWizardState): TestParams {
-  const { address, port, username } = w.draft;
-  return { address, port, username, ...(w.keyId !== undefined ? { keyId: w.keyId } : {}) };
+  const { address, port, username, auth, dockerCommand } = w.draft;
+  const secret =
+    auth === "password"
+      ? w.password !== ""
+        ? { password: w.password }
+        : {}
+      : w.keyId !== undefined
+        ? { keyId: w.keyId }
+        : {};
+  return { address, port, username, auth, dockerCommand, ...secret };
 }
 
 function sameParams(a: TestParams, b: TestParams): boolean {
-  return a.address === b.address && a.port === b.port && a.username === b.username && a.keyId === b.keyId;
+  return (
+    a.address === b.address &&
+    a.port === b.port &&
+    a.username === b.username &&
+    a.auth === b.auth &&
+    a.dockerCommand === b.dockerCommand &&
+    a.keyId === b.keyId &&
+    a.password === b.password
+  );
 }
 
 /** Drops the test and its confirmation once what it tested has changed. */
@@ -88,6 +125,11 @@ export function setDraft(w: HostWizardState, patch: Partial<Omit<HostDraft, "id"
 
 export function setKey(w: HostWizardState, keyId: string): HostWizardState {
   return revalidate({ ...w, keyId });
+}
+
+/** Sets the typed password; the wizard sets it to "" once saved or closed. */
+export function setPassword(w: HostWizardState, password: string): HostWizardState {
+  return revalidate({ ...w, password });
 }
 
 /** Records a result for `params`; dropped when the draft or key changed while the test ran. */
@@ -124,7 +166,7 @@ export function fingerprintToSave(w: HostWizardState): string | null {
 }
 
 export function canSave(w: HostWizardState): boolean {
-  return draftComplete(w.draft) && hasKey(w) && fingerprintToSave(w) !== null;
+  return draftComplete(w.draft) && hasCredential(w) && fingerprintToSave(w) !== null;
 }
 
 /** A host that the pool refused because its key differs from the pinned one (`HostKeyMismatchError`). */
