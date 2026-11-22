@@ -173,6 +173,7 @@ beforeEach(async () => {
       stopHost: vi.fn(),
     } as unknown as SessionManager,
     pendingKeys: new Map(),
+    log: vi.fn(),
   };
   handlers = new Map();
   registerHandlers({ handle: (ch, fn) => handlers.set(ch, fn) }, deps);
@@ -259,6 +260,27 @@ describe("registerHandlers", () => {
     const host = await call(IPC.hostsSave, { ...draft, id, port: 2222 }, "SHA256:new");
     expect(host).toMatchObject({ id, port: 2222, hostKeyFingerprint: "SHA256:new" });
     expect(await deps.secrets.getPrivateKey(id)).toBe(pem);
+  });
+
+  it("logs every pinned fingerprint change, and nothing when it is unchanged", async () => {
+    const { id } = await savedHost();
+    expect(deps.log).toHaveBeenLastCalledWith(`host ${id}: host key fingerprint pinned: SHA256:pinned`);
+    vi.mocked(deps.log).mockClear();
+    await call(IPC.hostsSave, { ...draft, id, port: 2222 }, "SHA256:pinned");
+    expect(deps.log).not.toHaveBeenCalled();
+    await call(IPC.hostsSave, { ...draft, id }, "SHA256:new");
+    expect(deps.log).toHaveBeenCalledExactlyOnceWith(
+      `host ${id}: host key fingerprint changed from SHA256:pinned to SHA256:new`,
+    );
+    for (const [line] of vi.mocked(deps.log).mock.calls) expect(line).not.toContain("PRIVATE");
+  });
+
+  it("logs no fingerprint change when the save fails", async () => {
+    const { id } = await savedHost();
+    vi.mocked(deps.log).mockClear();
+    vi.spyOn(deps.registry, "upsert").mockRejectedValueOnce(new Error("disk full"));
+    await expect(call(IPC.hostsSave, { ...draft, id }, "SHA256:new")).rejects.toThrow("disk full");
+    expect(deps.log).not.toHaveBeenCalled();
   });
 
   it("delete removes host, key and connections", async () => {

@@ -37,6 +37,8 @@ export interface MainDeps {
   docker: DockerClients;
   /** Private keys generated or imported but not yet saved with a host, by key id. Main only. */
   pendingKeys: Map<string, string>;
+  /** Main logger, info level. Never given key material; fingerprints are public. */
+  log: (message: string) => void;
 }
 
 export interface IpcHandlerRegistrar {
@@ -112,7 +114,7 @@ function validate(draft: HostDraft): void {
 }
 
 export function registerHandlers(ipc: IpcHandlerRegistrar, deps: MainDeps): void {
-  const { registry, secrets, pool, watcher, sessions, pendingKeys, docker } = deps;
+  const { registry, secrets, pool, watcher, sessions, pendingKeys, docker, log } = deps;
   const on = (ch: string, fn: (...a: any[]) => unknown) => ipc.handle(ch, (_e, ...a) => fn(...a));
   const refresh = () => {
     watcher.refresh().catch(() => undefined);
@@ -207,6 +209,12 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: MainDeps): void
         }
         throw e;
       }
+    }
+    if (!existing) log(`host ${host.id}: host key fingerprint pinned: ${host.hostKeyFingerprint}`);
+    else if (existing.hostKeyFingerprint !== host.hostKeyFingerprint) {
+      log(
+        `host ${host.id}: host key fingerprint changed from ${existing.hostKeyFingerprint} to ${host.hostKeyFingerprint}`,
+      );
     }
     if (keyId !== undefined) dropPending(keyId);
     // Retires every connection and agent built for the previous config.

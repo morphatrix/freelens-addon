@@ -40,7 +40,8 @@ export default class DockerMain extends Main.LensExtension {
     const docker = dockerClients(registry, secrets, pool);
     const watcher = new HostWatcher({ hosts: () => registry.list(), docker: docker.forHost, emit });
     const sessions = new SessionManager({ docker: docker.forId, emit });
-    this.deps = { registry, secrets, pool, watcher, sessions, docker, pendingKeys: new Map() };
+    const log = (message: string) => Common.logger.info(`[${this.name}]: ${message}`);
+    this.deps = { registry, secrets, pool, watcher, sessions, docker, pendingKeys: new Map(), log };
     registerHandlers(ipc, this.deps);
     watcher.start();
     // Main's entity registry keeps only the entities whose category it knows.
