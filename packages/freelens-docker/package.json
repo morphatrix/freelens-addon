@@ -1,6 +1,7 @@
 {
   "name": "freelens-docker",
-  "version": "0.1.0",
+  "private": true,
+  "version": "0.1.2",
   "description": "Docker hosts for Freelens",
   "main": "dist/main.js",
   "renderer": "dist/renderer.js",
@@ -11,17 +12,10 @@
     "node": ">= 24.0.0",
     "freelens": "^2.0.0"
   },
-  "copyright": "© 2025-2026 Freelens Authors",
+  "copyright": "© 2026 morphatrix",
   "license": "MIT",
   "type": "module",
-  "author": {
-    "name": "Freelens Authors",
-    "email": "freelens@freelens.app"
-  },
-  "publishConfig": {
-    "access": "public",
-    "registry": "https://registry.npmjs.org/"
-  },
+  "author": "morphatrix",
   "scripts": {
     "biome": "pnpm dlx @biomejs/biome@2.6.8",
     "biome:check": "pnpm biome check",
