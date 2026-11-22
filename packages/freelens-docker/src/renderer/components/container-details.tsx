@@ -9,6 +9,7 @@ import type { IpcLike } from "../store";
 
 const {
   Badge,
+  Button,
   CopyToClipboardIcon,
   Drawer,
   DrawerItem,
@@ -40,17 +41,28 @@ export interface ContainerDetailsProps {
   ipc: IpcLike;
   target: { hostId: HostId; container: ContainerSummary } | null;
   onClose: () => void;
+  onExec: (container: ContainerSummary) => void;
 }
 
-export function ContainerDetails({ ipc, target, onClose }: ContainerDetailsProps) {
+export function ContainerDetails({ ipc, target, onClose, onExec }: ContainerDetailsProps) {
   return (
     <Drawer open={target !== null} title={target?.container.name ?? ""} onClose={onClose} size="720px">
-      {target && <DetailBody key={`${target.hostId}/${target.container.id}`} ipc={ipc} {...target} />}
+      {target && <DetailBody key={`${target.hostId}/${target.container.id}`} ipc={ipc} {...target} onExec={onExec} />}
     </Drawer>
   );
 }
 
-function DetailBody({ ipc, hostId, container }: { ipc: IpcLike; hostId: HostId; container: ContainerSummary }) {
+function DetailBody({
+  ipc,
+  hostId,
+  container,
+  onExec,
+}: {
+  ipc: IpcLike;
+  hostId: HostId;
+  container: ContainerSummary;
+  onExec: (container: ContainerSummary) => void;
+}) {
   const [tab, setTab] = useState<TabId>("summary");
   const [detail, setDetail] = useState<ContainerDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -68,6 +80,11 @@ function DetailBody({ ipc, hostId, container }: { ipc: IpcLike; hostId: HostId; 
 
   return (
     <div style={{ padding: "var(--padding)" }}>
+      {(detail?.state ?? container.state) === "running" && (
+        <div style={{ marginBottom: 8 }}>
+          <Button primary label="Exec" onClick={() => onExec(container)} />
+        </div>
+      )}
       <Tabs center value={tab} onChange={setTab}>
         {TABS.map(([id, label]) => (
           <Tab key={id} value={id} label={label} />
