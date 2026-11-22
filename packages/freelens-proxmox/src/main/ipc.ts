@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { IPC } from "../common/types";
 import { actionsFor, isGuestAction, isNodeName, isPort, isTokenId, isUpid, isVmid } from "../common/validate";
+import { MAX_FRAME_BYTES, MAX_INPUT_BYTES, SESSION_ID_RE } from "./consoles";
 import { createHttpsTransport } from "./pve/client";
 import { normalizeFingerprint, probeTls } from "./pve/tls";
 
@@ -37,9 +38,6 @@ export interface IpcDeps {
 
 const FINGERPRINT = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
 const LOG_LIMIT = 500;
-const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const MAX_INPUT_BYTES = 64 * 1024;
-const MAX_FRAME_BYTES = 1024 * 1024;
 const isSize = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 1000;
 
 export type Transports = ReturnType<typeof createTransports>;
@@ -121,7 +119,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
   };
 
   const sessionId = (id: unknown): string => {
-    if (typeof id !== "string" || !SESSION_ID.test(id)) throw new Error("session invalide");
+    if (typeof id !== "string" || !SESSION_ID_RE.test(id)) throw new Error("session invalide");
     return id;
   };
   const checkSize = (cols: unknown, rows: unknown) => {

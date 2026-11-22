@@ -37,7 +37,7 @@ function setup(over: { response?: unknown; open?: Promise<FakeWs>; pingMs?: numb
   } as unknown as PveTransport;
   const emit = vi.fn();
   const mgr = new ConsoleManager({ transport: async () => transport, emit, pingMs: over.pingMs ?? 30000 });
-  return { mgr, ws, calls, opened, emit };
+  return { mgr, ws, calls, opened, emit, transport };
 }
 
 const ready = async (s: ReturnType<typeof setup>, cols = 80, rows = 24) => {
@@ -115,6 +115,42 @@ describe("term", () => {
     expect(s.ws.sent).toHaveLength(n);
   });
 
+  it("keeps the latest size sent before OK and sends it once ready", async () => {
+    const s = setup();
+    await s.mgr.startTerm(A, "h", "n1", 80, 24);
+    s.mgr.resize(A, 120, 40);
+    expect(s.ws.sent).toHaveLength(1);
+    s.ws.emit("message", Buffer.from("OK"));
+    expect(s.ws.sent.slice(1)).toEqual(["1:120:40:"]);
+  });
+
+  it("does not ping before OK", async () => {
+    vi.useFakeTimers();
+    const s = setup({ pingMs: 10 });
+    await s.mgr.startTerm(A, "h", "n1", 80, 24);
+    vi.advanceTimersByTime(100);
+    expect(s.ws.sent).toHaveLength(1);
+  });
+
+  it("a ws error ends the session once with the message", async () => {
+    const s = setup();
+    await ready(s);
+    s.ws.emit("error", new Error("boom"));
+    s.ws.emit("error", new Error("boom"));
+    s.ws.emit("close");
+    expect(s.emit.mock.calls.filter((c) => c[0] === IPC.evConsoleEnd)).toEqual([[IPC.evConsoleEnd, A, "boom"]]);
+    expect(s.ws.closed).toBe(1);
+  });
+
+  it("flushes a truncated UTF-8 tail before the end", async () => {
+    const s = setup();
+    await ready(s);
+    s.ws.emit("message", Buffer.from([0xc3]));
+    s.ws.emit("close");
+    const calls = s.emit.mock.calls.map((c) => c[0]);
+    expect(calls.slice(-2)).toEqual([IPC.evConsoleData, IPC.evConsoleEnd]);
+  });
+
   it("rejects a port out of range", async () => {
     const s = setup({ response: { user: "u", ticket: "t", port: 70000 } });
     await expect(s.mgr.startTerm(A, "h", "n1", 80, 24)).rejects.toThrow();
@@ -170,28 +206,58 @@ describe("stop and close", () => {
     expect(s.emit).not.toHaveBeenCalled();
   });
 
-  it("stopHost only touches that host", async () => {
+  it("stopHost only touches that host and silences the stopped one", async () => {
     const s = setup();
-    await s.mgr.startTerm(A, "h", "n1", 80, 24);
+    await ready(s);
     const other = new FakeWs();
+    const emit2 = vi.fn();
     const t2 = { request: async () => ({ user: "u", ticket: "t", port: 5900 }), openWebSocket: async () => other };
-    const mgr2 = new ConsoleManager({ transport: async () => t2 as unknown as PveTransport, emit: vi.fn() });
-    await mgr2.startTerm(B, "other", "n1", 80, 24);
-    s.mgr.stopHost("other");
-    expect(s.ws.closed).toBe(0);
-    s.mgr.stopHost("h");
-    expect(s.ws.closed).toBe(1);
-    mgr2.stopHost("h");
-    expect(other.closed).toBe(0);
-    mgr2.stopHost("other");
+    // Same manager, other host: build it through a transport keyed on the host id.
+    const mgr = new ConsoleManager({
+      transport: async (h) => (h === "h" ? s.transport : (t2 as unknown as PveTransport)),
+      emit: emit2,
+    });
+    await mgr.startTerm(A, "h", "n1", 80, 24);
+    await mgr.startTerm(B, "other", "n1", 80, 24);
+    mgr.stopHost("other");
     expect(other.closed).toBe(1);
+    expect(s.ws.closed).toBe(0);
+    mgr.stopHost("h");
+    expect(s.ws.closed).toBe(1);
+    s.ws.emit("message", Buffer.from("late"));
+    s.ws.emit("close");
+    other.emit("message", Buffer.from("OKlate"));
+    other.emit("close");
+    expect(emit2).not.toHaveBeenCalled();
   });
 
-  it("stopAll closes everything", async () => {
-    const s = setup();
-    await s.mgr.startTerm(A, "h", "n1", 80, 24);
-    s.mgr.stopAll();
-    expect(s.ws.closed).toBe(1);
+  it("stopHost and stopAll are silent afterwards", async () => {
+    for (const stop of [(m: ConsoleManager) => m.stopHost("h"), (m: ConsoleManager) => m.stopAll()]) {
+      const s = setup();
+      await ready(s);
+      s.emit.mockClear();
+      stop(s.mgr);
+      expect(s.ws.closed).toBe(1);
+      s.ws.emit("message", Buffer.from("late"));
+      s.ws.emit("close");
+      expect(s.emit).not.toHaveBeenCalled();
+    }
+  });
+
+  it("stopHost and stopAll cancel a pending start", async () => {
+    for (const stop of [(m: ConsoleManager) => m.stopHost("h"), (m: ConsoleManager) => m.stopAll()]) {
+      let resolve!: (w: FakeWs) => void;
+      const s = setup({ open: new Promise<FakeWs>((r) => (resolve = r)) });
+      const started = s.mgr.startTerm(A, "h", "n1", 80, 24);
+      await vi.waitFor(() => expect(s.opened).toHaveLength(1));
+      stop(s.mgr);
+      resolve(s.ws);
+      await started;
+      expect(s.ws.closed).toBe(1);
+      expect(s.ws.sent).toEqual([]);
+      s.ws.emit("close");
+      expect(s.emit).not.toHaveBeenCalled();
+    }
   });
 
   it("stop during open closes the socket on arrival and emits nothing", async () => {

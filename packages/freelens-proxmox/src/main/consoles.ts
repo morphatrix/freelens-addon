@@ -18,7 +18,7 @@ export interface ConsoleManagerDeps {
 export const MAX_INPUT_BYTES = 64 * 1024;
 export const MAX_FRAME_BYTES = 1024 * 1024;
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const AUTH_REFUSED = "authentification refusee par le proxy";
 const WS_OPEN = 1;
 
@@ -29,6 +29,8 @@ interface Session {
   handshake?: TermproxyHandshake;
   decoder?: StringDecoder;
   ready: boolean;
+  cols: number;
+  rows: number;
   timer?: ReturnType<typeof setInterval>;
 }
 
@@ -80,8 +82,17 @@ export class ConsoleManager {
         `/nodes/${node}/vncwebsocket?port=${port}&vncticket=${encodeURIComponent(ticket)}`,
       );
       const handshake = new TermproxyHandshake(user, ticket);
-      const s: Session = { hostId, ws, kind: "term", handshake, decoder: new StringDecoder("utf8"), ready: false };
-      this.attach(id, s, (buf) => this.onTermData(id, s, buf, cols, rows));
+      const s: Session = {
+        hostId,
+        ws,
+        kind: "term",
+        handshake,
+        decoder: new StringDecoder("utf8"),
+        ready: false,
+        cols,
+        rows,
+      };
+      this.attach(id, s, (buf) => this.onTermData(id, s, buf));
       if (p.cancelled) {
         this.finish(s);
         return;
@@ -116,7 +127,7 @@ export class ConsoleManager {
         `/nodes/${node}/${kind}/${vmid}/vncwebsocket?port=${port}&vncticket=${encodeURIComponent(ticket)}`,
         ["binary"],
       );
-      const s: Session = { hostId, ws, kind: "vnc", ready: true };
+      const s: Session = { hostId, ws, kind: "vnc", ready: true, cols: 0, rows: 0 };
       this.attach(id, s, (buf) => {
         if (buf.length) this.deps.emit(IPC.evConsoleBinary, id, new Uint8Array(buf));
       });
@@ -141,8 +152,10 @@ export class ConsoleManager {
 
   resize(id: string, cols: number, rows: number): void {
     const s = this.sessions.get(id);
-    if (!s || s.kind !== "term" || !s.ready) return;
-    this.write(s, encodeResize(cols, rows));
+    if (!s || s.kind !== "term") return;
+    s.cols = cols;
+    s.rows = rows;
+    if (s.ready) this.write(s, encodeResize(cols, rows));
   }
 
   send(id: string, data: Uint8Array): void {
@@ -169,7 +182,7 @@ export class ConsoleManager {
   }
 
   private reserve(id: string, hostId: string): Pending {
-    if (typeof id !== "string" || !UUID_RE.test(id)) throw new Error("identifiant de session invalide");
+    if (typeof id !== "string" || !SESSION_ID_RE.test(id)) throw new Error("identifiant de session invalide");
     if (this.sessions.has(id) || this.pending.has(id)) throw new Error("identifiant de session deja utilise");
     const p = { hostId, cancelled: false };
     this.pending.set(id, p);
@@ -195,7 +208,7 @@ export class ConsoleManager {
     });
   }
 
-  private onTermData(id: string, s: Session, buf: Buffer, cols: number, rows: number): void {
+  private onTermData(id: string, s: Session, buf: Buffer): void {
     let rest = buf;
     if (!s.ready) {
       try {
@@ -207,7 +220,7 @@ export class ConsoleManager {
         return;
       }
       s.ready = true;
-      this.write(s, encodeResize(cols, rows));
+      this.write(s, encodeResize(s.cols, s.rows));
       s.timer = setInterval(() => this.write(s, TERM_PING), this.deps.pingMs ?? 30000);
       s.timer.unref?.();
     }
@@ -238,6 +251,8 @@ export class ConsoleManager {
     if (!s) return;
     this.sessions.delete(id);
     this.finish(s);
+    const tail = s.decoder?.end();
+    if (tail) this.deps.emit(IPC.evConsoleData, id, tail);
     this.deps.emit(IPC.evConsoleEnd, id, ...(error ? [error] : []));
   }
 }
