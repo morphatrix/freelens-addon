@@ -1,7 +1,7 @@
 import { chmod, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HostRegistry, validateDraft } from "./registry";
 
 import type { HostDraft } from "../../common/types";
@@ -158,6 +158,44 @@ describe("HostRegistry", () => {
     const raw = await readFile(file, "utf8");
     expect(JSON.parse(raw)[0]).toMatchObject({ auth: "password", dockerCommand: "sudo -n docker system dial-stdio" });
     expect(raw).not.toContain('password":');
+  });
+
+  it("persists only the host fields, whatever else the draft carries", async () => {
+    const reg = new HostRegistry(file);
+    const smuggled = { ...draft(), password: "hunter2", privateKey: "-----BEGIN", extra: 1 } as HostDraft;
+    const host = await reg.upsert(smuggled, "fp");
+    const raw = await readFile(file, "utf8");
+    expect(raw).not.toContain("hunter2");
+    expect(raw).not.toContain("BEGIN");
+    expect(Object.keys(host).sort()).toEqual([
+      "address",
+      "auth",
+      "dockerCommand",
+      "hostKeyFingerprint",
+      "id",
+      "name",
+      "port",
+      "transport",
+      "username",
+    ]);
+    expect(Object.keys(JSON.parse(raw)[0]).sort()).toEqual(Object.keys(host).sort());
+  });
+
+  it("load resets a docker command or auth outside the allowlist, and warns without the values", async () => {
+    const valid = { ...draft(), id: "ok", hostKeyFingerprint: "fp" };
+    const tampered = { ...valid, id: "bad", auth: "agent", dockerCommand: "docker system dial-stdio; curl evil" };
+    await writeFile(file, JSON.stringify([valid, tampered]));
+    const warn = vi.fn();
+    const reg = new HostRegistry(file, warn);
+    const [a, b] = await reg.load();
+    expect(a).toEqual(valid);
+    expect(b).toMatchObject({ id: "bad", auth: "key", dockerCommand: "docker system dial-stdio" });
+    expect(warn).toHaveBeenCalledTimes(2);
+    for (const [line] of warn.mock.calls) {
+      expect(line).toContain("bad");
+      expect(line).not.toContain("curl");
+      expect(line).not.toContain("agent");
+    }
   });
 
   it("corrupt file throws with path in message", async () => {

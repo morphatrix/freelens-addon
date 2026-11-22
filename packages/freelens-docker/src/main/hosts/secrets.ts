@@ -56,8 +56,10 @@ export class HostSecrets {
       : { privateKey: await this.getPrivateKey(host.id) };
   }
 
+  /** Deletes every entry of the host, each attempted even if another fails; rejects with the first failure. */
   async delete(id: HostId): Promise<void> {
-    await this.deleteSecret(id, "privateKey");
-    await this.deleteSecret(id, "password");
+    const results = await Promise.allSettled([this.deleteSecret(id, "privateKey"), this.deleteSecret(id, "password")]);
+    const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (failed) throw failed.reason;
   }
 }

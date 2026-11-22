@@ -33,14 +33,15 @@ export default class DockerMain extends Main.LensExtension {
 
   private async start(ipc: DockerIpcMain): Promise<void> {
     const emit = (channel: string, ...args: unknown[]) => ipc.broadcast(channel, ...args);
-    const registry = new HostRegistry(join(await this.getExtensionFileFolder(), "hosts.json"));
+    const log = (message: string) => Common.logger.info(`[${this.name}]: ${message}`);
+    const warn = (message: string) => Common.logger.warn(`[${this.name}]: ${message}`);
+    const registry = new HostRegistry(join(await this.getExtensionFileFolder(), "hosts.json"), warn);
     await registry.load();
     const secrets = new HostSecrets(Common.Credentials.forExtension(this));
     const pool = new SshPool({ connect: connectSsh2 });
     const docker = dockerClients(registry, secrets, pool);
     const watcher = new HostWatcher({ hosts: () => registry.list(), docker: docker.forHost, emit });
     const sessions = new SessionManager({ docker: docker.forId, emit });
-    const log = (message: string) => Common.logger.info(`[${this.name}]: ${message}`);
     this.deps = { registry, secrets, pool, watcher, sessions, docker, pendingKeys: new Map(), log };
     registerHandlers(ipc, this.deps);
     watcher.start();

@@ -55,6 +55,20 @@ describe("HostSecrets", () => {
     expect(await s.authFor({ id: "h1", auth: "password" })).toEqual({ password: "s3cret" });
   });
 
+  it("delete tries every entry even when one fails, then reports the failure", async () => {
+    const store = new MemoryStore();
+    const s = new HostSecrets(store);
+    await s.setPrivateKey("h1", "PEM");
+    await s.setPassword("h1", "pw");
+    const del = store.delete.bind(store);
+    store.delete = async (key: string) => {
+      if (key === "host.h1.privateKey") throw new Error("keychain locked");
+      return del(key);
+    };
+    await expect(s.delete("h1")).rejects.toThrow("keychain locked");
+    expect([...store.data.keys()]).toEqual(["host.h1.privateKey"]);
+  });
+
   it("rejects when absent", async () => {
     await expect(new HostSecrets(new MemoryStore()).getPrivateKey("x")).rejects.toThrow("no key for host x");
   });

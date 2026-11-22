@@ -18,9 +18,24 @@ export function validateDraft(d: HostDraft): string[] {
   return errors;
 }
 
-/** Hosts saved before 0.1.5 have neither field: they used the key and plain dial-stdio. */
-function migrate(h: HostConfig): HostConfig {
-  return { ...h, auth: h.auth ?? "key", dockerCommand: h.dockerCommand ?? DEFAULT_DOCKER_COMMAND };
+/**
+ * Hosts saved before 0.1.5 have neither field: they used the key and plain dial-stdio. A value
+ * outside the allowlist (hand-edited or tampered file) is reset too, since the docker command is
+ * executed on the host; the warning names the host only.
+ */
+function migrate(h: HostConfig, warn: (message: string) => void): HostConfig {
+  let { auth, dockerCommand } = h;
+  if (auth === undefined) auth = "key";
+  else if (auth !== "key" && auth !== "password") {
+    warn(`host ${h.id}: invalid auth in the host registry, key auth used`);
+    auth = "key";
+  }
+  if (dockerCommand === undefined) dockerCommand = DEFAULT_DOCKER_COMMAND;
+  else if (typeof dockerCommand !== "string" || !isDockerCommandAllowed(dockerCommand)) {
+    warn(`host ${h.id}: docker command not allowed in the host registry, default used`);
+    dockerCommand = DEFAULT_DOCKER_COMMAND;
+  }
+  return { ...h, auth, dockerCommand };
 }
 
 const MAX_ID_LENGTH = 64;
@@ -38,7 +53,10 @@ export class HostRegistry {
   private hosts: HostConfig[] = [];
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(private readonly file: string) {}
+  constructor(
+    private readonly file: string,
+    private readonly warn: (message: string) => void = () => undefined,
+  ) {}
 
   async load(): Promise<HostConfig[]> {
     let raw: string;
@@ -54,7 +72,7 @@ export class HostRegistry {
     try {
       const parsed: unknown = JSON.parse(raw);
       if (!Array.isArray(parsed)) throw new Error("not an array");
-      this.hosts = (parsed as HostConfig[]).map(migrate);
+      this.hosts = (parsed as HostConfig[]).map((h) => migrate(h, this.warn));
     } catch (e) {
       throw new Error(`corrupt host registry ${this.file}: ${(e as Error).message}`);
     }
@@ -72,10 +90,17 @@ export class HostRegistry {
   upsert(draft: HostDraft, fingerprint: string): Promise<HostConfig> {
     return this.change(() => {
       const existing = draft.id ? this.get(draft.id) : undefined;
-      const { id: _id, ...fields } = draft;
+      // Field by field: nothing else the draft carries (a secret, say) reaches the file.
+      const { name, transport, address, port, username, auth, dockerCommand } = draft;
       const host: HostConfig = {
-        ...fields,
         id: existing?.id ?? this.freeId(draft.name),
+        name,
+        transport,
+        address,
+        port,
+        username,
+        auth,
+        dockerCommand,
         hostKeyFingerprint: fingerprint,
       };
       const next = existing ? this.hosts.map((h) => (h.id === host.id ? host : h)) : [...this.hosts, host];
