@@ -24,6 +24,7 @@ export class ConsoleSession {
   ) {}
 
   async startTerm(cols: number, rows: number): Promise<void> {
+    if (this.closed) return;
     this.listen();
     try {
       await this.ipc.invoke(IPC.consoleTermStart, this.id, this.hostId, this.node, cols, rows);
@@ -34,6 +35,7 @@ export class ConsoleSession {
 
   /** Resolves to the RFB password. A failed start reports through onEnd and rejects. */
   async startVnc(kind: VncKind, vmid: number): Promise<string> {
+    if (this.closed) throw new Error("session fermée");
     this.listen();
     try {
       const res = (await this.ipc.invoke(IPC.consoleVncStart, this.id, this.hostId, this.node, kind, vmid)) as VncStart;

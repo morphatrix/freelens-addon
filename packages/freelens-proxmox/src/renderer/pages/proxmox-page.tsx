@@ -53,9 +53,13 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
   // A task log opened on a host does not follow the selection to another one.
   useEffect(() => setTask(null), [store.selectedHostId]);
 
+  const current = activeTab ?? tabs[tabs.length - 1]?.key ?? null;
+
   const closeTab = (key: string) => {
-    setTabs((cur) => cur.filter((t) => t.key !== key));
-    setActiveTab((cur) => (cur === key ? null : cur));
+    const idx = tabs.findIndex((t) => t.key === key);
+    const rest = tabs.filter((t) => t.key !== key);
+    setTabs(rest);
+    if (current === key) setActiveTab((rest[idx] ?? rest[idx - 1])?.key ?? null);
   };
 
   const openShell = (r: PveResource) => {
@@ -64,7 +68,7 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
     setTabs((cur) =>
       cur.some((t) => t.key === key)
         ? cur
-        : [...cur, { key, hostId: host.id, node: r.node, title: `Shell ${r.node}`, kind: "term" }],
+        : [...cur, { key, hostId: host.id, node: r.node, title: `Shell ${r.node} (${host.name})`, kind: "term" }],
     );
     setActiveTab(key);
   };
@@ -160,13 +164,7 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
           )}
         </div>
         {host && <TasksPanel ipc={ipc} hostId={host.id} tasks={store.tasks} active={task} onOpen={setTask} />}
-        <ConsolePanel
-          ipc={ipc}
-          tabs={tabs}
-          activeKey={activeTab ?? tabs[tabs.length - 1]?.key ?? null}
-          onSelect={setActiveTab}
-          onClose={closeTab}
-        />
+        <ConsolePanel ipc={ipc} tabs={tabs} activeKey={current} onSelect={setActiveTab} onClose={closeTab} />
       </div>
       <ResourceDetails
         resource={store.selectedResource}

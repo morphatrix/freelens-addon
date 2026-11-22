@@ -1,5 +1,5 @@
 import { Renderer } from "@freelensapp/extensions";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NodeTerminal } from "./node-terminal";
 
 import type { ReactNode } from "react";
@@ -36,6 +36,10 @@ export function ConsolePanel({
   renderVnc?: (tab: ConsoleTab & { kind: "vnc" }, active: boolean) => ReactNode;
 }) {
   const [height, setHeight] = useState(320);
+  const stopDrag = useRef<(() => void) | null>(null);
+
+  // A drag in progress when the panel unmounts must not leave document listeners behind.
+  useEffect(() => () => stopDrag.current?.(), []);
 
   if (tabs.length === 0) return null;
 
@@ -50,7 +54,9 @@ export function ConsolePanel({
     const up = () => {
       document.removeEventListener("mousemove", move);
       document.removeEventListener("mouseup", up);
+      stopDrag.current = null;
     };
+    stopDrag.current = up;
     document.addEventListener("mousemove", move);
     document.addEventListener("mouseup", up);
   };

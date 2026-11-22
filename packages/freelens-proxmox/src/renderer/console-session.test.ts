@@ -165,4 +165,15 @@ describe("ConsoleSession", () => {
     await started;
     expect(onEnd).not.toHaveBeenCalled();
   });
+
+  it("start after stop registers nothing and calls nothing", async () => {
+    const ipc = new FakeIpc();
+    const { s } = make(ipc);
+    await s.stop();
+    ipc.invokes.length = 0;
+    await s.startTerm(80, 24);
+    await expect(s.startVnc("qemu", 1)).rejects.toThrow();
+    expect(ipc.count()).toBe(0);
+    expect(ipc.invokes).toEqual([]);
+  });
 });
