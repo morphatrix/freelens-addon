@@ -4,7 +4,7 @@ Freelens extension (API v2, Freelens 2.1.0) that lists Docker hosts reached over
 
 ## Install
 
-1. Build the package: `pnpm install && pnpm build && pnpm pack` produces `freelens-docker-0.1.5.tgz`.
+1. Build the package: `pnpm install && pnpm build && pnpm pack` produces `freelens-docker-0.1.6.tgz`.
 2. In Freelens, open the Extensions page, then drag the `.tgz` file onto it, or paste its absolute path in the install field and click Install.
 3. Updating: install a `.tgz` of a higher version the same way.
 
@@ -14,16 +14,60 @@ After installing or updating the extension, restart Freelens completely (quit an
 
 ## Add a host
 
-The Docker page shows "Aucun hôte Docker." until a host is added. Click "Ajouter un hôte" and follow the wizard:
+The Docker page shows "Aucun hôte Docker." until a host is added. Click "Ajouter un hôte" and follow the wizard. The first step picks the method; it cannot be changed on an existing host.
 
-1. Address, SSH port, username of the host, and the Docker command run for each channel (see [Docker command](#docker-command)).
-2. Authentication:
-   - Dedicated key (recommended): generate an ed25519 key, or import one without passphrase. The private key is stored through the Freelens credentials store (macOS Keychain), never in a file of the extension.
-   - Password: see [Password authentication](#password-authentication).
-3. Host preparation (key only): the wizard shows the commands below, with your public key. Paste them as root on the host.
-4. Connection test and host key: compare the displayed fingerprint with the one of the host before confirming.
+### Method: agent (recommended)
 
-Changing the address, port, user, Docker command, authentication method or its secret requires a new connection test before saving, and saving closes every open connection of the host.
+A small container on the host runs an SSH server restricted to `docker system dial-stdio`; the extension connects to it as user `agent` (fixed) with a dedicated ed25519 key. Nothing is created on the host system itself and no sudo rule is needed, so it suits Synology DSM and other hosts where the Docker socket is root-only.
+
+Prerequisites: Docker (or Container Manager) on the host, a free TCP port (2222 by default).
+
+1. Wizard: name, address, agent port (2222). Generate the key: the private key stays in the main process of Freelens and goes to the Freelens credentials store (macOS Keychain) on save; only the public key is placed in the compose file.
+2. The wizard shows the compose file for that key and port. Paste it in Container Manager (Projet), Portainer (Stack), or save it as `compose.yaml` on the host and run `docker compose up -d --build`. Example, with `<publicKey>` standing for the generated public key:
+
+```yaml
+services:
+  freelens-agent:
+    build:
+      dockerfile_inline: |
+        FROM alpine:3.22
+        RUN apk add --no-cache openssh-server docker-cli
+        RUN adduser -D -s /bin/sh agent && sed -i 's/^agent:!/agent:*/' /etc/shadow
+        RUN mkdir -p /etc/ssh/keys
+        RUN printf '%s\n' 'Port 2222' 'HostKey /etc/ssh/keys/ssh_host_ed25519_key' 'PasswordAuthentication no' 'KbdInteractiveAuthentication no' 'PermitRootLogin no' 'PubkeyAuthentication yes' 'AllowUsers agent' 'AuthorizedKeysFile /home/agent/.ssh/authorized_keys' 'UsePAM no' 'AllowTcpForwarding no' 'X11Forwarding no' > /etc/ssh/sshd_config
+        RUN printf '%s\n' '#!/bin/sh' 'set -e' 'K=/etc/ssh/keys/ssh_host_ed25519_key' 'if [ ! -f "$$K" ]; then ssh-keygen -q -t ed25519 -N "" -f "$$K"; fi' 'G=$$(stat -c %g /var/run/docker.sock)' 'N=$$(getent group "$$G" | cut -d: -f1 || true)' 'if [ -z "$$N" ]; then addgroup -g "$$G" dockersock; N=dockersock; fi' 'addgroup agent "$$N" 2>/dev/null || true' 'mkdir -p /home/agent/.ssh' 'P="restrict,command=\"docker system dial-stdio\""' 'echo "$$P $$AGENT_PUBKEY" > /home/agent/.ssh/authorized_keys' 'chown -R agent:agent /home/agent/.ssh' 'chmod 700 /home/agent/.ssh' 'chmod 600 /home/agent/.ssh/authorized_keys' 'exec /usr/sbin/sshd -D -e' > /entrypoint.sh
+        RUN chmod 755 /entrypoint.sh
+        ENTRYPOINT ["/entrypoint.sh"]
+    image: freelens-agent:local
+    ports:
+      - "2222:2222"
+    environment:
+      AGENT_PUBKEY: ssh-ed25519 <publicKey>
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock"
+      - "freelens-agent-keys:/etc/ssh/keys"
+    restart: unless-stopped
+volumes:
+  freelens-agent-keys:
+```
+
+3. Test the connection and compare the displayed fingerprint with the one of the agent (`ssh-keygen -lf /etc/ssh/keys/ssh_host_ed25519_key.pub` inside the container) before confirming. The host key lives in the `freelens-agent-keys` volume and survives updates.
+
+The agent mounts the Docker socket: reaching it is root-equivalent on the host, which is why the key is restricted (`restrict,command="docker system dial-stdio"`) and sshd allows only user `agent`, with no password, no forwarding.
+
+Updating the agent: `docker compose build --pull && docker compose up -d` in the project directory (or rebuild the project/stack from Container Manager or Portainer). Rotating the key: generate a new key when editing the host, redeploy the new compose file.
+
+### Method: direct connection
+
+The extension connects as an existing SSH user with its password. Wizard: name, address, SSH port (22), user, password (see [Password authentication](#password-authentication)). The account must be a member of the `docker` group on the host (root-equivalent, and the password gives a full shell): prefer the agent. The Docker command is always `docker system dial-stdio`.
+
+### Hosts added before 0.1.6
+
+Hosts saved before the methods existed are shown as "Clé dédiée (existant)" and keep their user, key or password and Docker command as stored, including `sudo -n /usr/local/bin/docker system dial-stdio`; see [Docker command](#docker-command), [Host preparation](#host-preparation) and [Synology DSM](#synology-dsm), which now apply to these hosts only. New hosts never use sudo.
+
+Migrating a Synology host to the agent: add it again with the agent method, check it works, delete the old host entry, then on the NAS you can remove the user `cptfreelens` and `/etc/sudoers.d/freelens` (plus `/etc/sudoers.d/freelens-docker` if you followed the recipe below).
+
+Changing the address, port, user, authentication method or its secret requires a new connection test before saving, and saving closes every open connection of the host.
 
 ### Password authentication
 
@@ -33,7 +77,7 @@ Isolation is weaker than with the dedicated key: a password gives a full shell o
 
 ### Docker command
 
-Each Docker channel runs one command on the host. The wizard offers:
+Each Docker channel runs one command on the host. New hosts (agent and direct) always run `docker system dial-stdio`. A host saved before 0.1.6 keeps its command, one of:
 
 - `docker system dial-stdio` (default): the user reaches the Docker socket itself, through the `docker` group.
 - `sudo -n docker system dial-stdio`: for hosts whose Docker socket is root-only, with a sudoers rule that allows only this command (Synology DSM, below).
