@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { hostModeInspect } from "../../../test/docker-fixtures";
 import { demuxLogFrames, toDetail, toStats, toSummary } from "./mapping";
 
 import type Docker from "dockerode";
@@ -42,6 +43,14 @@ describe("toSummary", () => {
     });
   });
 
+  it("maps the network mode", () => {
+    const technitium = list.find((c) => c.Names[0] === "/technitium3")!;
+    expect(toSummary(technitium).networkMode).toBe("host");
+    expect(toSummary(technitium).ports).toEqual([]);
+    const gitea = list.find((c) => c.Names[0] === "/gitea2")!;
+    expect(toSummary(gitea).networkMode).toBe("proxy");
+  });
+
   it("strips leading slash", () => {
     const gitea = list.find((c) => c.Names[0] === "/gitea2")!;
     expect(toSummary(gitea).name).toBe("gitea2");
@@ -76,6 +85,18 @@ describe("toDetail", () => {
     expect(detail.entrypoint).toEqual(["/usr/bin/entrypoint"]);
     expect(detail.restartPolicy).toBe("unless-stopped");
     expect(detail.restartCount).toBe(0);
+  });
+
+  it("maps network mode and exposed ports", () => {
+    expect(detail.networkMode).toBe("proxy");
+    expect(detail.exposedPorts).toEqual(["22/tcp", "3000/tcp"]);
+  });
+
+  it("maps a host-network container: no port bindings, exposed ports kept", () => {
+    const d = toDetail(hostModeInspect);
+    expect(d.networkMode).toBe("host");
+    expect(d.ports).toEqual([]);
+    expect(d.exposedPorts).toEqual(["53/tcp", "53/udp", "5380/tcp"]);
   });
 
   it("maps mounts with readOnly", () => {

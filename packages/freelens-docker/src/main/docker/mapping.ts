@@ -36,7 +36,7 @@ function mapPorts(ports: Docker.Port[] | undefined): PortMapping[] {
 }
 
 export function toSummary(c: Docker.ContainerInfo): ContainerSummary {
-  return {
+  const summary: ContainerSummary = {
     id: c.Id,
     name: containerName(c.Names, c.Id),
     image: c.Image,
@@ -44,6 +44,8 @@ export function toSummary(c: Docker.ContainerInfo): ContainerSummary {
     status: c.Status,
     ports: mapPorts(c.Ports),
   };
+  if (c.HostConfig?.NetworkMode) summary.networkMode = c.HostConfig.NetworkMode;
+  return summary;
 }
 
 function detailStatus(state: Docker.ContainerInspectInfo["State"]): string {
@@ -112,7 +114,9 @@ export function toDetail(i: Docker.ContainerInspectInfo): ContainerDetail {
     networks: mapNetworks(i),
     mounts: mapMounts(i),
     env: (i.Config.Env ?? []).map(splitEnv),
+    exposedPorts: Object.keys(i.Config.ExposedPorts ?? {}),
   };
+  if (i.HostConfig?.NetworkMode) detail.networkMode = i.HostConfig.NetworkMode;
   if (i.State.Health) {
     detail.health = { status: i.State.Health.Status };
     if (lastLog) detail.health.lastOutput = lastLog.Output;

@@ -31,6 +31,8 @@ export interface ContainerSummary {
   state: string;
   status: string;
   ports: PortMapping[];
+  /** `HostConfig.NetworkMode`: `host` publishes nothing, the ports are opened on the host itself. */
+  networkMode?: string;
 }
 export interface ContainerStats {
   id: string;
@@ -61,6 +63,8 @@ export interface ContainerDetail extends ContainerSummary {
   networks: NetworkAttachment[];
   mounts: MountInfo[];
   env: { name: string; value: string }[];
+  /** `Config.ExposedPorts` keys, e.g. `53/udp`. */
+  exposedPorts: string[];
 }
 export type ContainerAction = "start" | "stop" | "restart";
 export interface ConnectionTest {

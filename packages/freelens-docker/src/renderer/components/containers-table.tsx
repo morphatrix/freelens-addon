@@ -1,6 +1,6 @@
 import { Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
-import { formatMemory, formatPorts, stateColor, uptimeOf } from "../format";
+import { formatMemory, portsCell, stateColor, uptimeOf } from "../format";
 
 import type { MouseEvent } from "react";
 
@@ -50,7 +50,7 @@ export const ContainersTable = observer(
             <TableCell>{uptimeOf(c)}</TableCell>
             <TableCell>{running && s ? `${s.cpuPercent.toFixed(1)} %` : ""}</TableCell>
             <TableCell>{running && s ? formatMemory(s.memBytes) : ""}</TableCell>
-            <TableCell style={{ flex: 2, ...mono }}>{formatPorts(c.ports)}</TableCell>
+            <TableCell style={{ flex: 2, ...mono }}>{portsCell(c)}</TableCell>
             <TableCell>
               {busy.has(c.id) ? (
                 <Spinner />

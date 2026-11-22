@@ -1,7 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import { useEffect, useState } from "react";
 import { IPC } from "../../common/types";
-import { errorMessage, stateColor } from "../format";
+import { errorMessage, portRows, stateColor } from "../format";
 import { LogsView } from "./logs-view";
 
 import type { ContainerDetail, ContainerSummary, HostId } from "../../common/types";
@@ -161,22 +161,28 @@ function Summary({ d }: { d: ContainerDetail }) {
 }
 
 function Ports({ d }: { d: ContainerDetail }) {
-  if (d.ports.length === 0) return <p>Aucun port.</p>;
+  const rows = portRows(d);
+  const hostMode = d.networkMode === "host";
   return (
-    <Table scrollable={false}>
-      <TableHead>
-        <TableCell>Conteneur</TableCell>
-        <TableCell>Hôte</TableCell>
-      </TableHead>
-      {d.ports.map((p) => (
-        <TableRow key={`${p.hostIp}/${p.hostPort}/${p.containerPort}/${p.protocol}`}>
-          <TableCell style={mono}>
-            {p.containerPort}/{p.protocol}
-          </TableCell>
-          <TableCell style={mono}>{p.hostPort ? `${p.hostIp ?? "0.0.0.0"}:${p.hostPort}` : ""}</TableCell>
-        </TableRow>
-      ))}
-    </Table>
+    <>
+      {hostMode && <p>Réseau de l'hôte : les ports sont ouverts directement sur l'hôte</p>}
+      {rows.length === 0 ? (
+        <p>Aucun port.</p>
+      ) : (
+        <Table scrollable={false}>
+          <TableHead>
+            <TableCell>Conteneur</TableCell>
+            <TableCell>Hôte</TableCell>
+          </TableHead>
+          {rows.map((r) => (
+            <TableRow key={`${r.container}/${r.host}`}>
+              <TableCell style={mono}>{r.container}</TableCell>
+              <TableCell style={mono}>{r.note ?? r.host}</TableCell>
+            </TableRow>
+          ))}
+        </Table>
+      )}
+    </>
   );
 }
 

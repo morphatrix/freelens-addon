@@ -1,4 +1,4 @@
-import type { ContainerSummary, HostStatus, PortMapping } from "../common/types";
+import type { ContainerDetail, ContainerSummary, HostStatus, PortMapping } from "../common/types";
 
 export function formatMemory(bytes: number | null): string {
   if (bytes === null) return "n/a";
@@ -11,6 +11,37 @@ export function formatPorts(ports: PortMapping[]): string {
     p.hostPort ? `${p.hostPort}->${p.containerPort}/${p.protocol}` : `${p.containerPort}/${p.protocol}`,
   );
   return [...new Set(out)].join(", ");
+}
+
+/**
+ * The Ports column. A host-network container publishes nothing: its ports are opened on the
+ * host itself, so it reads `host`, followed by its exposed ports when known (the list has none).
+ */
+export function portsCell(c: Pick<ContainerSummary, "ports" | "networkMode"> & { exposedPorts?: string[] }): string {
+  if (c.networkMode !== "host") return formatPorts(c.ports);
+  return c.exposedPorts?.length ? `host ${c.exposedPorts.join(", ")}` : "host";
+}
+
+export interface PortRow {
+  container: string;
+  host: string;
+  note?: string;
+}
+
+/** Rows of the Ports tab: published bindings, then exposed ports that are not published. */
+export function portRows(d: Pick<ContainerDetail, "ports" | "networkMode" | "exposedPorts">): PortRow[] {
+  if (d.networkMode === "host") return d.exposedPorts.map((p) => ({ container: p, host: p.split("/")[0]! }));
+  const rows: PortRow[] = [];
+  const unpublished = new Set<string>();
+  for (const p of d.ports) {
+    const spec = `${p.containerPort}/${p.protocol}`;
+    if (p.hostPort) rows.push({ container: spec, host: `${p.hostIp ?? "0.0.0.0"}:${p.hostPort}` });
+    else unpublished.add(spec);
+  }
+  const published = new Set(rows.map((r) => r.container));
+  for (const spec of d.exposedPorts) if (!published.has(spec)) unpublished.add(spec);
+  for (const spec of unpublished) rows.push({ container: spec, host: "", note: "non publié" });
+  return rows;
 }
 
 /** Docker's status reads `Up 2 hours (healthy)` for a running container. */
