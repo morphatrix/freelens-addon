@@ -1,0 +1,221 @@
+import { IPC } from "../common/types";
+import { isUpid, parseResources } from "../common/validate";
+
+import type { HostConfig, HostState, PveTask } from "../common/types";
+import type { PveTransport } from "./pve/client";
+
+export interface HostWatcherDeps {
+  hosts(): HostConfig[];
+  transport(hostId: string): Promise<PveTransport>;
+  emit(channel: string, ...args: unknown[]): void;
+  setTimer?(fn: () => void, ms: number): unknown;
+  clearTimer?(handle: unknown): void;
+}
+
+const SELECTED_INTERVAL_MS = 5000;
+const OTHER_INTERVAL_MS = 30000;
+const MAX_TASKS = 50;
+
+interface Runtime {
+  host: HostConfig;
+  key: string;
+  state: HostState;
+  gen: number;
+  inflight: boolean;
+  rerun: boolean;
+  timer?: unknown;
+}
+
+const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** Defensive parse of /cluster/tasks: entries without a valid UPID are skipped. Newest first, 50 at most. */
+function parseTasks(raw: unknown): PveTask[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PveTask[] = [];
+  for (const e of raw) {
+    if (typeof e !== "object" || e === null) continue;
+    const r = e as Record<string, unknown>;
+    if (!isUpid(r.upid)) continue;
+    if (typeof r.node !== "string" || typeof r.type !== "string" || typeof r.user !== "string") continue;
+    if (typeof r.starttime !== "number" || !Number.isFinite(r.starttime)) continue;
+    const task: PveTask = {
+      upid: r.upid,
+      node: r.node,
+      type: r.type,
+      id: typeof r.id === "string" ? r.id : "",
+      user: r.user,
+      starttime: r.starttime,
+    };
+    if (typeof r.status === "string") task.status = r.status;
+    if (typeof r.endtime === "number" && Number.isFinite(r.endtime)) task.endtime = r.endtime;
+    out.push(task);
+  }
+  return out.sort((a, b) => b.starttime - a.starttime).slice(0, MAX_TASKS);
+}
+
+/**
+ * Polls the hosts: the selected one every 5 s (resources and tasks), the others every 30 s (version,
+ * for the up/down state). One request chain in flight per host; a late answer of a host that is no
+ * longer selected, was deleted or was reconfigured is dropped.
+ */
+export class HostWatcher {
+  private readonly runtimes = new Map<string, Runtime>();
+  private selected?: string;
+  private running = false;
+  private readonly setTimer: (fn: () => void, ms: number) => unknown;
+  private readonly clearTimer: (handle: unknown) => void;
+
+  constructor(private readonly deps: HostWatcherDeps) {
+    this.setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+    this.clearTimer = deps.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
+  }
+
+  start(): void {
+    this.running = true;
+    this.sync();
+    for (const rt of this.runtimes.values()) void this.poll(rt);
+  }
+
+  stop(): void {
+    this.running = false;
+    for (const rt of this.runtimes.values()) {
+      this.clearTimer(rt.timer);
+      rt.timer = undefined;
+      rt.gen++;
+    }
+  }
+
+  select(hostId: string | undefined): void {
+    const previous = this.selected;
+    this.selected = hostId !== undefined && this.runtimes.has(hostId) ? hostId : undefined;
+    for (const id of [previous, this.selected]) {
+      const rt = id ? this.runtimes.get(id) : undefined;
+      if (rt) this.schedule(rt);
+    }
+    const rt = this.selected ? this.runtimes.get(this.selected) : undefined;
+    if (rt && previous !== this.selected) {
+      if (rt.inflight) rt.rerun = true;
+      else void this.poll(rt);
+    }
+  }
+
+  /** Takes the host list into account (added, changed, deleted hosts) and polls everything now. */
+  async refresh(): Promise<void> {
+    this.sync();
+    await Promise.all([...this.runtimes.values()].map((rt) => this.poll(rt)));
+  }
+
+  states(): HostState[] {
+    return this.deps
+      .hosts()
+      .map((h) => this.runtimes.get(h.id)?.state)
+      .filter((s): s is HostState => s !== undefined);
+  }
+
+  private sync(): void {
+    const hosts = this.deps.hosts();
+    let changed = false;
+    const ids = new Set(hosts.map((h) => h.id));
+    for (const [id, rt] of this.runtimes) {
+      if (ids.has(id)) continue;
+      this.clearTimer(rt.timer);
+      rt.gen++;
+      this.runtimes.delete(id);
+      if (this.selected === id) this.selected = undefined;
+      changed = true;
+    }
+    for (const host of hosts) {
+      const key = JSON.stringify(host);
+      const rt = this.runtimes.get(host.id);
+      if (!rt) {
+        const created: Runtime = {
+          host,
+          key,
+          state: { hostId: host.id, status: "connecting" },
+          gen: 0,
+          inflight: false,
+          rerun: false,
+        };
+        this.runtimes.set(host.id, created);
+        this.schedule(created);
+        changed = true;
+      } else if (rt.key !== key) {
+        rt.host = host;
+        rt.key = key;
+        rt.gen++;
+        rt.state = { hostId: host.id, status: "connecting" };
+        this.schedule(rt);
+        changed = true;
+      }
+    }
+    if (changed) this.emitStates();
+  }
+
+  private schedule(rt: Runtime): void {
+    this.clearTimer(rt.timer);
+    rt.timer = undefined;
+    if (!this.running) return;
+    const ms = this.selected === rt.host.id ? SELECTED_INTERVAL_MS : OTHER_INTERVAL_MS;
+    rt.timer = this.setTimer(() => {
+      this.schedule(rt);
+      void this.poll(rt);
+    }, ms);
+  }
+
+  private current(rt: Runtime, gen: number): boolean {
+    return this.running && rt.gen === gen && this.runtimes.get(rt.host.id) === rt;
+  }
+
+  private setState(rt: Runtime, state: HostState): void {
+    if (JSON.stringify(rt.state) === JSON.stringify(state)) return;
+    rt.state = state;
+    this.emitStates();
+  }
+
+  private emitStates(): void {
+    this.deps.emit(IPC.evHostsState, this.states());
+  }
+
+  private async poll(rt: Runtime): Promise<void> {
+    if (rt.inflight || !this.running) return;
+    rt.inflight = true;
+    const gen = rt.gen;
+    const id = rt.host.id;
+    try {
+      const t = await this.deps.transport(id);
+      let version = rt.state.version;
+      if (this.selected === id) {
+        const resources = parseResources(await t.request("GET", "/cluster/resources"));
+        if (!this.current(rt, gen) || this.selected !== id) return;
+        this.deps.emit(IPC.evResources, id, resources);
+        const tasks = parseTasks(await t.request("GET", "/cluster/tasks"));
+        if (!this.current(rt, gen) || this.selected !== id) return;
+        this.deps.emit(IPC.evTasks, id, tasks);
+        if (version === undefined) {
+          version = await this.readVersion(t);
+        }
+      } else {
+        version = await this.readVersion(t, true);
+      }
+      if (this.current(rt, gen)) this.setState(rt, { hostId: id, status: "up", ...(version ? { version } : {}) });
+    } catch (e) {
+      if (this.current(rt, gen)) this.setState(rt, { hostId: id, status: "down", error: messageOf(e) });
+    } finally {
+      rt.inflight = false;
+      if (rt.rerun) {
+        rt.rerun = false;
+        if (this.selected === id) void this.poll(rt);
+      }
+    }
+  }
+
+  private async readVersion(t: PveTransport, strict = false): Promise<string | undefined> {
+    try {
+      const v = await t.request<{ version?: unknown }>("GET", "/version");
+      return typeof v?.version === "string" ? v.version : undefined;
+    } catch (e) {
+      if (strict) throw e;
+      return undefined;
+    }
+  }
+}

@@ -1,0 +1,237 @@
+import { randomUUID } from "node:crypto";
+import { IPC } from "../common/types";
+import { actionsFor, isGuestAction, isNodeName, isPort, isTokenId, isUpid, isVmid } from "../common/validate";
+import { createHttpsTransport } from "./pve/client";
+import { normalizeFingerprint, probeTls } from "./pve/tls";
+
+import type {
+  ConnectionTest,
+  GuestAction,
+  HostConfig,
+  HostDraft,
+  HostState,
+  TaskLogLine,
+  TaskStatus,
+} from "../common/types";
+import type { HostRegistry } from "./hosts/registry";
+import type { HostSecrets } from "./hosts/secrets";
+import type { HttpsTransportOptions, PveTransport } from "./pve/client";
+import type { HostWatcher } from "./watcher";
+
+export interface IpcHandlerRegistrar {
+  handle(ch: string, fn: (e: unknown, ...a: any[]) => unknown): void;
+}
+
+export interface IpcDeps {
+  registry: HostRegistry;
+  secrets: HostSecrets;
+  watcher: Pick<HostWatcher, "states" | "select" | "refresh">;
+  transports: Transports;
+  probeTls?: typeof probeTls;
+  createTransport?: (opts: HttpsTransportOptions) => PveTransport;
+  newId?: () => string;
+}
+
+const FINGERPRINT = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
+const LOG_LIMIT = 500;
+
+export type Transports = ReturnType<typeof createTransports>;
+
+/** Transports built on demand from the registry and the secret store, one per host id. */
+export function createTransports(
+  registry: HostRegistry,
+  secrets: HostSecrets,
+  create: (opts: HttpsTransportOptions) => PveTransport = createHttpsTransport,
+) {
+  const cache = new Map<string, Promise<PveTransport>>();
+  const get = (hostId: string): Promise<PveTransport> => {
+    const cached = cache.get(hostId);
+    if (cached) return cached;
+    const host = registry.get(hostId);
+    if (!host) return Promise.reject(new Error(`hote inconnu: ${hostId}`));
+    const built = secrets.getTokenSecret(hostId).then((secret) =>
+      create({
+        address: host.address,
+        port: host.port,
+        tokenId: host.tokenId,
+        secret,
+        ...(host.tlsFingerprint ? { tlsFingerprint: host.tlsFingerprint } : {}),
+      }),
+    );
+    // A failed build is not cached: the next call retries.
+    built.catch(() => {
+      if (cache.get(hostId) === built) cache.delete(hostId);
+    });
+    cache.set(hostId, built);
+    return built;
+  };
+  return { get, invalidate: (hostId: string) => void cache.delete(hostId) };
+}
+
+const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** Validates a draft and returns its normalised, secret-free host fields. */
+function checkDraft(draft: HostDraft): Omit<HostConfig, "id"> {
+  if (typeof draft !== "object" || draft === null) throw new Error("brouillon invalide");
+  const address = typeof draft.address === "string" ? draft.address.trim() : "";
+  if (!address) throw new Error("adresse requise");
+  if (!isPort(draft.port)) throw new Error("port invalide");
+  if (!isTokenId(draft.tokenId)) throw new Error("identifiant de jeton invalide");
+  let tlsFingerprint: string | undefined;
+  if (draft.tlsFingerprint) {
+    tlsFingerprint = normalizeFingerprint(draft.tlsFingerprint);
+    if (!FINGERPRINT.test(tlsFingerprint)) throw new Error("empreinte TLS invalide");
+  }
+  const name = typeof draft.name === "string" && draft.name.trim() ? draft.name.trim() : address;
+  return { name, address, port: draft.port, tokenId: draft.tokenId, ...(tlsFingerprint ? { tlsFingerprint } : {}) };
+}
+
+export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void {
+  const { registry, secrets, watcher } = deps;
+  const probe = deps.probeTls ?? probeTls;
+  const create = deps.createTransport ?? createHttpsTransport;
+  const newId = deps.newId ?? randomUUID;
+  const invalidate = deps.transports.invalidate;
+  const transport = deps.transports.get;
+  const refresh = () => {
+    watcher.refresh().catch(() => undefined);
+  };
+  /** Only the message crosses to the renderer: no stack, no header. */
+  const on = (ch: string, fn: (...a: any[]) => unknown) =>
+    ipc.handle(ch, async (_e, ...a) => {
+      try {
+        return await fn(...a);
+      } catch (e) {
+        throw new Error(messageOf(e));
+      }
+    });
+  const knownHost = (id: unknown): string => {
+    if (typeof id !== "string" || !registry.get(id)) throw new Error("hote inconnu");
+    return id;
+  };
+
+  on(IPC.hostsList, (): HostConfig[] => registry.list());
+  on(IPC.hostsStates, (): HostState[] => watcher.states());
+
+  on(IPC.hostsSave, async (draft: HostDraft): Promise<HostConfig> => {
+    const fields = checkDraft(draft);
+    const secret = typeof draft.tokenSecret === "string" ? draft.tokenSecret : "";
+    const existing = draft.id ? registry.get(draft.id) : undefined;
+    if (draft.id && !existing) throw new Error("hote inconnu");
+    if (!existing && !secret) throw new Error("secret du jeton requis");
+    const host: HostConfig = { id: existing?.id ?? newId(), ...fields };
+    if (secret) await secrets.setTokenSecret(host.id, secret);
+    try {
+      await registry.save(host);
+    } catch (e) {
+      // A new host that was not registered must not leave a secret behind.
+      if (!existing) await secrets.delete(host.id).catch(() => undefined);
+      throw e;
+    }
+    invalidate(host.id);
+    refresh();
+    return host;
+  });
+
+  on(IPC.hostsDelete, async (id: string): Promise<void> => {
+    knownHost(id);
+    await registry.delete(id);
+    await secrets.delete(id).catch(() => undefined);
+    invalidate(id);
+    refresh();
+  });
+
+  on(IPC.hostsTest, async (draft: HostDraft): Promise<ConnectionTest> => {
+    let secret = typeof draft?.tokenSecret === "string" ? draft.tokenSecret : "";
+    const scrub = (m: string) => (secret ? m.split(secret).join("***") : m);
+    try {
+      const fields = checkDraft(draft);
+      let tls;
+      try {
+        tls = await probe(fields.address, fields.port);
+      } catch (e) {
+        return { ok: false, error: scrub(messageOf(e)) };
+      }
+      if (fields.tlsFingerprint) {
+        if (normalizeFingerprint(tls.fingerprint) !== fields.tlsFingerprint) {
+          return { ok: false, tls, error: `certificat change, empreinte ${normalizeFingerprint(tls.fingerprint)}` };
+        }
+      } else if (!tls.trusted) {
+        return { ok: false, tls, error: "certificat non reconnu" };
+      }
+      if (!secret && draft.id && registry.get(draft.id)) secret = await secrets.getTokenSecret(draft.id);
+      if (!secret) return { ok: false, tls, error: "secret du jeton requis" };
+      const t = create({
+        address: fields.address,
+        port: fields.port,
+        tokenId: fields.tokenId,
+        secret,
+        ...(fields.tlsFingerprint ? { tlsFingerprint: fields.tlsFingerprint } : {}),
+      });
+      const v = await t.request<{ version?: unknown }>("GET", "/version");
+      return { ok: true, tls, ...(typeof v?.version === "string" ? { version: v.version } : {}) };
+    } catch (e) {
+      return { ok: false, error: scrub(messageOf(e)) };
+    }
+  });
+
+  on(IPC.watchSelect, (hostId: string | null) => {
+    watcher.select(typeof hostId === "string" ? hostId : undefined);
+  });
+  on(IPC.watchRefresh, () => {
+    refresh();
+  });
+
+  on(
+    IPC.guestAction,
+    async (hostId: string, node: string, type: string, vmid: number, action: string): Promise<string> => {
+      knownHost(hostId);
+      if (!isNodeName(node)) throw new Error("noeud invalide");
+      if (type !== "qemu" && type !== "lxc") throw new Error("type invalide");
+      if (!isVmid(vmid)) throw new Error("vmid invalide");
+      if (!isGuestAction(action) || !actionsFor(type).includes(action as GuestAction)) {
+        throw new Error("action invalide");
+      }
+      const upid = await (await transport(hostId)).request<unknown>(
+        "POST",
+        `/nodes/${node}/${type}/${vmid}/status/${action}`,
+      );
+      if (!isUpid(upid)) throw new Error("reponse inattendue de Proxmox");
+      return upid;
+    },
+  );
+
+  on(IPC.taskStatus, async (hostId: string, node: string, upid: string): Promise<TaskStatus> => {
+    knownHost(hostId);
+    if (!isNodeName(node)) throw new Error("noeud invalide");
+    if (!isUpid(upid)) throw new Error("UPID invalide");
+    const r = await (await transport(hostId)).request<Record<string, unknown> | null>(
+      "GET",
+      `/nodes/${node}/tasks/${encodeURIComponent(upid)}/status`,
+    );
+    const status = r?.status === "running" ? "running" : "stopped";
+    return { status, ...(typeof r?.exitstatus === "string" ? { exitstatus: r.exitstatus } : {}) };
+  });
+
+  on(IPC.taskLog, async (hostId: string, node: string, upid: string, start: number): Promise<TaskLogLine[]> => {
+    knownHost(hostId);
+    if (!isNodeName(node)) throw new Error("noeud invalide");
+    if (!isUpid(upid)) throw new Error("UPID invalide");
+    if (!Number.isInteger(start) || start < 0) throw new Error("position invalide");
+    const raw = await (await transport(hostId)).request<unknown>(
+      "GET",
+      `/nodes/${node}/tasks/${encodeURIComponent(upid)}/log`,
+      {
+        start,
+        limit: LOG_LIMIT,
+      },
+    );
+    if (!Array.isArray(raw)) return [];
+    const out: TaskLogLine[] = [];
+    for (const l of raw) {
+      const e = l as { n?: unknown; t?: unknown } | null;
+      if (e && typeof e.n === "number" && typeof e.t === "string") out.push({ n: e.n, t: e.t });
+    }
+    return out;
+  });
+}
