@@ -6,12 +6,14 @@ import { ContainersTable } from "../components/containers-table";
 import { ExecForm, ExecPanel } from "../components/exec-terminal";
 import { HostForm } from "../components/host-form";
 import { HostList } from "../components/host-list";
+import { closeExecTab, openExecTab } from "../exec-tabs";
 import { errorMessage } from "../format";
 import { isHostKeyMismatch } from "../host-wizard";
 import { DockerStore } from "../store";
 
 import type { ContainerAction, ContainerSummary, HostConfig } from "../../common/types";
 import type { ExecChoice, ExecTabInfo, ExecTarget } from "../components/exec-terminal";
+import type { ExecTabs } from "../exec-tabs";
 import type { IpcLike } from "../store";
 
 const { Button, ConfirmDialog, Icon, Notifications, SearchInput, Spinner } = Renderer.Component;
@@ -32,8 +34,7 @@ export const DockerPage = observer(({ ipc }: DockerPageProps) => {
   const [hostForm, setHostForm] = useState<HostFormTarget | null>(null);
   const [detail, setDetail] = useState<{ hostId: string; container: ContainerSummary } | null>(null);
   const [execTarget, setExecTarget] = useState<ExecTarget | null>(null);
-  const [execTabs, setExecTabs] = useState<ExecTabInfo[]>([]);
-  const [execActive, setExecActive] = useState<string | null>(null);
+  const [exec, setExec] = useState<ExecTabs<ExecTabInfo>>({ tabs: [], active: null });
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
@@ -79,17 +80,14 @@ export const DockerPage = observer(({ ipc }: DockerPageProps) => {
 
   const startExec = (target: ExecTarget, choice: ExecChoice) => {
     const key = crypto.randomUUID();
-    setExecTabs((tabs) => [...tabs, { key, ...target, ...choice }]);
-    setExecActive(key);
+    setExec((s) => openExecTab(s, { key, ...target, ...choice }));
     setExecTarget(null);
   };
 
   // Closing a tab unmounts its terminal, which stops the exec session.
-  const closeExec = (key: string) => {
-    const rest = execTabs.filter((t) => t.key !== key);
-    setExecTabs(rest);
-    if (execActive === key) setExecActive(rest.at(-1)?.key ?? null);
-  };
+  // Functional: several sessions can end in one tick (host deleted), each closing its tab.
+  const closeExec = (key: string) => setExec((s) => closeExecTab(s, key));
+  const selectExec = (key: string) => setExec((s) => ({ ...s, active: key }));
 
   // A new key each time, so the form never keeps the state of a previous opening.
   const openHostForm = (host?: HostConfig, review = false) =>
@@ -198,7 +196,7 @@ export const DockerPage = observer(({ ipc }: DockerPageProps) => {
             />
           )}
         </div>
-        <ExecPanel ipc={ipc} tabs={execTabs} activeKey={execActive} onSelect={setExecActive} onClose={closeExec} />
+        <ExecPanel ipc={ipc} tabs={exec.tabs} activeKey={exec.active} onSelect={selectExec} onClose={closeExec} />
       </div>
       <ContainerDetails
         ipc={ipc}
