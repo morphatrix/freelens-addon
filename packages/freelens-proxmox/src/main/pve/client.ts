@@ -20,6 +20,10 @@ export interface PveTransport {
     path: string,
     params?: Record<string, string | number | boolean>,
   ): Promise<T>;
+  /**
+   * Resolves once open. The consumer must attach its own error, message and close
+   * handlers right away; a no-op error listener only guards the window before that.
+   */
   openWebSocket(path: string, protocols?: string[]): Promise<WebSocket>;
 }
 
@@ -90,6 +94,8 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
           if (settled) return;
           settled = true;
           ws.off("error", fail);
+          // An unhandled error event would throw in main; keep a no-op until the consumer attaches.
+          ws.on("error", () => {});
           resolve(ws);
         });
         ws.on("error", fail);

@@ -38,4 +38,15 @@ describe("termproxy codec", () => {
     expect(r.ready).toBe(true);
     expect(r.rest.toString()).toBe("more");
   });
+
+  it("rejects a non-OK first chunk", () => {
+    const h = new TermproxyHandshake("u", "t");
+    expect(() => h.feed(Buffer.from("NOpe"))).toThrow("authentification refusee par le proxy");
+  });
+
+  it("rejects O then X", () => {
+    const h = new TermproxyHandshake("u", "t");
+    expect(h.feed(Buffer.from("O")).ready).toBe(false);
+    expect(() => h.feed(Buffer.from("X"))).toThrow("authentification refusee par le proxy");
+  });
 });

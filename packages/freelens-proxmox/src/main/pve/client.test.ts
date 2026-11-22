@@ -4,7 +4,7 @@ import fs from "node:fs";
 import https from "node:https";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { WebSocketServer } from "ws";
 import { createHttpsTransport, PveError } from "./client";
 import { probeTls } from "./tls";
@@ -275,11 +275,17 @@ describe("probeTls", () => {
 describe("openWebSocket", () => {
   let wss: WebSocketServer;
   let upgrades: { url?: string; auth?: string }[] = [];
+  let mode: "accept" | "deny" | "hang" = "accept";
 
   beforeAll(() => {
     wss = new WebSocketServer({ noServer: true });
     server.on("upgrade", (req, socket, head) => {
       upgrades.push({ url: req.url, auth: req.headers.authorization });
+      if (mode === "hang") return;
+      if (mode === "deny") {
+        socket.end("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return;
+      }
       wss.handleUpgrade(req, socket, head, (ws) => ws.send("hello"));
     });
   });
@@ -287,6 +293,10 @@ describe("openWebSocket", () => {
   afterAll(() => {
     for (const c of wss.clients) c.terminate();
     wss.close();
+  });
+
+  afterEach(() => {
+    mode = "accept";
   });
 
   const wsPath = "/nodes/n1/vncwebsocket?port=5900&vncticket=x";
@@ -302,6 +312,7 @@ describe("openWebSocket", () => {
 
   it("passes subprotocols", async () => {
     const ws = await createHttpsTransport(base()).openWebSocket(wsPath, ["binary"]);
+    expect(ws.protocol).toBe("binary");
     ws.close();
   });
 
@@ -332,7 +343,6 @@ describe("openWebSocket", () => {
 
   it("invalid pin rejects without connection", async () => {
     upgrades = [];
-    calls = 0;
     const err = await createHttpsTransport({ ...base(), tlsFingerprint: "AB:CD" })
       .openWebSocket(wsPath)
       .then(
@@ -348,5 +358,32 @@ describe("openWebSocket", () => {
   it("untrusted certificate without pin rejects", async () => {
     const { ca: _ca, ...o } = base();
     await expect(createHttpsTransport({ ...o, ca: [] }).openWebSocket(wsPath)).rejects.toBeInstanceOf(Error);
+  });
+
+  it("rejects with HTTP status when the upgrade is refused", async () => {
+    mode = "deny";
+    const err = await createHttpsTransport(base())
+      .openWebSocket(wsPath)
+      .then(
+        () => {
+          throw new Error("expected rejection");
+        },
+        (e: PveError) => e,
+      );
+    expect(err.message).toBe("HTTP 401");
+    expect(err.status).toBe(401);
+  });
+
+  it("rejects when the upgrade is never answered", async () => {
+    mode = "hang";
+    const err = await createHttpsTransport({ ...base(), timeoutMs: 200 })
+      .openWebSocket(wsPath)
+      .then(
+        () => {
+          throw new Error("expected rejection");
+        },
+        (e: Error) => e,
+      );
+    expect(err.message).not.toContain("s3cret");
   });
 });

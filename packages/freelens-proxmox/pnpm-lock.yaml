@@ -174,10 +174,6 @@ settings:
 importers:
 
   .:
-    dependencies:
-      ws:
-        specifier: 8.22.2
-        version: 8.22.2
     devDependencies:
       '@freelensapp/extensions':
         specifier: 2.1.0
@@ -239,6 +235,9 @@ importers:
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@24.19.2)(jsdom@31.0.1)(vite@8.3.8(@types/node@24.19.2)(esbuild@0.28.2)(sass-embedded@1.108.2)(sass@1.108.2))
+      ws:
+        specifier: 8.22.2
+        version: 8.22.2
 
 packages:
 
