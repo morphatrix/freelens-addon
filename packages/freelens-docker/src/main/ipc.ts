@@ -8,7 +8,7 @@ import { toDetail } from "./docker/mapping";
 import { validateDraft } from "./hosts/registry";
 import { knownHostsFingerprint } from "./ssh/host-key";
 import { generateKeyPair, parsePrivateKey } from "./ssh/keygen";
-import { probeHost } from "./ssh/pool";
+import { HostKeyMismatchError, probeHost, scanHostKey } from "./ssh/pool";
 import type http from "node:http";
 
 import type {
@@ -191,92 +191,146 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: MainDeps): void
     throw new Error("a private key is required");
   };
 
-  on(IPC.hostsTest, async (draft: HostDraft, keyId?: string, password?: string): Promise<ConnectionTest> => {
-    validate(draft);
-    const auth = await draftAuth(draft, keyId, password);
-    const { address, port, username, dockerCommand } = draft;
-    const probe = await probeHost({ address, port, username, dockerCommand }, auth);
-    // An empty fingerprint means the connection failed before key exchange.
-    const fingerprint = probe.fingerprint || undefined;
-    return {
-      ok: probe.error === undefined && probe.dockerVersion !== undefined,
-      ...(fingerprint ? { fingerprint } : {}),
-      knownHostsMatch: fingerprint ? await knownHostsMatch(draft.address, draft.port, fingerprint) : false,
-      ...(probe.dockerVersion !== undefined ? { dockerVersion: probe.dockerVersion } : {}),
-      ...(probe.error !== undefined ? { error: probe.error } : {}),
-    };
+  /** The result of a connection test from its fingerprint (empty when key exchange failed) and probe. */
+  const testResult = async (
+    draft: HostDraft,
+    fingerprint: string,
+    extra: Pick<ConnectionTest, "dockerVersion" | "error" | "authPending">,
+  ): Promise<ConnectionTest> => ({
+    ok: extra.error === undefined && extra.dockerVersion !== undefined,
+    ...(fingerprint ? { fingerprint } : {}),
+    knownHostsMatch: fingerprint ? await knownHostsMatch(draft.address, draft.port, fingerprint) : false,
+    ...(extra.authPending ? { authPending: true } : {}),
+    ...(extra.dockerVersion !== undefined ? { dockerVersion: extra.dockerVersion } : {}),
+    ...(extra.error !== undefined ? { error: extra.error } : {}),
   });
 
+  /**
+   * Key auth: one connection that accepts any host key, to show it; a key signature is useless to
+   * another server. Password auth, two phases: the host key first, refused, so nothing is sent;
+   * then the password, only if that key is the pinned one of the edited host or the one the user
+   * confirmed (`confirmedFingerprint`), and only to that key.
+   */
   on(
-    IPC.hostsSave,
-    async (draft: HostDraft, fingerprint: string, keyId?: string, password?: string): Promise<HostConfig> => {
+    IPC.hostsTest,
+    async (
+      draft: HostDraft,
+      keyId?: string,
+      password?: string,
+      confirmedFingerprint?: string,
+    ): Promise<ConnectionTest> => {
       validate(draft);
-      if (!fingerprint) throw new Error("host key fingerprint is required");
-      const existing = draft.id ? registry.get(draft.id) : undefined;
-      // The secret of the draft's auth method, when a new one is given; else the host keeps its own.
-      const kind: SecretKind = draft.auth === "password" ? "password" : "privateKey";
-      const missing = () => new Error(kind === "password" ? "a password is required" : "a private key is required");
-      const value =
-        kind === "password"
-          ? typeof password === "string" && password !== ""
-            ? password
-            : undefined
-          : keyId !== undefined
-            ? pendingKey(keyId)
-            : undefined;
-      if (value === undefined && existing?.auth !== draft.auth) throw missing();
-      let host: HostConfig;
-      if (existing) {
-        // Secret first: a failed write leaves the entry and its secret unchanged.
-        const previous =
-          value !== undefined ? await secrets.getSecret(existing.id, kind).catch(() => undefined) : undefined;
-        if (value !== undefined) await secrets.setSecret(existing.id, kind, value);
-        try {
-          host = await registry.upsert(draft, fingerprint);
-        } catch (e) {
-          // A client may have reached the new secret meanwhile.
-          pool.closeHost(existing.id);
-          if (value !== undefined) {
-            await (previous === undefined
-              ? secrets.deleteSecret(existing.id, kind)
-              : secrets.setSecret(existing.id, kind, previous)
-            ).catch(() => undefined);
-          }
-          throw e;
-        }
-        // The secret of the method the host no longer uses is not kept.
-        if (existing.auth !== host.auth) {
-          await secrets.deleteSecret(host.id, kind === "password" ? "privateKey" : "password").catch(() => undefined);
-        }
-      } else {
-        if (value === undefined) throw missing();
-        host = await registry.upsert(draft, fingerprint);
-        try {
-          await secrets.setSecret(host.id, kind, value);
-        } catch (e) {
-          try {
-            await registry.remove(host.id);
-          } finally {
-            pool.closeHost(host.id);
-          }
-          throw e;
-        }
+      const auth = await draftAuth(draft, keyId, password);
+      const { address, port, username, dockerCommand } = draft;
+      const target = { address, port, username, dockerCommand };
+      if ("privateKey" in auth) {
+        const probe = await probeHost(target, auth, {});
+        return testResult(draft, probe.fingerprint, probe);
       }
-      if (!existing) log(`host ${host.id}: host key fingerprint pinned: ${host.hostKeyFingerprint}`);
-      else if (existing.hostKeyFingerprint !== host.hostKeyFingerprint) {
-        log(
-          `host ${host.id}: host key fingerprint changed from ${existing.hostKeyFingerprint} to ${host.hostKeyFingerprint}`,
-        );
+      const scan = await scanHostKey(target);
+      if (!scan.fingerprint) return testResult(draft, "", { error: scan.error ?? "no host key" });
+      const pinned = draft.id ? registry.get(draft.id)?.hostKeyFingerprint : undefined;
+      if (scan.fingerprint !== pinned && scan.fingerprint !== confirmedFingerprint) {
+        const mismatch =
+          pinned !== undefined ? { error: new HostKeyMismatchError(pinned, scan.fingerprint).message } : {};
+        return testResult(draft, scan.fingerprint, { authPending: true, ...mismatch });
       }
-      if (keyId !== undefined) dropPending(keyId);
-      // Retires every connection and agent built for the previous config.
-      pool.closeHost(host.id);
-      refresh();
-      return host;
+      const probe = await probeHost(target, auth, { expectedFingerprint: scan.fingerprint });
+      return testResult(draft, probe.fingerprint, probe);
     },
   );
 
-  on(IPC.hostsDelete, async (id: HostId) => {
+  /** Saves and deletes of one host run one at a time: a rollback never restores a superseded secret. */
+  const hostQueues = new Map<HostId, Promise<unknown>>();
+  const serial = <T>(id: HostId | undefined, fn: () => Promise<T>): Promise<T> => {
+    if (!id) return fn();
+    const run = (hostQueues.get(id) ?? Promise.resolve()).then(fn, fn);
+    const tail = run.catch(() => undefined);
+    hostQueues.set(id, tail);
+    void tail.then(() => {
+      if (hostQueues.get(id) === tail) hostQueues.delete(id);
+    });
+    return run;
+  };
+
+  const saveHost = async (
+    draft: HostDraft,
+    fingerprint: string,
+    keyId?: string,
+    password?: string,
+  ): Promise<HostConfig> => {
+    validate(draft);
+    if (!fingerprint) throw new Error("host key fingerprint is required");
+    const existing = draft.id ? registry.get(draft.id) : undefined;
+    // The secret of the draft's auth method, when a new one is given; else the host keeps its own.
+    const kind: SecretKind = draft.auth === "password" ? "password" : "privateKey";
+    const missing = () => new Error(kind === "password" ? "a password is required" : "a private key is required");
+    const value =
+      kind === "password"
+        ? typeof password === "string" && password !== ""
+          ? password
+          : undefined
+        : keyId !== undefined
+          ? pendingKey(keyId)
+          : undefined;
+    if (value === undefined && existing?.auth !== draft.auth) throw missing();
+    let host: HostConfig;
+    if (existing) {
+      // Secret first: a failed write leaves the entry and its secret unchanged.
+      const previous =
+        value !== undefined ? await secrets.getSecret(existing.id, kind).catch(() => undefined) : undefined;
+      if (value !== undefined) await secrets.setSecret(existing.id, kind, value);
+      try {
+        host = await registry.upsert(draft, fingerprint);
+      } catch (e) {
+        // A client may have reached the new secret meanwhile.
+        pool.closeHost(existing.id);
+        if (value !== undefined) {
+          await (previous === undefined
+            ? secrets.deleteSecret(existing.id, kind)
+            : secrets.setSecret(existing.id, kind, previous)
+          ).catch(() => undefined);
+        }
+        throw e;
+      }
+      // The secret of the method the host no longer uses is not kept.
+      if (existing.auth !== host.auth) {
+        await secrets.deleteSecret(host.id, kind === "password" ? "privateKey" : "password").catch(() => undefined);
+      }
+    } else {
+      if (value === undefined) throw missing();
+      host = await registry.upsert(draft, fingerprint);
+      try {
+        await secrets.setSecret(host.id, kind, value);
+      } catch (e) {
+        try {
+          await registry.remove(host.id);
+        } finally {
+          pool.closeHost(host.id);
+        }
+        throw e;
+      }
+    }
+    if (!existing) log(`host ${host.id}: host key fingerprint pinned: ${host.hostKeyFingerprint}`);
+    else if (existing.hostKeyFingerprint !== host.hostKeyFingerprint) {
+      log(
+        `host ${host.id}: host key fingerprint changed from ${existing.hostKeyFingerprint} to ${host.hostKeyFingerprint}`,
+      );
+    }
+    if (keyId !== undefined) dropPending(keyId);
+    // Retires every connection and agent built for the previous config.
+    pool.closeHost(host.id);
+    refresh();
+    return host;
+  };
+
+  on(IPC.hostsSave, (draft: HostDraft, fingerprint: string, keyId?: string, password?: string) =>
+    serial(draft?.id, () => saveHost(draft, fingerprint, keyId, password)),
+  );
+
+  on(IPC.hostsDelete, (id: HostId) => serial(id, () => deleteHost(id)));
+
+  async function deleteHost(id: HostId): Promise<void> {
     pool.closeHost(id);
     sessions.stopHost(id);
     try {
@@ -288,7 +342,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: MainDeps): void
       pool.closeHost(id);
       refresh();
     }
-  });
+  }
 
   on(IPC.containersInspect, async (hostId: HostId, id: string): Promise<ContainerDetail> => {
     const client = await docker.forId(hostId);

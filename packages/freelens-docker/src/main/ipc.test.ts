@@ -36,11 +36,13 @@ vi.mock("dockerode", () => ({
 }));
 
 const probe = vi.hoisted(() => ({
+  scanHostKey: vi.fn<(target: unknown) => Promise<{ fingerprint: string; error?: string }>>(),
   probeHost:
     vi.fn<
       (
         target: { address: string; port: number; username: string; dockerCommand: string },
         auth: { privateKey: string } | { password: string },
+        opts?: { expectedFingerprint?: string },
       ) => Promise<{ fingerprint: string; dockerVersion?: string; error?: string }>
     >(),
 }));
@@ -48,6 +50,7 @@ const probe = vi.hoisted(() => ({
 vi.mock("./ssh/pool", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./ssh/pool")>()),
   probeHost: probe.probeHost,
+  scanHostKey: probe.scanHostKey,
 }));
 
 type Handler = (e: unknown, ...a: any[]) => unknown;
@@ -131,6 +134,7 @@ beforeEach(async () => {
   docker.getContainer = () => ({});
   docker.getImage = () => ({});
   probe.probeHost.mockReset();
+  probe.scanHostKey.mockReset();
   store = new MemoryStore();
   const registry = new HostRegistry(join(dir, "hosts.json"));
   await registry.load();
@@ -383,7 +387,7 @@ describe("registerHandlers", () => {
     probe.probeHost.mockResolvedValue({ fingerprint: fp, dockerVersion: "27.3.1" });
     const result = await call(IPC.hostsTest, draft, keyId);
     expect(result).toEqual({ ok: true, fingerprint: fp, knownHostsMatch: true, dockerVersion: "27.3.1" });
-    expect(probe.probeHost).toHaveBeenCalledWith(target, { privateKey: deps.pendingKeys.get(keyId) });
+    expect(probe.probeHost).toHaveBeenCalledWith(target, { privateKey: deps.pendingKeys.get(keyId) }, {});
   });
 
   it("test without key exchange has no fingerprint", async () => {
@@ -398,7 +402,7 @@ describe("registerHandlers", () => {
     probe.probeHost.mockResolvedValue({ fingerprint: "SHA256:pinned", dockerVersion: "27.3.1" });
     const result = await call(IPC.hostsTest, { ...draft, id });
     expect(result).toMatchObject({ ok: true, knownHostsMatch: false });
-    expect(probe.probeHost).toHaveBeenCalledWith(target, { privateKey: await deps.secrets.getPrivateKey(id) });
+    expect(probe.probeHost).toHaveBeenCalledWith(target, { privateKey: await deps.secrets.getPrivateKey(id) }, {});
   });
 
   it("session channels take the renderer session id first", async () => {
@@ -552,24 +556,81 @@ describe("password auth", () => {
     for (const args of vi.mocked(deps.log).mock.calls) expect(args.join(" ")).not.toContain(PASSWORD);
   }
 
-  it("test passes the typed password and the draft's docker command to the probe", async () => {
-    probe.probeHost.mockResolvedValue({ fingerprint: "SHA256:fp", dockerVersion: "27.3.1" });
+  it("test of a new password host returns the fingerprint for confirmation without authenticating", async () => {
+    probe.scanHostKey.mockResolvedValue({ fingerprint: "SHA256:fp" });
     const result = await call(IPC.hostsTest, pwDraft, undefined, PASSWORD);
-    expect(result).toMatchObject({ ok: true, fingerprint: "SHA256:fp" });
-    expect(probe.probeHost).toHaveBeenCalledWith(pwTarget, { password: PASSWORD });
+    expect(result).toEqual({ ok: false, fingerprint: "SHA256:fp", knownHostsMatch: false, authPending: true });
+    expect(probe.scanHostKey).toHaveBeenCalledWith(pwTarget);
+    expect(probe.probeHost).not.toHaveBeenCalled();
+  });
+
+  it("test of a new password host authenticates once the fingerprint is confirmed, against that key only", async () => {
+    probe.scanHostKey.mockResolvedValue({ fingerprint: "SHA256:fp" });
+    probe.probeHost.mockResolvedValue({ fingerprint: "SHA256:fp", dockerVersion: "27.3.1" });
+    const result = await call(IPC.hostsTest, pwDraft, undefined, PASSWORD, "SHA256:fp");
+    expect(result).toEqual({ ok: true, fingerprint: "SHA256:fp", knownHostsMatch: false, dockerVersion: "27.3.1" });
+    expect(probe.probeHost).toHaveBeenCalledWith(
+      pwTarget,
+      { password: PASSWORD },
+      { expectedFingerprint: "SHA256:fp" },
+    );
+  });
+
+  it("a confirmation of another fingerprint does not authenticate", async () => {
+    probe.scanHostKey.mockResolvedValue({ fingerprint: "SHA256:attacker" });
+    const result = await call(IPC.hostsTest, pwDraft, undefined, PASSWORD, "SHA256:fp");
+    expect(result).toMatchObject({ ok: false, fingerprint: "SHA256:attacker", authPending: true });
+    expect(probe.probeHost).not.toHaveBeenCalled();
+  });
+
+  it("a pinned password host whose key changed shows the mismatch and never sends the stored password", async () => {
+    const { id } = await savedPasswordHost();
+    probe.scanHostKey.mockResolvedValue({ fingerprint: "SHA256:attacker" });
+    const result = await call(IPC.hostsTest, { ...pwDraft, id });
+    expect(result).toEqual({
+      ok: false,
+      fingerprint: "SHA256:attacker",
+      knownHostsMatch: false,
+      authPending: true,
+      error: "host key mismatch: expected SHA256:pinned, got SHA256:attacker",
+    });
+    expect(probe.probeHost).not.toHaveBeenCalled();
+  });
+
+  it("a scan that fails before key exchange is reported without authenticating", async () => {
+    probe.scanHostKey.mockResolvedValue({ fingerprint: "", error: "connect ECONNREFUSED 10.0.0.5:22" });
+    const result = await call(IPC.hostsTest, pwDraft, undefined, PASSWORD, "SHA256:fp");
+    expect(result).toEqual({ ok: false, knownHostsMatch: false, error: "connect ECONNREFUSED 10.0.0.5:22" });
+    expect(probe.probeHost).not.toHaveBeenCalled();
   });
 
   it("test of a new password host requires the password", async () => {
     await expect(call(IPC.hostsTest, pwDraft)).rejects.toThrow("a password is required");
     await expect(call(IPC.hostsTest, pwDraft, undefined, "")).rejects.toThrow("a password is required");
+    expect(probe.scanHostKey).not.toHaveBeenCalled();
     expect(probe.probeHost).not.toHaveBeenCalled();
   });
 
-  it("test of a saved password host without a password uses the stored one", async () => {
+  it("test of a saved password host with its pinned key uses the stored password", async () => {
     const { id } = await savedPasswordHost();
+    probe.scanHostKey.mockResolvedValue({ fingerprint: "SHA256:pinned" });
     probe.probeHost.mockResolvedValue({ fingerprint: "SHA256:pinned", dockerVersion: "27.3.1" });
     await call(IPC.hostsTest, { ...pwDraft, id });
-    expect(probe.probeHost).toHaveBeenCalledWith(pwTarget, { password: PASSWORD });
+    expect(probe.probeHost).toHaveBeenCalledWith(
+      pwTarget,
+      { password: PASSWORD },
+      { expectedFingerprint: "SHA256:pinned" },
+    );
+  });
+
+  it("concurrent saves of one host keep the secret of the save that succeeded", async () => {
+    const { id } = await savedPasswordHost();
+    vi.spyOn(deps.registry, "upsert").mockRejectedValueOnce(new Error("disk full"));
+    const a = call(IPC.hostsSave, { ...pwDraft, id }, "SHA256:pinned", undefined, "password A");
+    const b = call(IPC.hostsSave, { ...pwDraft, id }, "SHA256:pinned", undefined, "password B");
+    await expect(a).rejects.toThrow("disk full");
+    await b;
+    expect(await deps.secrets.getPassword(id)).toBe("password B");
   });
 
   it("test of a key host switched to password requires the password", async () => {
@@ -578,8 +639,9 @@ describe("password auth", () => {
   });
 
   it("a refused authentication reaches the wizard as such, without the password", async () => {
+    probe.scanHostKey.mockResolvedValue({ fingerprint: "SHA256:fp" });
     probe.probeHost.mockResolvedValue({ fingerprint: "SHA256:fp", error: "authentification refusée" });
-    const result = await call(IPC.hostsTest, pwDraft, undefined, PASSWORD);
+    const result = await call(IPC.hostsTest, pwDraft, undefined, PASSWORD, "SHA256:fp");
     expect(result).toEqual({
       ok: false,
       fingerprint: "SHA256:fp",

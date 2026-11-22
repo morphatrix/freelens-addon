@@ -93,6 +93,11 @@ export interface ConnectionTest {
   ok: boolean;
   fingerprint?: string;
   knownHostsMatch: boolean;
+  /**
+   * Password auth: the host key is not pinned nor confirmed, so nothing was authenticated. The
+   * password is sent once the user confirms `fingerprint` and tests again with it.
+   */
+  authPending?: boolean;
   dockerVersion?: string;
   error?: string;
 }
