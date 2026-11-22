@@ -23,16 +23,34 @@ The Docker page shows "Aucun hôte Docker." until a host is added. Click "Ajoute
 
 ### Host preparation
 
-The commands for a user named `freelens`, with `<publicKey>` standing for the public key line (ssh-ed25519, ecdsa-sha2-nistp256/384/521 or ssh-rsa):
+The commands for a user named `freelens`, with `<publicKey>` standing for the public key line (ssh-ed25519, ecdsa-sha2-nistp256/384/521 or ssh-rsa). They create the user only when it does not exist yet, and stop at the first failing step:
 
 ```sh
-useradd -m -s /bin/bash -G docker freelens
-passwd -l freelens
-install -d -m 700 -o freelens -g freelens /home/freelens/.ssh
-echo 'restrict,command="docker system dial-stdio" <publicKey>' > /home/freelens/.ssh/authorized_keys
-chown freelens:freelens /home/freelens/.ssh/authorized_keys
-chmod 600 /home/freelens/.ssh/authorized_keys
+if id -u freelens >/dev/null 2>&1; then
+  echo 'User freelens already exists: nothing changed. To replace its key, use the key rotation commands.'
+else
+  useradd -m -s /bin/bash -G docker freelens && \
+  passwd -l freelens && \
+  install -d -m 700 -o freelens -g freelens /home/freelens/.ssh && \
+  echo 'restrict,command="docker system dial-stdio" <publicKey>' > /home/freelens/.ssh/authorized_keys && \
+  chown freelens:freelens /home/freelens/.ssh/authorized_keys && \
+  chmod 600 /home/freelens/.ssh/authorized_keys
+fi
 ```
+
+When the key of an existing host is replaced (edit the host, then generate or import a key), the wizard shows instead commands that only rewrite the key of a user set up as above, and change nothing for any other account:
+
+```sh
+if grep -qF 'command="docker system dial-stdio"' /home/freelens/.ssh/authorized_keys 2>/dev/null; then
+  echo 'restrict,command="docker system dial-stdio" <publicKey>' > /home/freelens/.ssh/authorized_keys && \
+  chown freelens:freelens /home/freelens/.ssh/authorized_keys && \
+  chmod 600 /home/freelens/.ssh/authorized_keys
+else
+  echo 'No freelens-docker key in /home/freelens/.ssh/authorized_keys: nothing changed.'
+fi
+```
+
+The wizard refuses `root` and common system or default admin accounts (`daemon`, `bin`, `nobody`, `admin`, `ubuntu`, `debian`, `pi` and the like). Neither block uses `exit`, so pasting it never closes the root shell.
 
 Membership of the `docker` group is root-equivalent on the host: anyone who can talk to the Docker socket can start a privileged container that mounts `/`. That is why the key is restricted: `restrict` disables forwarding, pty and agent, and `command="docker system dial-stdio"` makes the key able to run only the Docker stdio bridge, nothing else. Keep the key dedicated to this extension, and remove the user to revoke access.
 

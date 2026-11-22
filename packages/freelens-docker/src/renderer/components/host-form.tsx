@@ -15,7 +15,7 @@ import {
   setKey,
   testParams,
 } from "../host-wizard";
-import { hostSetupCommands } from "../setup-snippet";
+import { wizardCommands } from "../setup-snippet";
 
 import type { ReactNode } from "react";
 
@@ -52,17 +52,20 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function SetupSnippet({ username, publicKey }: { username: string; publicKey: string }) {
+/** Setup commands for a new host; for an edited one, commands that only replace its key. */
+function SetupSnippet({ editing, username, publicKey }: { editing: boolean; username: string; publicKey: string }) {
   let text: string;
   try {
-    text = hostSetupCommands(username, publicKey);
+    text = wizardCommands(editing, username, publicKey);
   } catch (e) {
     return <div style={errorStyle}>Impossible de préparer les commandes : {errorMessage(e)}</div>;
   }
   return (
     <div style={column}>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        <span style={{ flex: 1 }}>À exécuter en root sur l'hôte :</span>
+        <span style={{ flex: 1 }}>
+          {editing ? "À exécuter en root sur l'hôte pour remplacer la clé :" : "À exécuter en root sur l'hôte :"}
+        </span>
         <CopyToClipboardIcon getText={() => text} />
       </div>
       <pre
@@ -227,7 +230,9 @@ export function HostForm({ ipc, host, reviewFingerprint = false, onClose, onSave
                 dans son stockage sécurisé à l'enregistrement.
               </small>
               {keyError !== null && <div style={errorStyle}>{keyError}</div>}
-              {publicKey !== null && <SetupSnippet username={w.draft.username} publicKey={publicKey} />}
+              {publicKey !== null && (
+                <SetupSnippet editing={w.editing} username={w.draft.username} publicKey={publicKey} />
+              )}
             </div>
           </WizardStep>
           <WizardStep title="Connexion" disabledNext={!canSave(w)}>
