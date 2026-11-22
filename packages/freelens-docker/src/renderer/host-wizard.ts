@@ -1,3 +1,5 @@
+import { DEFAULT_DOCKER_COMMAND } from "../common/types";
+
 import type { ConnectionTest, HostConfig, HostDraft, HostState } from "../common/types";
 
 /** What a connection test was run with; a result counts only while they are unchanged. */
@@ -35,8 +37,18 @@ export function initialWizard(host?: HostConfig, reviewFingerprint = false): Hos
         address: host.address,
         port: host.port,
         username: host.username,
+        auth: host.auth,
+        dockerCommand: host.dockerCommand,
       }
-    : { name: "", transport: "ssh", address: "", port: 22, username: "freelens" };
+    : {
+        name: "",
+        transport: "ssh",
+        address: "",
+        port: 22,
+        username: "freelens",
+        auth: "key",
+        dockerCommand: DEFAULT_DOCKER_COMMAND,
+      };
   return { step: host && reviewFingerprint ? 3 : 1, editing: host !== undefined, draft, test: null, confirmed: false };
 }
 

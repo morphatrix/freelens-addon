@@ -14,6 +14,8 @@ function host(id: string): HostConfig {
     address: `10.0.0.${id.charCodeAt(0)}`,
     port: 22,
     username: "docker",
+    auth: "key",
+    dockerCommand: "docker system dial-stdio",
     hostKeyFingerprint: "SHA256:x",
   };
 }

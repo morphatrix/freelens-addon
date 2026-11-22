@@ -44,6 +44,8 @@ const host = (id: string): HostConfig => ({
   address: `${id}.lan`,
   port: 22,
   username: "docker",
+  auth: "key",
+  dockerCommand: "docker system dial-stdio",
   hostKeyFingerprint: "SHA256:x",
 });
 

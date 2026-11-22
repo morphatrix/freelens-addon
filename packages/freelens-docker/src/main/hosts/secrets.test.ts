@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import { HostRegistry } from "./registry";
 import { type CredentialStore, HostSecrets } from "./secrets";
 
+const DIAL = "docker system dial-stdio";
+
 class MemoryStore implements CredentialStore {
   readonly data = new Map<string, string>();
   async get(key: string) {
@@ -27,6 +29,30 @@ describe("HostSecrets", () => {
     expect(await s.getPrivateKey("h1")).toBe("PEM");
     await s.delete("h1");
     await expect(s.getPrivateKey("h1")).rejects.toThrow("no key for host h1");
+  });
+
+  it("keeps a password under host.<id>.password, apart from the private key", async () => {
+    const store = new MemoryStore();
+    const s = new HostSecrets(store);
+    await s.setPassword("h1", "s3cret");
+    await s.setPrivateKey("h1", "PEM");
+    expect(store.data.get("host.h1.password")).toBe("s3cret");
+    expect(await s.getPassword("h1")).toBe("s3cret");
+    await s.deleteSecret("h1", "privateKey");
+    expect(await s.getPassword("h1")).toBe("s3cret");
+    await s.delete("h1");
+    expect(store.data.size).toBe(0);
+    const err = await s.getPassword("h1").catch((e: Error) => e);
+    expect((err as Error).message).toBe("no password for host h1");
+  });
+
+  it("gives the credential of the host's auth method", async () => {
+    const store = new MemoryStore();
+    const s = new HostSecrets(store);
+    await s.setPrivateKey("h1", "PEM");
+    await s.setPassword("h1", "s3cret");
+    expect(await s.authFor({ id: "h1", auth: "key" })).toEqual({ privateKey: "PEM" });
+    expect(await s.authFor({ id: "h1", auth: "password" })).toEqual({ password: "s3cret" });
   });
 
   it("rejects when absent", async () => {
@@ -57,15 +83,29 @@ describe("HostSecrets", () => {
     const names = ["Mon serveur \u00e9t\u00e9 #1 (prod) / \u00fc\u00df!", "\u00e9\u00e8\u00e0", "x".repeat(500)];
     const secrets = new HostSecrets(store);
     for (const name of names) {
-      const host = await reg.upsert({ name, transport: "ssh", address: "a", port: 22, username: "u" }, "fp");
+      const host = await reg.upsert(
+        { name, transport: "ssh", address: "a", port: 22, username: "u", auth: "key", dockerCommand: DIAL },
+        "fp",
+      );
       await secrets.setPrivateKey(host.id, "PEM");
       expect(await secrets.getPrivateKey(host.id)).toBe("PEM");
+      await secrets.setPassword(host.id, "pw");
+      expect(await secrets.getPassword(host.id)).toBe("pw");
       await secrets.delete(host.id);
     }
     const dup = await reg.upsert(
-      { name: "x".repeat(500), transport: "ssh", address: "a", port: 22, username: "u" },
+      {
+        name: "x".repeat(500),
+        transport: "ssh",
+        address: "a",
+        port: 22,
+        username: "u",
+        auth: "key",
+        dockerCommand: DIAL,
+      },
       "fp",
     );
     await secrets.setPrivateKey(dup.id, "PEM");
+    await secrets.setPassword(dup.id, "pw");
   });
 });

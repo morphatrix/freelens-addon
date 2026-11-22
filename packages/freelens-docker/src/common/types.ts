@@ -1,5 +1,7 @@
 export type HostId = string;
 export type Transport = "ssh";
+/** How the SSH user authenticates: the dedicated key, or a password (also answered to keyboard-interactive). */
+export type AuthMethod = "key" | "password";
 export interface HostConfig {
   id: HostId;
   name: string;
@@ -7,7 +9,18 @@ export interface HostConfig {
   address: string;
   port: number;
   username: string;
+  auth: AuthMethod;
+  /** Command run on the host for each Docker channel; matches DOCKER_COMMAND_PATTERN. */
+  dockerCommand: string;
   hostKeyFingerprint: string;
+}
+export const DEFAULT_DOCKER_COMMAND = "docker system dial-stdio";
+/** For hosts whose Docker socket is root-only, with a sudoers rule allowing only this command. */
+export const SUDO_DOCKER_COMMAND = "sudo -n docker system dial-stdio";
+/** The only commands accepted: optional `sudo -n`, then `docker` bare or by absolute path, then `system dial-stdio`. */
+const DOCKER_COMMAND_PATTERN = /^(sudo -n )?(\/[A-Za-z0-9._/-]+\/)?docker system dial-stdio$/;
+export function isDockerCommandAllowed(command: string): boolean {
+  return DOCKER_COMMAND_PATTERN.test(command);
 }
 export type HostDraft = Omit<HostConfig, "id" | "hostKeyFingerprint"> & { id?: HostId };
 export type HostStatus = "connecting" | "up" | "down";

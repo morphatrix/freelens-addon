@@ -24,6 +24,8 @@ const host: HostConfig = {
   address: "10.0.0.5",
   port: 22,
   username: "freelens",
+  auth: "key",
+  dockerCommand: "docker system dial-stdio",
   hostKeyFingerprint: "SHA256:old",
 };
 
@@ -43,7 +45,15 @@ function tested(w: ReturnType<typeof initialWizard>, result: ConnectionTest) {
 describe("initialWizard", () => {
   it("starts a new host with port 22, user freelens, at step 1", () => {
     const w = initialWizard();
-    expect(w.draft).toEqual({ name: "", transport: "ssh", address: "", port: 22, username: "freelens" });
+    expect(w.draft).toEqual({
+      name: "",
+      transport: "ssh",
+      address: "",
+      port: 22,
+      username: "freelens",
+      auth: "key",
+      dockerCommand: "docker system dial-stdio",
+    });
     expect(w.step).toBe(1);
     expect(hasKey(w)).toBe(false);
   });
@@ -57,6 +67,8 @@ describe("initialWizard", () => {
       address: "10.0.0.5",
       port: 22,
       username: "freelens",
+      auth: "key",
+      dockerCommand: "docker system dial-stdio",
     });
     expect(hasKey(w)).toBe(true);
     expect(w.step).toBe(1);

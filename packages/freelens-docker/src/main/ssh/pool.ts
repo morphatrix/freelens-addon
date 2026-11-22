@@ -8,6 +8,9 @@ import type { ConnectConfig } from "ssh2";
 import type { HostConfig, HostId } from "../../common/types";
 
 const DIAL_STDIO = "docker system dial-stdio";
+
+/** The credential a connection authenticates with. */
+export type SshAuth = { privateKey: string } | { password: string };
 const KEEPALIVE_INTERVAL = 15000;
 const READY_TIMEOUT = 8000;
 

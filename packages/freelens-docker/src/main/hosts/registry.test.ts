@@ -12,6 +12,8 @@ const draft = (over: Partial<HostDraft> = {}): HostDraft => ({
   address: "10.0.0.5",
   port: 22,
   username: "docker",
+  auth: "key",
+  dockerCommand: "docker system dial-stdio",
   ...over,
 });
 
@@ -126,6 +128,38 @@ describe("HostRegistry", () => {
     expect(await reg.load()).toEqual([]);
   });
 
+  it("load gives hosts saved before 0.1.5 key auth and the default docker command", async () => {
+    const legacy = {
+      id: "old",
+      name: "Old",
+      transport: "ssh",
+      address: "10.0.0.5",
+      port: 22,
+      username: "docker",
+      hostKeyFingerprint: "SHA256:x",
+    };
+    await writeFile(
+      file,
+      JSON.stringify([
+        legacy,
+        { ...legacy, id: "pw", auth: "password", dockerCommand: "sudo -n docker system dial-stdio" },
+      ]),
+    );
+    const reg = new HostRegistry(file);
+    expect(await reg.load()).toEqual([
+      { ...legacy, auth: "key", dockerCommand: "docker system dial-stdio" },
+      { ...legacy, id: "pw", auth: "password", dockerCommand: "sudo -n docker system dial-stdio" },
+    ]);
+  });
+
+  it("persists the auth method and docker command, never a password", async () => {
+    const reg = new HostRegistry(file);
+    await reg.upsert(draft({ auth: "password", dockerCommand: "sudo -n docker system dial-stdio" }), "fp");
+    const raw = await readFile(file, "utf8");
+    expect(JSON.parse(raw)[0]).toMatchObject({ auth: "password", dockerCommand: "sudo -n docker system dial-stdio" });
+    expect(raw).not.toContain('password":');
+  });
+
   it("corrupt file throws with path in message", async () => {
     await writeFile(file, "{not json");
     await expect(new HostRegistry(file).load()).rejects.toThrow(file);
@@ -142,7 +176,34 @@ describe("validateDraft", () => {
     ["port low", { port: 0 }],
     ["port high", { port: 65536 }],
     ["username", { username: "" }],
+    ["auth", { auth: "agent" as never }],
+    ["docker command", { dockerCommand: "docker ps" }],
   ])("one message for %s", (_n, over) => {
     expect(validateDraft(draft(over))).toHaveLength(1);
+  });
+
+  it.each([
+    "docker system dial-stdio",
+    "sudo -n docker system dial-stdio",
+    "/usr/local/bin/docker system dial-stdio",
+    "sudo -n /usr/local/bin/docker system dial-stdio",
+    "/opt/docker-ce_1.2/bin/docker system dial-stdio",
+  ])("accepts the docker command %s", (dockerCommand) => {
+    expect(validateDraft(draft({ dockerCommand }))).toEqual([]);
+  });
+
+  it.each([
+    "sudo docker system dial-stdio",
+    "docker system dial-stdio; id",
+    "docker system dial-stdio && id",
+    "usr/bin/docker system dial-stdio",
+    "/usr/bin/docker  system dial-stdio",
+    "/usr/bin/docker system dial-stdio\n",
+    " docker system dial-stdio",
+    "/usr/bin/$(id)/docker system dial-stdio",
+    "/usr/bin/podman system dial-stdio",
+    "sudo -n -u root docker system dial-stdio",
+  ])("rejects the docker command %j", (dockerCommand) => {
+    expect(validateDraft(draft({ dockerCommand }))).toEqual(["docker command is not allowed"]);
   });
 });

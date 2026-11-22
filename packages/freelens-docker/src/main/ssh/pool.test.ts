@@ -18,6 +18,8 @@ const host: HostConfig = {
   address: "10.0.0.5",
   port: 22,
   username: "docker",
+  auth: "key",
+  dockerCommand: "docker system dial-stdio",
   hostKeyFingerprint: fingerprintOf(SERVER_KEY),
 };
 

@@ -104,6 +104,8 @@ const draft: HostDraft = {
   address: "10.0.0.5",
   port: 22,
   username: "freelens",
+  auth: "key",
+  dockerCommand: "docker system dial-stdio",
 };
 
 let dir: string;

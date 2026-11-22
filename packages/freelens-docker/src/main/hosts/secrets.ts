@@ -1,4 +1,5 @@
-import type { HostId } from "../../common/types";
+import type { HostConfig, HostId } from "../../common/types";
+import type { SshAuth } from "../ssh/pool";
 
 /** Structurally compatible with Common.Credentials.forExtension(ext). */
 export interface CredentialStore {
@@ -7,22 +8,56 @@ export interface CredentialStore {
   delete(key: string): Promise<void>;
 }
 
-const keyOf = (id: HostId) => `host.${id}.privateKey`;
+/** One credential entry per kind and host. */
+export type SecretKind = "privateKey" | "password";
 
+const keyOf = (id: HostId, kind: SecretKind) => `host.${id}.${kind}`;
+
+/** Host credentials, never in hosts.json: the private key and the password, each under its own key. */
 export class HostSecrets {
   constructor(private readonly store: CredentialStore) {}
 
+  getSecret(id: HostId, kind: SecretKind): Promise<string | undefined> {
+    return this.store.get(keyOf(id, kind));
+  }
+
+  async setSecret(id: HostId, kind: SecretKind, value: string): Promise<void> {
+    await this.store.set(keyOf(id, kind), value);
+  }
+
+  async deleteSecret(id: HostId, kind: SecretKind): Promise<void> {
+    await this.store.delete(keyOf(id, kind));
+  }
+
   async getPrivateKey(id: HostId): Promise<string> {
-    const pem = await this.store.get(keyOf(id));
+    const pem = await this.getSecret(id, "privateKey");
     if (pem === undefined) throw new Error(`no key for host ${id}`);
     return pem;
   }
 
-  async setPrivateKey(id: HostId, pem: string): Promise<void> {
-    await this.store.set(keyOf(id), pem);
+  setPrivateKey(id: HostId, pem: string): Promise<void> {
+    return this.setSecret(id, "privateKey", pem);
+  }
+
+  async getPassword(id: HostId): Promise<string> {
+    const password = await this.getSecret(id, "password");
+    if (password === undefined) throw new Error(`no password for host ${id}`);
+    return password;
+  }
+
+  setPassword(id: HostId, password: string): Promise<void> {
+    return this.setSecret(id, "password", password);
+  }
+
+  /** The credential of the host's auth method. */
+  async authFor(host: Pick<HostConfig, "id" | "auth">): Promise<SshAuth> {
+    return host.auth === "password"
+      ? { password: await this.getPassword(host.id) }
+      : { privateKey: await this.getPrivateKey(host.id) };
   }
 
   async delete(id: HostId): Promise<void> {
-    await this.store.delete(keyOf(id));
+    await this.deleteSecret(id, "privateKey");
+    await this.deleteSecret(id, "password");
   }
 }

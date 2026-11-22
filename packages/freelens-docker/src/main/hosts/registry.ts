@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { DEFAULT_DOCKER_COMMAND, isDockerCommandAllowed } from "../../common/types";
 
 import type { HostConfig, HostDraft, HostId } from "../../common/types";
 
@@ -10,7 +11,16 @@ export function validateDraft(d: HostDraft): string[] {
   if (!d.address?.trim()) errors.push("address is required");
   if (!Number.isInteger(d.port) || d.port < 1 || d.port > 65535) errors.push("port must be between 1 and 65535");
   if (!d.username?.trim()) errors.push("username is required");
+  if (d.auth !== "key" && d.auth !== "password") errors.push("auth must be key or password");
+  if (typeof d.dockerCommand !== "string" || !isDockerCommandAllowed(d.dockerCommand)) {
+    errors.push("docker command is not allowed");
+  }
   return errors;
+}
+
+/** Hosts saved before 0.1.5 have neither field: they used the key and plain dial-stdio. */
+function migrate(h: HostConfig): HostConfig {
+  return { ...h, auth: h.auth ?? "key", dockerCommand: h.dockerCommand ?? DEFAULT_DOCKER_COMMAND };
 }
 
 const MAX_ID_LENGTH = 64;
@@ -44,7 +54,7 @@ export class HostRegistry {
     try {
       const parsed: unknown = JSON.parse(raw);
       if (!Array.isArray(parsed)) throw new Error("not an array");
-      this.hosts = parsed as HostConfig[];
+      this.hosts = (parsed as HostConfig[]).map(migrate);
     } catch (e) {
       throw new Error(`corrupt host registry ${this.file}: ${(e as Error).message}`);
     }
