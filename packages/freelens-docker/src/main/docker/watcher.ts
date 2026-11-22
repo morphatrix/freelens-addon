@@ -19,6 +19,8 @@ const DEBOUNCE_MS = 500;
 const CALL_TIMEOUT_MS = 15000;
 const BACKOFF_START_MS = 1000;
 const BACKOFF_MAX_MS = 60000;
+/** Stats requests in flight per host: half a connection, leaving channels to events, logs and exec. */
+const STATS_CONCURRENCY = 4;
 const WATCHED_ACTIONS = new Set(["start", "stop", "die", "destroy", "create", "rename", "health_status"]);
 
 interface Runtime {
@@ -37,11 +39,30 @@ function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** Runs `fn` over `items` with at most `limit` calls pending at once; results in input order. */
+async function settleLimited<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>) {
+  const results: PromiseSettledResult<R>[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      try {
+        results[i] = { status: "fulfilled", value: await fn(items[i]!) };
+      } catch (reason) {
+        results[i] = { status: "rejected", reason };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
 export class HostWatcher {
   private readonly runtimes = new Map<HostId, Runtime>();
   private listTimer?: ReturnType<typeof setInterval>;
   private statsTimer?: ReturnType<typeof setInterval>;
-  private readonly statsBusy = new Set<HostId>();
+  /** The stats batch open per host; a host gets no new batch until its last one has settled. */
+  private readonly statsBusy = new Map<HostId, Promise<unknown>>();
   private readonly timeouts = new Set<ReturnType<typeof setTimeout>>();
   private selected: HostId | null = null;
   private running = false;
@@ -287,25 +308,30 @@ export class HostWatcher {
     if (!this.running || hostId === null || this.statsBusy.has(hostId)) return;
     const r = this.runtimes.get(hostId);
     if (!r || r.state.status !== "up") return;
-    this.statsBusy.add(hostId);
+    const ids = r.containers.filter((c) => c.state === "running").map((c) => c.id);
+    const batch = this.deps.docker(r.host).then((docker) =>
+      settleLimited(ids, STATS_CONCURRENCY, async (id) => {
+        // The rest of a batch is dropped once nobody will read it.
+        if (!this.running || this.selected !== hostId) throw new Error("stats no longer wanted");
+        return toStats(id, await docker.getContainer(id).stats({ stream: false }));
+      }),
+    );
+    // The timeout below only stops waiting; the host stays busy until every request has settled.
+    const settled = batch.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.statsBusy.set(hostId, settled);
+    void settled.then(() => {
+      if (this.statsBusy.get(hostId) === settled) this.statsBusy.delete(hostId);
+    });
     try {
-      const ids = r.containers.filter((c) => c.state === "running").map((c) => c.id);
-      const results = await this.withTimeout(
-        this.deps
-          .docker(r.host)
-          .then((docker) =>
-            Promise.allSettled(
-              ids.map(async (id) => toStats(id, await docker.getContainer(id).stats({ stream: false }))),
-            ),
-          ),
-      );
+      const results = await this.withTimeout(batch);
       if (!this.running || this.selected !== hostId) return;
       const out = results.flatMap((x) => (x.status === "fulfilled" ? [x.value] : [])) as ContainerStats[];
       this.deps.emit(IPC.evStats, hostId, out);
     } catch {
       // Host errors surface through the list and event paths.
-    } finally {
-      this.statsBusy.delete(hostId);
     }
   }
 }

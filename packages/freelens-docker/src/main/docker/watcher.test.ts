@@ -202,6 +202,87 @@ describe("HostWatcher", () => {
     w.stop();
   });
 
+  it("stats keep at most 4 requests in flight and never overlap two batches", async () => {
+    const containers = Array.from({ length: 20 }, (_, i) => info(`c${i}`, "running"));
+    const a = fake({ containers });
+    const pending: (() => void)[] = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const sample = {
+      cpu_stats: { cpu_usage: { total_usage: 200 }, system_cpu_usage: 2000, online_cpus: 1 },
+      precpu_stats: { cpu_usage: { total_usage: 100 }, system_cpu_usage: 1000 },
+      memory_stats: { usage: 1000, limit: 4000, stats: {} },
+    };
+    a.stats.mockImplementation(() => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      return new Promise((resolve) => {
+        pending.push(() => {
+          inFlight--;
+          resolve(sample);
+        });
+      });
+    });
+    const { w, emit } = setup({ a });
+    w.start();
+    await vi.advanceTimersByTimeAsync(10);
+    w.select("a");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(a.stats).toHaveBeenCalledTimes(4);
+    // Past the 15 s timeout and several 5 s cycles: the open batch still holds the host.
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(a.stats).toHaveBeenCalledTimes(4);
+    expect(emit.mock.calls.filter((c) => c[0] === IPC.evStats)).toEqual([]);
+    // Settle the first batch one request at a time: the next one starts only when a slot frees.
+    while (a.stats.mock.calls.length < 20 || pending.length > 0) {
+      pending.shift()!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(inFlight).toBeLessThanOrEqual(4);
+    }
+    expect(a.stats).toHaveBeenCalledTimes(20);
+    expect(maxInFlight).toBe(4);
+    // The next cycle starts a new batch only now.
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(a.stats).toHaveBeenCalledTimes(24);
+    expect(inFlight).toBe(4);
+    w.stop();
+  });
+
+  it("a batch stops issuing requests once its host is deselected", async () => {
+    const containers = Array.from({ length: 12 }, (_, i) => info(`c${i}`, "running"));
+    const a = fake({ containers });
+    const pending: (() => void)[] = [];
+    a.stats.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          pending.push(() => resolve({ cpu_stats: {}, precpu_stats: {}, memory_stats: {} }));
+        }),
+    );
+    const { w } = setup({ a });
+    w.start();
+    await vi.advanceTimersByTimeAsync(10);
+    w.select("a");
+    await vi.advanceTimersByTimeAsync(10);
+    w.select(null);
+    for (const release of pending.splice(0)) release();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(a.stats).toHaveBeenCalledTimes(4);
+    w.stop();
+  });
+
+  it("a batch within the timeout emits all its stats", async () => {
+    const containers = Array.from({ length: 10 }, (_, i) => info(`c${i}`, "running"));
+    const a = fake({ containers });
+    const { w, emit } = setup({ a });
+    w.start();
+    await vi.advanceTimersByTimeAsync(10);
+    w.select("a");
+    await vi.advanceTimersByTimeAsync(10);
+    const payload = emit.mock.calls.find((c) => c[0] === IPC.evStats)![2] as ContainerStats[];
+    expect(payload.map((x) => x.id)).toEqual(containers.map((c) => c.Id));
+    w.stop();
+  });
+
   it("backoff caps at 60s and resets after success", async () => {
     const a = fake({ eventsError: new Error("down") });
     const { w } = setup({ a });
