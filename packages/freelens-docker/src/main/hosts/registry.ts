@@ -3,7 +3,9 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { DEFAULT_DOCKER_COMMAND, isDockerCommandAllowed } from "../../common/types";
 
-import type { HostConfig, HostDraft, HostId } from "../../common/types";
+import type { HostConfig, HostDraft, HostId, HostMethod } from "../../common/types";
+
+const isMethod = (m: unknown): m is HostMethod => m === "direct" || m === "agent" || m === "key";
 
 export function validateDraft(d: HostDraft): string[] {
   const errors: string[] = [];
@@ -12,7 +14,11 @@ export function validateDraft(d: HostDraft): string[] {
   if (!Number.isInteger(d.port) || d.port < 1 || d.port > 65535) errors.push("port must be between 1 and 65535");
   if (!d.username?.trim()) errors.push("username is required");
   if (d.auth !== "key" && d.auth !== "password") errors.push("auth must be key or password");
+  if (d.method !== undefined && !isMethod(d.method)) errors.push("method must be direct, agent or key");
   if (typeof d.dockerCommand !== "string" || !isDockerCommandAllowed(d.dockerCommand)) {
+    errors.push("docker command is not allowed");
+  } else if ((d.method === "direct" || d.method === "agent") && d.dockerCommand !== DEFAULT_DOCKER_COMMAND) {
+    // Only legacy hosts may use sudo or another path.
     errors.push("docker command is not allowed");
   }
   return errors;
@@ -35,7 +41,17 @@ function migrate(h: HostConfig, warn: (message: string) => void): HostConfig {
     warn(`host ${h.id}: docker command not allowed in the host registry, default used`);
     dockerCommand = DEFAULT_DOCKER_COMMAND;
   }
-  return { ...h, auth, dockerCommand };
+  const { method: stored, ...rest } = h;
+  let method: HostMethod | undefined = stored;
+  if (stored !== undefined && !isMethod(stored)) {
+    warn(`host ${h.id}: invalid method in the host registry, legacy key method used`);
+    method = undefined;
+  }
+  if ((method === "direct" || method === "agent") && dockerCommand !== DEFAULT_DOCKER_COMMAND) {
+    warn(`host ${h.id}: docker command not allowed for its method in the host registry, default used`);
+    dockerCommand = DEFAULT_DOCKER_COMMAND;
+  }
+  return { ...rest, auth, dockerCommand, ...(method !== undefined ? { method } : {}) };
 }
 
 const MAX_ID_LENGTH = 64;
@@ -91,7 +107,7 @@ export class HostRegistry {
     return this.change(() => {
       const existing = draft.id ? this.get(draft.id) : undefined;
       // Field by field: nothing else the draft carries (a secret, say) reaches the file.
-      const { name, transport, address, port, username, auth, dockerCommand } = draft;
+      const { name, transport, address, port, username, auth, method, dockerCommand } = draft;
       const host: HostConfig = {
         id: existing?.id ?? this.freeId(draft.name),
         name,
@@ -100,6 +116,7 @@ export class HostRegistry {
         port,
         username,
         auth,
+        ...(method !== undefined ? { method } : {}),
         dockerCommand,
         hostKeyFingerprint: fingerprint,
       };

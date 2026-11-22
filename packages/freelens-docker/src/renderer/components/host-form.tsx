@@ -1,5 +1,6 @@
 import { Renderer } from "@freelensapp/extensions";
 import { useState } from "react";
+import { agentCompose } from "../../common/agent-compose";
 import { DEFAULT_DOCKER_COMMAND, IPC, isDockerCommandAllowed, SUDO_DOCKER_COMMAND } from "../../common/types";
 import { errorMessage } from "../format";
 import {
@@ -15,8 +16,10 @@ import {
   recordTest,
   setDraft,
   setKey,
+  setMethod,
   setPassword,
   testParams,
+  wizardMethod,
 } from "../host-wizard";
 import { wizardCommands } from "../setup-snippet";
 
@@ -75,6 +78,39 @@ function SetupSnippet({ editing, username, publicKey }: { editing: boolean; user
           {editing
             ? "À exécuter en root sur l'hôte (Debian, Ubuntu ou équivalent) pour remplacer la clé :"
             : "À exécuter en root sur l'hôte (Debian, Ubuntu ou équivalent) :"}
+        </span>
+        <CopyToClipboardIcon getText={() => text} />
+      </div>
+      <pre
+        style={{
+          ...code,
+          margin: 0,
+          padding: "var(--padding)",
+          whiteSpace: "pre-wrap",
+          background: "var(--mainBackground)",
+          border: "1px solid var(--borderFaintColor)",
+        }}
+      >
+        {text}
+      </pre>
+    </div>
+  );
+}
+
+/** The compose file to paste on the host, for the generated key; the error text when it cannot be built. */
+function AgentCompose({ port, publicKey }: { port: number; publicKey: string }) {
+  let text: string;
+  try {
+    text = agentCompose({ port, publicKey });
+  } catch (e) {
+    return <div style={errorStyle}>Impossible de préparer le fichier compose : {errorMessage(e)}</div>;
+  }
+  return (
+    <div style={column}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <span style={{ flex: 1 }}>
+          Collez ce fichier dans Container Manager (Projet), Portainer (Stack) ou lancez docker compose up -d --build,
+          puis testez.
         </span>
         <CopyToClipboardIcon getText={() => text} />
       </div>
@@ -218,6 +254,9 @@ export function HostForm({ ipc, host, reviewFingerprint = false, onClose, onSave
     if (choice !== "custom") update({ dockerCommand: choice });
   };
   const passwordAuth = w.draft.auth === "password";
+  const method = wizardMethod(w);
+  const legacy = method === "key";
+  const methodLabel = { agent: "Agent", direct: "Connexion directe", key: "Clé dédiée (existant)" }[method];
 
   return (
     <Dialog isOpen close={close} modal>
@@ -227,7 +266,22 @@ export function HostForm({ ipc, host, reviewFingerprint = false, onClose, onSave
           step={w.step}
           done={close}
         >
-          <WizardStep title="Hôte" prevLabel="Annuler" disabledNext={!draftComplete(w.draft)}>
+          <WizardStep title="Méthode" prevLabel="Annuler">
+            <div style={column}>
+              {w.editing ? (
+                <div>Méthode : {methodLabel}. Elle ne se change pas sur un hôte existant.</div>
+              ) : (
+                <RadioGroup<"agent" | "direct">
+                  value={method === "direct" ? "direct" : "agent"}
+                  onChange={(m) => setW((cur) => setMethod(cur, m))}
+                >
+                  <Radio label="Agent (conteneur sur l'hôte, recommandé)" value="agent" />
+                  <Radio label="Connexion directe (utilisateur du groupe docker, mot de passe)" value="direct" />
+                </RadioGroup>
+              )}
+            </div>
+          </WizardStep>
+          <WizardStep title="Hôte" disabledNext={!draftComplete(w.draft)}>
             <div style={column}>
               <Field label="Nom">
                 <Input autoFocus required value={w.draft.name} onChange={(v) => update({ name: v })} />
@@ -240,7 +294,7 @@ export function HostForm({ ipc, host, reviewFingerprint = false, onClose, onSave
                   placeholder="10.0.0.5 ou docker.example.lan"
                 />
               </Field>
-              <Field label="Port SSH">
+              <Field label={method === "agent" ? "Port de l'agent" : "Port SSH"}>
                 <Input
                   required
                   type="number"
@@ -251,21 +305,29 @@ export function HostForm({ ipc, host, reviewFingerprint = false, onClose, onSave
                 />
               </Field>
               <Field label="Utilisateur">
-                <Input required value={w.draft.username} onChange={(v) => update({ username: v.trim() })} />
+                <Input
+                  required
+                  disabled={method === "agent"}
+                  value={w.draft.username}
+                  onChange={(v) => update({ username: v.trim() })}
+                />
               </Field>
+              {method === "direct" && <small>Le compte doit être membre du groupe docker sur l'hôte.</small>}
               {/* A div, not Field: a label around the radios would nest their own labels. */}
-              <div style={field}>
-                <span style={{ color: "var(--textColorSecondary)" }}>Commande Docker</span>
-                <RadioGroup<CommandChoice> value={commandChoice} onChange={chooseCommand}>
-                  <Radio label={DEFAULT_DOCKER_COMMAND} value={DEFAULT_DOCKER_COMMAND} />
-                  <Radio
-                    label={`${SUDO_DOCKER_COMMAND} (socket Docker réservé à root, Synology)`}
-                    value={SUDO_DOCKER_COMMAND}
-                  />
-                  <Radio label="Autre" value="custom" />
-                </RadioGroup>
-              </div>
-              {customCommand && (
+              {legacy && (
+                <div style={field}>
+                  <span style={{ color: "var(--textColorSecondary)" }}>Commande Docker</span>
+                  <RadioGroup<CommandChoice> value={commandChoice} onChange={chooseCommand}>
+                    <Radio label={DEFAULT_DOCKER_COMMAND} value={DEFAULT_DOCKER_COMMAND} />
+                    <Radio
+                      label={`${SUDO_DOCKER_COMMAND} (socket Docker réservé à root, Synology)`}
+                      value={SUDO_DOCKER_COMMAND}
+                    />
+                    <Radio label="Autre" value="custom" />
+                  </RadioGroup>
+                </div>
+              )}
+              {legacy && customCommand && (
                 <Field label="Commande personnalisée">
                   <Input
                     value={w.draft.dockerCommand}
@@ -287,13 +349,37 @@ export function HostForm({ ipc, host, reviewFingerprint = false, onClose, onSave
               )}
             </div>
           </WizardStep>
-          <WizardStep title="Authentification" disabledNext={!hasCredential(w) || keyBusy}>
+          <WizardStep
+            title={method === "agent" ? "Agent" : "Authentification"}
+            disabledNext={!hasCredential(w) || keyBusy}
+          >
             <div style={column}>
-              <RadioGroup<AuthMethod> value={w.draft.auth} onChange={(auth) => update({ auth })}>
-                <Radio label="Clé dédiée (recommandé)" value="key" />
-                <Radio label="Mot de passe" value="password" />
-              </RadioGroup>
-              {passwordAuth ? (
+              {legacy && (
+                <RadioGroup<AuthMethod> value={w.draft.auth} onChange={(auth) => update({ auth })}>
+                  <Radio label="Clé dédiée (recommandé)" value="key" />
+                  <Radio label="Mot de passe" value="password" />
+                </RadioGroup>
+              )}
+              {method === "agent" ? (
+                <>
+                  {w.storedAuth === "key" && w.keyId === undefined && (
+                    <div>La clé actuelle de l'hôte est conservée.</div>
+                  )}
+                  <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
+                    <Button primary label="Générer une clé ed25519" waiting={keyBusy} onClick={generate} />
+                  </div>
+                  <small>
+                    La clé privée reste dans le processus principal de Freelens, qui la range dans son stockage sécurisé
+                    à l'enregistrement. Seule la clé publique figure dans le compose.
+                  </small>
+                  {keyError !== null && <div style={errorStyle}>{keyError}</div>}
+                  {publicKey !== null ? (
+                    <AgentCompose port={w.draft.port} publicKey={publicKey} />
+                  ) : (
+                    <small>Générez une clé pour obtenir le fichier compose de l'agent.</small>
+                  )}
+                </>
+              ) : passwordAuth ? (
                 <>
                   <Field label="Mot de passe">
                     <Input
@@ -305,7 +391,9 @@ export function HostForm({ ipc, host, reviewFingerprint = false, onClose, onSave
                     />
                   </Field>
                   <div style={{ color: "var(--colorWarning)" }}>
-                    Le mot de passe donne un accès shell complet au compte : préférez une clé dédiée limitée à Docker.
+                    {legacy
+                      ? "Le mot de passe donne un accès shell complet au compte : préférez une clé dédiée limitée à Docker. "
+                      : "Le mot de passe donne un accès shell complet au compte : préférez l'agent. "}
                     Le mot de passe est rangé dans le trousseau macOS.
                   </div>
                 </>
@@ -379,7 +467,7 @@ export function HostForm({ ipc, host, reviewFingerprint = false, onClose, onSave
                 {w.draft.name} : {w.draft.username}@{w.draft.address}:{w.draft.port}
               </div>
               <div>
-                {passwordAuth ? "Mot de passe" : "Clé dédiée"}, commande{" "}
+                {methodLabel}, {passwordAuth ? "mot de passe" : "clé"}, commande{" "}
                 <span style={code}>{w.draft.dockerCommand}</span>
               </div>
               {fingerprint !== null ? (

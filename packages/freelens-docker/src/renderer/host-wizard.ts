@@ -1,6 +1,6 @@
-import { DEFAULT_DOCKER_COMMAND, isDockerCommandAllowed } from "../common/types";
+import { DEFAULT_AGENT_PORT, DEFAULT_DOCKER_COMMAND, isDockerCommandAllowed } from "../common/types";
 
-import type { AuthMethod, ConnectionTest, HostConfig, HostDraft, HostState } from "../common/types";
+import type { AuthMethod, ConnectionTest, HostConfig, HostDraft, HostMethod, HostState } from "../common/types";
 
 /** What a connection test was run with; a result counts only while they are unchanged. */
 export interface TestParams {
@@ -15,13 +15,22 @@ export interface TestParams {
   password?: string;
 }
 
+/** Fixed SSH user of the agent container. */
+const AGENT_USER = "agent";
+const DIRECT_PORT = 22;
+
+/** Method of the draft; a host saved before the agent existed has none and is a dedicated-key host. */
+export function wizardMethod(w: HostWizardState): HostMethod {
+  return w.draft.method ?? "key";
+}
+
 /**
  * Decision state of the host wizard, plain data. The private key never appears here:
  * main keeps it and the wizard knows its key id only. A typed password stays here until
  * the wizard saves or closes, which clear it.
  */
 export interface HostWizardState {
-  /** Step to open the wizard at, 1-based: 3 to review the fingerprint of a host. */
+  /** Step to open the wizard at, 1-based: CONNECTION_STEP to review the fingerprint of a host. */
   step: number;
   /** True when editing: the host's stored secret is used unless a new one is given. */
   editing: boolean;
@@ -41,6 +50,9 @@ export interface HostWizardState {
   confirmedFingerprint?: string;
 }
 
+/** Steps: method, host, access, connection, save. */
+export const CONNECTION_STEP = 4;
+
 export function initialWizard(host?: HostConfig, reviewFingerprint = false): HostWizardState {
   const draft: HostDraft = host
     ? {
@@ -51,19 +63,21 @@ export function initialWizard(host?: HostConfig, reviewFingerprint = false): Hos
         port: host.port,
         username: host.username,
         auth: host.auth,
+        ...(host.method !== undefined ? { method: host.method } : {}),
         dockerCommand: host.dockerCommand,
       }
     : {
         name: "",
         transport: "ssh",
         address: "",
-        port: 22,
-        username: "freelens",
+        port: DEFAULT_AGENT_PORT,
+        username: AGENT_USER,
         auth: "key",
+        method: "agent",
         dockerCommand: DEFAULT_DOCKER_COMMAND,
       };
   return {
-    step: host && reviewFingerprint ? 3 : 1,
+    step: host && reviewFingerprint ? CONNECTION_STEP : 1,
     editing: host !== undefined,
     ...(host ? { storedAuth: host.auth } : {}),
     draft,
@@ -80,7 +94,10 @@ export function draftComplete(d: HostDraft): boolean {
     Number.isInteger(d.port) &&
     d.port >= 1 &&
     d.port <= 65535 &&
-    isDockerCommandAllowed(d.dockerCommand)
+    isDockerCommandAllowed(d.dockerCommand) &&
+    // Only legacy hosts may use sudo or another path; an agent host has a fixed user.
+    ((d.method !== "direct" && d.method !== "agent") || d.dockerCommand === DEFAULT_DOCKER_COMMAND) &&
+    (d.method !== "agent" || (d.username === AGENT_USER && d.auth === "key"))
   );
 }
 
@@ -127,8 +144,34 @@ function revalidate(w: HostWizardState): HostWizardState {
   return next;
 }
 
+/** The fields a method fixes: direct and agent hosts run the plain command, an agent host is user agent with a key. */
+function enforceMethod(d: HostDraft): HostDraft {
+  if (d.method === "agent") return { ...d, dockerCommand: DEFAULT_DOCKER_COMMAND, username: AGENT_USER, auth: "key" };
+  if (d.method === "direct") return { ...d, dockerCommand: DEFAULT_DOCKER_COMMAND };
+  return d;
+}
+
 export function setDraft(w: HostWizardState, patch: Partial<Omit<HostDraft, "id">>): HostWizardState {
-  return revalidate({ ...w, draft: { ...w.draft, ...patch } });
+  return revalidate({ ...w, draft: enforceMethod({ ...w.draft, ...patch }) });
+}
+
+/**
+ * Switches a new host between the two methods. The default port follows (22 direct, 2222 agent)
+ * unless the user typed another; agent is key auth and drops any typed password, direct is
+ * password auth. Whatever the test covered no longer holds, revalidate drops it.
+ */
+export function setMethod(w: HostWizardState, method: "direct" | "agent"): HostWizardState {
+  const { port, username } = w.draft;
+  const defaultPorts = [DEFAULT_AGENT_PORT, DIRECT_PORT];
+  const next: Partial<HostDraft> = {
+    method,
+    port: defaultPorts.includes(port) ? (method === "agent" ? DEFAULT_AGENT_PORT : DIRECT_PORT) : port,
+    auth: method === "agent" ? "key" : "password",
+    username: method === "agent" ? AGENT_USER : username === AGENT_USER ? "" : username,
+    dockerCommand: DEFAULT_DOCKER_COMMAND,
+  };
+  const cleared = method === "agent" ? { ...w, password: "" } : w;
+  return setDraft(cleared, next);
 }
 
 export function setKey(w: HostWizardState, keyId: string): HostWizardState {

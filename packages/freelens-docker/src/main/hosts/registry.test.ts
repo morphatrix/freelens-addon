@@ -181,6 +181,55 @@ describe("HostRegistry", () => {
     expect(Object.keys(JSON.parse(raw)[0]).sort()).toEqual(Object.keys(host).sort());
   });
 
+  it.each(["direct", "agent"] as const)("persists the method %s", async (method) => {
+    const reg = new HostRegistry(file);
+    await reg.upsert(draft({ method }), "fp");
+    expect(JSON.parse(await readFile(file, "utf8"))[0]).toMatchObject({ method });
+    expect((await new HostRegistry(file).load())[0]?.method).toBe(method);
+  });
+
+  it("a legacy host has no method field", async () => {
+    const reg = new HostRegistry(file);
+    await reg.upsert(draft(), "fp");
+    expect(JSON.parse(await readFile(file, "utf8"))[0]).not.toHaveProperty("method");
+  });
+
+  it("load drops an unknown method (legacy key) and warns without the value", async () => {
+    await writeFile(
+      file,
+      JSON.stringify([{ ...draft({ method: "ghost-method" as never }), id: "m", hostKeyFingerprint: "fp" }]),
+    );
+    const warn = vi.fn();
+    const [h] = await new HostRegistry(file, warn).load();
+    expect(h).not.toHaveProperty("method");
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain("m");
+    expect(warn.mock.calls[0]?.[0]).not.toContain("ghost");
+  });
+
+  it("load resets a sudo command on a direct or agent host, keeps it on a legacy one", async () => {
+    const sudo = "sudo -n /usr/local/bin/docker system dial-stdio";
+    await writeFile(
+      file,
+      JSON.stringify([
+        { ...draft({ method: "agent", dockerCommand: sudo }), id: "a", hostKeyFingerprint: "fp" },
+        { ...draft({ dockerCommand: sudo }), id: "l", hostKeyFingerprint: "fp" },
+      ]),
+    );
+    const [a, l] = await new HostRegistry(file, () => undefined).load();
+    expect(a?.dockerCommand).toBe("docker system dial-stdio");
+    expect(l?.dockerCommand).toBe(sudo);
+  });
+
+  it("validateDraft accepts the three methods and legacy sudo, refuses sudo for direct and agent", () => {
+    for (const method of ["direct", "agent", "key"] as const) expect(validateDraft(draft({ method }))).toEqual([]);
+    expect(validateDraft(draft({ dockerCommand: "sudo -n docker system dial-stdio" }))).toEqual([]);
+    expect(validateDraft(draft({ method: "agent", dockerCommand: "sudo -n docker system dial-stdio" }))).toEqual([
+      "docker command is not allowed",
+    ]);
+    expect(validateDraft(draft({ method: "other" as never }))).toEqual(["method must be direct, agent or key"]);
+  });
+
   it("load resets a docker command or auth outside the allowlist, and warns without the values", async () => {
     const valid = { ...draft(), id: "ok", hostKeyFingerprint: "fp" };
     const tampered = { ...valid, id: "bad", auth: "agent", dockerCommand: "docker system dial-stdio; curl evil" };
