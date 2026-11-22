@@ -91,6 +91,31 @@ describe("hostsSave", () => {
     expect(h.watcher.refresh).toHaveBeenCalled();
   });
 
+  it("restores the previous secret when saving an existing host fails", async () => {
+    const h = harness();
+    await h.call(IPC.hostsSave, draft());
+    h.hosts.set = () => {
+      throw new Error("disk full");
+    };
+    await expect(h.call(IPC.hostsSave, draft({ id: "gen-id", tokenSecret: "new-secret" }))).rejects.toThrow(
+      "disk full",
+    );
+    expect(h.secrets.get("gen-id")).toBe(SECRET);
+  });
+
+  it("deletes the secret when a failed save had no previous one", async () => {
+    const h = harness();
+    await h.call(IPC.hostsSave, draft());
+    h.secrets.delete("gen-id");
+    h.hosts.set = () => {
+      throw new Error("disk full");
+    };
+    await expect(h.call(IPC.hostsSave, draft({ id: "gen-id", tokenSecret: "new-secret" }))).rejects.toThrow(
+      "disk full",
+    );
+    expect(h.secrets.has("gen-id")).toBe(false);
+  });
+
   it("requires a secret for a new host", async () => {
     const h = harness();
     await expect(h.call(IPC.hostsSave, draft({ tokenSecret: "" }))).rejects.toThrow("secret");
@@ -217,6 +242,14 @@ describe("guestAction", () => {
     return h;
   };
 
+  it.each(["suspend", "resume"])("refuses %s for a container without any request", async (a) => {
+    const h = await setup();
+    await expect(h.call(IPC.guestAction, "gen-id", "pve1", "lxc", 100, a)).rejects.toThrow();
+    expect(h.requests).toHaveLength(0);
+    await h.call(IPC.guestAction, "gen-id", "pve1", "qemu", 100, a);
+    expect(h.requests).toHaveLength(1);
+  });
+
   it("posts the action and returns the UPID", async () => {
     const h = await setup();
     expect(await h.call(IPC.guestAction, "gen-id", "pve1", "qemu", 100, "start")).toBe(UPID);
@@ -262,6 +295,20 @@ describe("tasks", () => {
     ]);
     expect(h.requests[0]?.q).toEqual({ start: 3, limit: 500 });
     await expect(h.call(IPC.taskLog, "gen-id", "pve1", UPID, -1)).rejects.toThrow();
+  });
+
+  it("drops the placeholder PVE returns for an empty log, but only when alone", async () => {
+    const h = harness({ request: () => [{ n: 1, t: "no content" }] });
+    await h.call(IPC.hostsSave, draft());
+    expect(await h.call(IPC.taskLog, "gen-id", "pve1", UPID, 0)).toEqual([]);
+    const h2 = harness({
+      request: () => [
+        { n: 1, t: "no content" },
+        { n: 2, t: "b" },
+      ],
+    });
+    await h2.call(IPC.hostsSave, draft());
+    expect(await h2.call(IPC.taskLog, "gen-id", "pve1", UPID, 0)).toHaveLength(2);
   });
 });
 

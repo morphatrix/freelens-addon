@@ -15,8 +15,24 @@ export const isUpid = (s: unknown): s is string => typeof s === "string" && UPID
 export const isGuestAction = (s: unknown): s is GuestAction =>
   typeof s === "string" && (GUEST_ACTIONS as readonly string[]).includes(s);
 
-export function actionsFor(_type: "qemu" | "lxc"): GuestAction[] {
-  return [...GUEST_ACTIONS];
+/** Containers have no suspend/resume in the supported feature set; VMs accept every action. */
+export function actionsFor(type: "qemu" | "lxc"): GuestAction[] {
+  return type === "lxc" ? GUEST_ACTIONS.filter((a) => a !== "suspend" && a !== "resume") : [...GUEST_ACTIONS];
+}
+
+/** Actions offered for a guest in the given state; none for nodes, storages and templates. */
+export function availableActions(r: PveResource): GuestAction[] {
+  if ((r.type !== "qemu" && r.type !== "lxc") || r.template || r.vmid === undefined) return [];
+  const allowed = actionsFor(r.type);
+  const wanted: GuestAction[] =
+    r.status === "stopped"
+      ? ["start"]
+      : r.status === "running"
+        ? ["shutdown", "reboot", "suspend", "stop"]
+        : r.status === "paused" || r.status === "suspended"
+          ? ["resume", "stop"]
+          : ["stop"];
+  return wanted.filter((a) => allowed.includes(a));
 }
 
 const TYPES: readonly string[] = ["node", "qemu", "lxc", "storage"];

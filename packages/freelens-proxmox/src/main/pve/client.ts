@@ -132,7 +132,8 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
               return;
             }
             const msg = typeof parsed?.message === "string" ? parsed.message.trim() : "";
-            fail(new PveError(msg || `HTTP ${status}`, status));
+            const reason = typeof res.statusMessage === "string" ? res.statusMessage.trim() : "";
+            fail(new PveError(msg || reason || `HTTP ${status}`, status));
           });
         });
         req.on("error", fail);

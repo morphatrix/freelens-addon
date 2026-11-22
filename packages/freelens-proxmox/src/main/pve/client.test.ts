@@ -127,7 +127,7 @@ describe("createHttpsTransport", () => {
 
   it("falls back to HTTP status", async () => {
     handler = (_req, res) => {
-      res.writeHead(403);
+      res.writeHead(403, "");
       res.end("nope");
     };
     const err = await createHttpsTransport(base())
@@ -139,6 +139,25 @@ describe("createHttpsTransport", () => {
         (e: PveError) => e,
       );
     expect(err.message).toBe("HTTP 403");
+  });
+
+  it("falls back to the HTTP status message, never the header or secret", async () => {
+    handler = (_req, res) => {
+      res.writeHead(401, "authentication failure");
+      res.end("nope");
+    };
+    const err = await createHttpsTransport(base())
+      .request("GET", "/x")
+      .then(
+        () => {
+          throw new Error("expected rejection");
+        },
+        (e: PveError) => e,
+      );
+    expect(err.status).toBe(401);
+    expect(err.message).toBe("authentication failure");
+    expect(err.message).not.toContain("s3cret");
+    expect(err.message).not.toContain("PVEAPIToken");
   });
 
   it("untrusted cert rejected", async () => {

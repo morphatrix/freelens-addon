@@ -1,7 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import { useState } from "react";
 import { DESTRUCTIVE_ACTIONS } from "../../common/types";
-import { actionsFor } from "../../common/validate";
+import { availableActions } from "../../common/validate";
 import { actionLabel, errorMessage, formatBytes, formatPercent, formatUptime, stateColor, stateLabel } from "../format";
 import { confirmAction } from "./confirm";
 
@@ -15,21 +15,6 @@ export interface ResourceDetailsProps {
   onAction: (r: PveResource, act: GuestAction) => Promise<string>;
   onTask: (upid: string, node: string) => void;
   onClose: () => void;
-}
-
-/** Actions offered for a guest in the given state; none for nodes, storages and templates. */
-export function availableActions(r: PveResource): GuestAction[] {
-  if ((r.type !== "qemu" && r.type !== "lxc") || r.template || r.vmid === undefined) return [];
-  const allowed = actionsFor(r.type);
-  const wanted: GuestAction[] =
-    r.status === "stopped"
-      ? ["start"]
-      : r.status === "paused" || r.status === "suspended"
-        ? ["resume"]
-        : r.status === "running"
-          ? ["shutdown", "reboot", "suspend", "stop"]
-          : [];
-  return wanted.filter((a) => allowed.includes(a));
 }
 
 export function ResourceDetails({ resource, onAction, onTask, onClose }: ResourceDetailsProps) {

@@ -153,6 +153,24 @@ describe("HostWatcher", () => {
     w.stop();
   });
 
+  it("a rerun requested during a poll is not dropped by a reconfiguration", async () => {
+    const m = manual();
+    const hosts = [host("a")];
+    const { w } = setup(hosts, { a: m.t });
+    w.start();
+    w.select("a");
+    await flush();
+    expect(m.calls).toHaveLength(1);
+    hosts[0] = { ...host("a"), address: "other.lan" };
+    void w.refresh();
+    await flush();
+    expect(m.calls).toHaveLength(1);
+    m.calls[0]!.reject(new Error("x"));
+    await flush();
+    expect(m.calls).toHaveLength(2);
+    w.stop();
+  });
+
   it("survives a throwing emit", async () => {
     const t = table({
       "/cluster/resources": () => [],

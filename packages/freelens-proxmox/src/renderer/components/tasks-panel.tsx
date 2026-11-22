@@ -3,6 +3,7 @@ import { observer } from "mobx-react";
 import { useEffect, useRef, useState } from "react";
 import { IPC } from "../../common/types";
 import { errorMessage, formatTaskType } from "../format";
+import { readLogPages } from "../task-log";
 
 import type { PveTask, TaskLogLine, TaskStatus } from "../../common/types";
 import type { IpcLike } from "../store";
@@ -41,16 +42,13 @@ export function TaskLog({ ipc, target }: { ipc: IpcLike; target: TaskTarget }) {
       let running = true;
       try {
         const st: TaskStatus = await ipc.invoke(IPC.taskStatus, target.hostId, target.node, target.upid);
-        const more: TaskLogLine[] = await ipc.invoke(
-          IPC.taskLog,
-          target.hostId,
-          target.node,
-          target.upid,
+        const { lines: more, next } = await readLogPages(
+          (start) => ipc.invoke(IPC.taskLog, target.hostId, target.node, target.upid, start),
           received.current,
         );
         if (!live) return;
         if (more.length > 0) {
-          received.current += more.length;
+          received.current = next;
           setLines((cur) => [...cur, ...more]);
         }
         setStatus(st);
@@ -121,7 +119,7 @@ export const TasksPanel = observer(({ ipc, hostId, tasks, active, onOpen }: Task
               <TableCell style={{ flex: 2 }}>{formatTaskType(t.type)}</TableCell>
               <TableCell>{t.id}</TableCell>
               <TableCell>{t.node}</TableCell>
-              <TableCell>{t.status ?? "En cours"}</TableCell>
+              <TableCell>{t.status || "En cours"}</TableCell>
             </TableRow>
           ))}
         </Table>

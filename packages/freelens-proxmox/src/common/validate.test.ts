@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { actionsFor, isGuestAction, isNodeName, isPort, isTokenId, isUpid, isVmid, parseResources } from "./validate";
+import {
+  actionsFor,
+  availableActions,
+  isGuestAction,
+  isNodeName,
+  isPort,
+  isTokenId,
+  isUpid,
+  isVmid,
+  parseResources,
+} from "./validate";
 
 describe("isTokenId", () => {
   it.each(["freelens@pve!app", "root@pam!x-1"])("accepte %s", (s) => expect(isTokenId(s)).toBe(true));
@@ -51,9 +61,22 @@ describe("actions", () => {
     expect(isGuestAction("destroy")).toBe(false);
   });
   it("actionsFor", () => {
-    const all = ["start", "shutdown", "stop", "reboot", "suspend", "resume"];
-    expect(actionsFor("qemu")).toEqual(all);
-    expect(actionsFor("lxc")).toEqual(all);
+    expect(actionsFor("qemu")).toEqual(["start", "shutdown", "stop", "reboot", "suspend", "resume"]);
+    expect(actionsFor("lxc")).toEqual(["start", "shutdown", "stop", "reboot"]);
+  });
+  it("availableActions by state", () => {
+    const g = (type: "qemu" | "lxc", status: string, over = {}) =>
+      ({ id: "x", type, node: "n", name: "g", status, vmid: 100, ...over }) as Parameters<typeof availableActions>[0];
+    expect(availableActions(g("qemu", "stopped"))).toEqual(["start"]);
+    expect(availableActions(g("qemu", "running"))).toEqual(["shutdown", "reboot", "suspend", "stop"]);
+    expect(availableActions(g("lxc", "running"))).toEqual(["shutdown", "reboot", "stop"]);
+    expect(availableActions(g("qemu", "paused"))).toEqual(["resume", "stop"]);
+    for (const s of ["prelaunch", "io-error", "internal-error", "postmigrate"]) {
+      expect(availableActions(g("qemu", s))).toEqual(["stop"]);
+    }
+    expect(availableActions(g("lxc", "unknown"))).toEqual(["stop"]);
+    expect(availableActions(g("qemu", "running", { template: true }))).toEqual([]);
+    expect(availableActions(g("qemu", "running", { type: "node", vmid: undefined }))).toEqual([]);
   });
 });
 

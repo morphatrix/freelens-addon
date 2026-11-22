@@ -125,12 +125,17 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     // The stored secret stays bound to the endpoint and token id it was given for.
     if (existing && !secret && !sameEndpoint(existing, fields)) throw new Error("secret du jeton requis");
     const host: HostConfig = { id: existing?.id ?? newId(), ...fields };
+    let previous: string | undefined;
+    if (secret && existing) previous = await secrets.getTokenSecret(host.id).catch(() => undefined);
     if (secret) await secrets.setTokenSecret(host.id, secret);
     try {
       await registry.save(host);
     } catch (e) {
-      // A new host that was not registered must not leave a secret behind.
-      if (!existing) await secrets.delete(host.id).catch(() => undefined);
+      // A failed save must not leave the new secret behind: restore the old one, or remove it.
+      if (secret) {
+        if (previous !== undefined) await secrets.setTokenSecret(host.id, previous).catch(() => undefined);
+        else await secrets.delete(host.id).catch(() => undefined);
+      }
       throw e;
     }
     invalidate(host.id);
@@ -238,6 +243,8 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
       const e = l as { n?: unknown; t?: unknown } | null;
       if (e && typeof e.n === "number" && typeof e.t === "string") out.push({ n: e.n, t: e.t });
     }
+    // PVE answers an empty log file with a single placeholder line.
+    if (out.length === 1 && out[0]!.n === 1 && out[0]!.t === "no content") return [];
     return out;
   });
 }

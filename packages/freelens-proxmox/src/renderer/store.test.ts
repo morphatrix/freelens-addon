@@ -67,6 +67,13 @@ describe("ProxmoxStore", () => {
     expect(ipc.invokes).toContainEqual([IPC.watchSelect, "a"]);
   });
 
+  it("select asks main to watch once, without an extra refresh", async () => {
+    const { ipc, store } = await setup();
+    ipc.invokes.length = 0;
+    store.select("b");
+    expect(ipc.invokes).toEqual([[IPC.watchSelect, "b"]]);
+  });
+
   it("ignores resources and tasks of a host that is not selected", async () => {
     const { ipc, store } = await setup();
     ipc.emit(IPC.evResources, "a", [res("qemu", "vm", 100)]);

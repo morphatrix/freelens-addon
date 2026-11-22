@@ -110,7 +110,6 @@ export class ProxmoxStore {
         if (this.ipc === ipc && this.selectedHostId === id) this.watchError = errorMessage(e);
       });
     ipc.invoke(IPC.watchSelect, id).catch(failed);
-    if (id !== null) ipc.invoke(IPC.watchRefresh, id).catch(failed);
   }
 
   async refresh(): Promise<void> {

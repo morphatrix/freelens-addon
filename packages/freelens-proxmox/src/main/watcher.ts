@@ -221,7 +221,7 @@ export class HostWatcher {
       rt.inflight = false;
       if (rt.rerun) {
         rt.rerun = false;
-        if (this.current(rt, gen)) void this.poll(rt);
+        if (this.running && this.runtimes.get(id) === rt) void this.poll(rt);
       }
     }
   }
