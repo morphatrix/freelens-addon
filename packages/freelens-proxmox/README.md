@@ -9,6 +9,13 @@ Extension Freelens (API v2, Freelens 2.1.0) pour hotes Proxmox VE.
 - Actions sur VM et CT : demarrer, arreter proprement, redemarrer, suspendre, reprendre, forcer l arret (confirmation demandee).
 - Taches et journal.
 
+## Consoles
+
+- Shell du noeud : bouton « Shell » sur un noeud en ligne, terminal xterm via termproxy. Le login (root@pam ou un autre compte du noeud) se tape dans le terminal.
+- Console graphique des VM et des CT : bouton « Console » sur un invite `running`, ecran noVNC via vncproxy, avec Ctrl+Alt+Suppr et plein ecran. Un onglet par console, ferme avec l onglet.
+- Console serie absente : elle passe par `qm terminal`, qui n a pas d equivalent dans l API REST ; seul le VNC est expose.
+- Le mot de passe RFB a usage unique (VM) ou le ticket (CT) reste en memoire de l onglet, jamais journalise ni persiste. Le secret du jeton ne quitte jamais le processus main.
+
 ## Installation
 
 1. `pnpm install && pnpm build && pnpm pack` produit `freelens-proxmox-0.1.0.tgz`.
@@ -42,7 +49,7 @@ pveum user delete freelens@pve
 
 ## Feuille de route
 
-- 0.2 : consoles
+- 0.2 : consoles (fait)
 - 0.3 : snapshots et sauvegardes
 - 0.4 : creation et edition
 - 0.5 : stockage et reseau
