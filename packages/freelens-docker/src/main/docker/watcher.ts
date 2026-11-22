@@ -5,7 +5,7 @@ import type Docker from "dockerode";
 
 import type { ContainerStats, ContainerSummary, HostConfig, HostId, HostState } from "../../common/types";
 
-export type DockerLike = Pick<Docker, "listContainers" | "getContainer" | "getEvents">;
+export type DockerLike = Pick<Docker, "listContainers" | "getContainer" | "getEvents" | "getExec">;
 
 export interface HostWatcherDeps {
   hosts: () => HostConfig[];
