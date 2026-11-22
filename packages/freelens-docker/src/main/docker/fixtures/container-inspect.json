@@ -1,0 +1,224 @@
+{
+  "Id": "429e24859e02f26d4548d193f5dfe39b17f992087a1dbeba398843af1e9f1232",
+  "Created": "2026-11-07T16:15:02.951644056Z",
+  "Path": "/usr/bin/entrypoint",
+  "Args": ["/bin/s6-svscan", "/etc/s6"],
+  "State": {
+    "Status": "running",
+    "Running": true,
+    "Paused": false,
+    "Restarting": false,
+    "OOMKilled": false,
+    "Dead": false,
+    "Pid": 3217835,
+    "ExitCode": 0,
+    "Error": "",
+    "StartedAt": "2026-11-07T16:15:04.950418683Z",
+    "FinishedAt": "0001-01-01T00:00:00Z"
+  },
+  "Image": "sha256:538658de667c5d098a274f2f63aa6ec891d88f670cdd5282cf27221ba747dda4",
+  "ResolvConfPath": "/var/lib/docker/containers/429e24859e02f26d4548d193f5dfe39b17f992087a1dbeba398843af1e9f1232/resolv.conf",
+  "HostnamePath": "/var/lib/docker/containers/429e24859e02f26d4548d193f5dfe39b17f992087a1dbeba398843af1e9f1232/hostname",
+  "HostsPath": "/var/lib/docker/containers/429e24859e02f26d4548d193f5dfe39b17f992087a1dbeba398843af1e9f1232/hosts",
+  "LogPath": "/var/lib/docker/containers/429e24859e02f26d4548d193f5dfe39b17f992087a1dbeba398843af1e9f1232/429e24859e02f26d4548d193f5dfe39b17f992087a1dbeba398843af1e9f1232-json.log",
+  "Name": "/gitea2",
+  "RestartCount": 0,
+  "Driver": "overlayfs",
+  "Platform": "linux",
+  "MountLabel": "",
+  "ProcessLabel": "",
+  "AppArmorProfile": "",
+  "ExecIDs": null,
+  "HostConfig": {
+    "Binds": [
+      "/mnt/backup/gitea2/data:/data:rw",
+      "/home/morphatrix/eventhorizon_gitea/ca-bundle.crt:/etc/ssl/certs/ca-certificates.crt:ro"
+    ],
+    "ContainerIDFile": "",
+    "LogConfig": {
+      "Type": "json-file",
+      "Config": {}
+    },
+    "NetworkMode": "proxy",
+    "PortBindings": {},
+    "RestartPolicy": {
+      "Name": "unless-stopped",
+      "MaximumRetryCount": 0
+    },
+    "AutoRemove": false,
+    "VolumeDriver": "",
+    "VolumesFrom": null,
+    "ConsoleSize": [0, 0],
+    "CapAdd": null,
+    "CapDrop": null,
+    "CgroupnsMode": "private",
+    "Dns": null,
+    "DnsOptions": null,
+    "DnsSearch": null,
+    "ExtraHosts": ["git.home.lan:10.0.0.112"],
+    "GroupAdd": null,
+    "IpcMode": "private",
+    "Cgroup": "",
+    "Links": null,
+    "OomScoreAdj": 0,
+    "PidMode": "",
+    "Privileged": false,
+    "PublishAllPorts": false,
+    "ReadonlyRootfs": false,
+    "SecurityOpt": null,
+    "UTSMode": "",
+    "UsernsMode": "",
+    "ShmSize": 67108864,
+    "Runtime": "runc",
+    "Isolation": "",
+    "CpuShares": 0,
+    "Memory": 0,
+    "NanoCpus": 0,
+    "CgroupParent": "",
+    "BlkioWeight": 0,
+    "BlkioWeightDevice": null,
+    "BlkioDeviceReadBps": null,
+    "BlkioDeviceWriteBps": null,
+    "BlkioDeviceReadIOps": null,
+    "BlkioDeviceWriteIOps": null,
+    "CpuPeriod": 0,
+    "CpuQuota": 0,
+    "CpuRealtimePeriod": 0,
+    "CpuRealtimeRuntime": 0,
+    "CpusetCpus": "",
+    "CpusetMems": "",
+    "Devices": null,
+    "DeviceCgroupRules": null,
+    "DeviceRequests": null,
+    "MemoryReservation": 0,
+    "MemorySwap": 0,
+    "MemorySwappiness": null,
+    "OomKillDisable": null,
+    "PidsLimit": null,
+    "Ulimits": null,
+    "CpuCount": 0,
+    "CpuPercent": 0,
+    "IOMaximumIOps": 0,
+    "IOMaximumBandwidth": 0,
+    "MaskedPaths": [
+      "/proc/acpi",
+      "/proc/asound",
+      "/proc/interrupts",
+      "/proc/kcore",
+      "/proc/keys",
+      "/proc/latency_stats",
+      "/proc/sched_debug",
+      "/proc/scsi",
+      "/proc/timer_list",
+      "/proc/timer_stats",
+      "/sys/devices/virtual/powercap",
+      "/sys/firmware"
+    ],
+    "ReadonlyPaths": ["/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"]
+  },
+  "Storage": {
+    "RootFS": {
+      "Snapshot": {
+        "Name": "overlayfs"
+      }
+    }
+  },
+  "Mounts": [
+    {
+      "Type": "bind",
+      "Source": "/mnt/backup/gitea2/data",
+      "Destination": "/data",
+      "Mode": "rw",
+      "RW": true,
+      "Propagation": "rprivate"
+    },
+    {
+      "Type": "bind",
+      "Source": "/home/morphatrix/eventhorizon_gitea/ca-bundle.crt",
+      "Destination": "/etc/ssl/certs/ca-certificates.crt",
+      "Mode": "ro",
+      "RW": false,
+      "Propagation": "rprivate"
+    }
+  ],
+  "Config": {
+    "Hostname": "429e24859e02",
+    "Domainname": "",
+    "User": "",
+    "AttachStdin": false,
+    "AttachStdout": true,
+    "AttachStderr": true,
+    "ExposedPorts": {
+      "22/tcp": {},
+      "3000/tcp": {}
+    },
+    "Tty": false,
+    "OpenStdin": false,
+    "StdinOnce": false,
+    "Env": [
+      "GITEA__database__DB_TYPE=redacted",
+      "GITEA__migrations__ALLOW_LOCALNETWORKS=redacted",
+      "GITEA__server__DOMAIN=redacted",
+      "GITEA__mirror__MIN_INTERVAL=redacted",
+      "GITEA__service__DISABLE_REGISTRATION=redacted",
+      "GITEA__server__DISABLE_SSH=redacted",
+      "USER_UID=redacted",
+      "GITEA__mirror__DEFAULT_INTERVAL=redacted",
+      "USER_GID=redacted",
+      "GITEA__server__ROOT_URL=redacted",
+      "GITEA__server__HTTP_PORT=redacted",
+      "GITEA__security__INSTALL_LOCK=redacted",
+      "PATH=redacted",
+      "USER=redacted",
+      "GITEA_CUSTOM=redacted"
+    ],
+    "Cmd": ["/bin/s6-svscan", "/etc/s6"],
+    "Image": "gitea/gitea:1.22",
+    "Volumes": {
+      "/data": {}
+    },
+    "WorkingDir": "/",
+    "Entrypoint": ["/usr/bin/entrypoint"],
+    "Labels": {
+      "com.docker.compose.project": "eventhorizon_gitea",
+      "com.docker.compose.service": "gitea",
+      "maintainer": "maintainers@gitea.io"
+    }
+  },
+  "NetworkSettings": {
+    "SandboxID": "6254a5f175a458bafd392c95e7501703cb884c7091ba20721acee083a30c16bd",
+    "SandboxKey": "/var/run/docker/netns/6254a5f175a4",
+    "Ports": {
+      "22/tcp": null,
+      "3000/tcp": null
+    },
+    "Networks": {
+      "proxy": {
+        "IPAMConfig": null,
+        "Links": null,
+        "Aliases": ["gitea2", "gitea"],
+        "DriverOpts": null,
+        "GwPriority": 0,
+        "NetworkID": "f49b3c4a98b99810488e3baf9fa62f83f55e7cee38dc0b9492fc72a49b4b338a",
+        "EndpointID": "74a2974493814051fd0fbb9ee2deb0cf4abe0c849c79f4fdfea4feed745184d1",
+        "Gateway": "172.18.0.1",
+        "IPAddress": "172.18.0.4",
+        "MacAddress": "5e:8c:d9:97:de:94",
+        "IPPrefixLen": 16,
+        "IPv6Gateway": "",
+        "GlobalIPv6Address": "",
+        "GlobalIPv6PrefixLen": 0,
+        "DNSNames": ["gitea2", "gitea", "429e24859e02"]
+      }
+    }
+  },
+  "ImageManifestDescriptor": {
+    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+    "digest": "sha256:3bd1b3c3fde8f1564d5ad27dec30f045931c55cc3b3d3f3ab06f7aa3e937aa43",
+    "size": 1624,
+    "platform": {
+      "architecture": "arm64",
+      "os": "linux"
+    }
+  }
+}

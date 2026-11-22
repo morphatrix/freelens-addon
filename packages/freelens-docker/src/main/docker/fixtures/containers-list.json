@@ -1,0 +1,223 @@
+[
+  {
+    "Id": "429e24859e02f26d4548d193f5dfe39b17f992087a1dbeba398843af1e9f1232",
+    "Names": ["/gitea2"],
+    "Image": "gitea/gitea:1.22",
+    "ImageID": "sha256:538658de667c5d098a274f2f63aa6ec891d88f670cdd5282cf27221ba747dda4",
+    "Command": "/usr/bin/entrypoint /bin/s6-svscan /etc/s6",
+    "Created": 1794068102,
+    "Ports": [
+      {
+        "IP": "",
+        "PrivatePort": 3000,
+        "Type": "tcp"
+      },
+      {
+        "IP": "",
+        "PrivatePort": 22,
+        "Type": "tcp"
+      }
+    ],
+    "Labels": {
+      "com.docker.compose.project": "eventhorizon_gitea",
+      "com.docker.compose.service": "gitea",
+      "maintainer": "maintainers@gitea.io"
+    },
+    "State": "running",
+    "Status": "Up 2 weeks",
+    "HostConfig": {
+      "NetworkMode": "proxy"
+    },
+    "Health": {
+      "Status": "none",
+      "FailingStreak": 0
+    },
+    "NetworkSettings": {
+      "Networks": {
+        "proxy": {
+          "IPAMConfig": null,
+          "Links": null,
+          "Aliases": null,
+          "DriverOpts": null,
+          "GwPriority": 0,
+          "NetworkID": "f49b3c4a98b99810488e3baf9fa62f83f55e7cee38dc0b9492fc72a49b4b338a",
+          "EndpointID": "74a2974493814051fd0fbb9ee2deb0cf4abe0c849c79f4fdfea4feed745184d1",
+          "Gateway": "172.18.0.1",
+          "IPAddress": "172.18.0.4",
+          "MacAddress": "5e:8c:d9:97:de:94",
+          "IPPrefixLen": 16,
+          "IPv6Gateway": "",
+          "GlobalIPv6Address": "",
+          "GlobalIPv6PrefixLen": 0,
+          "DNSNames": null
+        }
+      }
+    },
+    "Mounts": [
+      {
+        "Type": "bind",
+        "Source": "/home/morphatrix/eventhorizon_gitea/ca-bundle.crt",
+        "Destination": "/etc/ssl/certs/ca-certificates.crt",
+        "Mode": "ro",
+        "RW": false,
+        "Propagation": "rprivate"
+      },
+      {
+        "Type": "bind",
+        "Source": "/mnt/backup/gitea2/data",
+        "Destination": "/data",
+        "Mode": "rw",
+        "RW": true,
+        "Propagation": "rprivate"
+      }
+    ]
+  },
+  {
+    "Id": "bd265a93b3bcca7db0f9bfc6f3dd2afc79131cd47020f6734e07520f3ce53528",
+    "Names": ["/technitium3"],
+    "Image": "technitium/dns-server:15.6.2",
+    "ImageID": "sha256:eb48ac5c135f4ab936b536f74f853d53e15ab39ef37fdbc9598a089b90d9f245",
+    "Command": "/usr/bin/dotnet /opt/technitium/dns/DnsServerApp.dll /etc/dns",
+    "Created": 1792844101,
+    "Ports": [],
+    "Labels": {
+      "com.docker.compose.project": "eventhorizon_technitium",
+      "com.docker.compose.service": "technitium"
+    },
+    "State": "running",
+    "Status": "Up 4 weeks",
+    "HostConfig": {
+      "NetworkMode": "host"
+    },
+    "Health": {
+      "Status": "none",
+      "FailingStreak": 0
+    },
+    "NetworkSettings": {
+      "Networks": {
+        "host": {
+          "IPAMConfig": null,
+          "Links": null,
+          "Aliases": null,
+          "DriverOpts": null,
+          "GwPriority": 0,
+          "NetworkID": "2efb5062daa57efc8f83341b8143cae720b2e3b8d57f42af51e50632d311d11c",
+          "EndpointID": "f1e5afd4d73aa6aaec71468f828d788a333c6bb6a54ab2372b09175e10f330b0",
+          "Gateway": "",
+          "IPAddress": "",
+          "MacAddress": "",
+          "IPPrefixLen": 0,
+          "IPv6Gateway": "",
+          "GlobalIPv6Address": "",
+          "GlobalIPv6PrefixLen": 0,
+          "DNSNames": null
+        }
+      }
+    },
+    "Mounts": [
+      {
+        "Type": "bind",
+        "Source": "/home/morphatrix/eventhorizon_technitium/secrets/admin_password",
+        "Destination": "/run/secrets/admin_password",
+        "Mode": "ro",
+        "RW": false,
+        "Propagation": "rprivate"
+      },
+      {
+        "Type": "bind",
+        "Source": "/home/morphatrix/eventhorizon_technitium/config",
+        "Destination": "/etc/dns",
+        "Mode": "rw",
+        "RW": true,
+        "Propagation": "rprivate"
+      }
+    ]
+  },
+  {
+    "Id": "74cb5a4f486bf148958bcd69746bb6d3437fc835bc9000030d5b2790506736b9",
+    "Names": ["/edge-nginx"],
+    "Image": "nginx:1.27-alpine",
+    "ImageID": "sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10",
+    "Command": "/docker-entrypoint.sh nginx -g 'daemon off;'",
+    "Created": 1782671651,
+    "Ports": [
+      {
+        "IP": "0.0.0.0",
+        "PrivatePort": 443,
+        "PublicPort": 443,
+        "Type": "tcp"
+      },
+      {
+        "IP": "::",
+        "PrivatePort": 443,
+        "PublicPort": 443,
+        "Type": "tcp"
+      },
+      {
+        "IP": "0.0.0.0",
+        "PrivatePort": 80,
+        "PublicPort": 80,
+        "Type": "tcp"
+      },
+      {
+        "IP": "::",
+        "PrivatePort": 80,
+        "PublicPort": 80,
+        "Type": "tcp"
+      }
+    ],
+    "Labels": {
+      "com.docker.compose.project": "eventhorizon_nginx",
+      "com.docker.compose.service": "nginx",
+      "maintainer": "NGINX Docker Maintainers <docker-maint@nginx.com>"
+    },
+    "State": "running",
+    "Status": "Up 2 months",
+    "HostConfig": {
+      "NetworkMode": "proxy"
+    },
+    "Health": {
+      "Status": "none",
+      "FailingStreak": 0
+    },
+    "NetworkSettings": {
+      "Networks": {
+        "proxy": {
+          "IPAMConfig": null,
+          "Links": null,
+          "Aliases": null,
+          "DriverOpts": null,
+          "GwPriority": 0,
+          "NetworkID": "f49b3c4a98b99810488e3baf9fa62f83f55e7cee38dc0b9492fc72a49b4b338a",
+          "EndpointID": "e2dc175322d4356ab2ac64acb566ff8fdb8910faecd85e3cabd1a30602f1ec79",
+          "Gateway": "172.18.0.1",
+          "IPAddress": "172.18.0.3",
+          "MacAddress": "be:cf:66:9e:1c:dc",
+          "IPPrefixLen": 16,
+          "IPv6Gateway": "",
+          "GlobalIPv6Address": "",
+          "GlobalIPv6PrefixLen": 0,
+          "DNSNames": null
+        }
+      }
+    },
+    "Mounts": [
+      {
+        "Type": "bind",
+        "Source": "/home/morphatrix/eventhorizon_nginx/certs",
+        "Destination": "/etc/nginx/certs",
+        "Mode": "ro",
+        "RW": false,
+        "Propagation": "rprivate"
+      },
+      {
+        "Type": "bind",
+        "Source": "/home/morphatrix/eventhorizon_nginx/conf.d",
+        "Destination": "/etc/nginx/conf.d",
+        "Mode": "ro",
+        "RW": false,
+        "Propagation": "rprivate"
+      }
+    ]
+  }
+]

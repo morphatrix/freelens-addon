@@ -1,0 +1,114 @@
+{
+  "id": "429e24859e02f26d4548d193f5dfe39b17f992087a1dbeba398843af1e9f1232",
+  "name": "/gitea2",
+  "os_type": "linux",
+  "read": "2026-11-22T09:43:54.00161953Z",
+  "cpu_stats": {
+    "cpu_usage": {
+      "total_usage": 2498079212000,
+      "usage_in_kernelmode": 562482393000,
+      "usage_in_usermode": 1935596818000
+    },
+    "system_cpu_usage": 29187710150000000,
+    "online_cpus": 4,
+    "throttling_data": {
+      "periods": 0,
+      "throttled_periods": 0,
+      "throttled_time": 0
+    }
+  },
+  "memory_stats": {
+    "usage": 187695104,
+    "max_usage": 201326592,
+    "limit": 3977183232,
+    "stats": {
+      "active_anon": 98304000,
+      "active_file": 20971520,
+      "anon": 98304000,
+      "file": 41943040,
+      "inactive_anon": 0,
+      "inactive_file": 25165824,
+      "slab": 6291456
+    }
+  },
+  "networks": {
+    "eth0": {
+      "rx_bytes": 88156582,
+      "rx_packets": 345844,
+      "rx_errors": 0,
+      "rx_dropped": 0,
+      "tx_bytes": 90704010,
+      "tx_packets": 374003,
+      "tx_errors": 0,
+      "tx_dropped": 0
+    }
+  },
+  "pids_stats": {
+    "current": 19,
+    "limit": 9583
+  },
+  "blkio_stats": {
+    "io_service_bytes_recursive": [
+      {
+        "major": 259,
+        "minor": 0,
+        "op": "read",
+        "value": 13795328
+      },
+      {
+        "major": 259,
+        "minor": 0,
+        "op": "write",
+        "value": 0
+      },
+      {
+        "major": 253,
+        "minor": 0,
+        "op": "read",
+        "value": 13795328
+      },
+      {
+        "major": 253,
+        "minor": 0,
+        "op": "write",
+        "value": 0
+      },
+      {
+        "major": 179,
+        "minor": 0,
+        "op": "read",
+        "value": 126021632
+      },
+      {
+        "major": 179,
+        "minor": 0,
+        "op": "write",
+        "value": 0
+      }
+    ],
+    "io_serviced_recursive": null,
+    "io_queue_recursive": null,
+    "io_service_time_recursive": null,
+    "io_wait_time_recursive": null,
+    "io_merged_recursive": null,
+    "io_time_recursive": null,
+    "sectors_recursive": null
+  },
+  "num_procs": 0,
+  "storage_stats": {},
+  "preread": "2026-11-22T09:43:53.000568883Z",
+  "precpu_stats": {
+    "cpu_usage": {
+      "total_usage": 2498078785000,
+      "usage_in_kernelmode": 562482297000,
+      "usage_in_usermode": 1935596487000
+    },
+    "system_cpu_usage": 29187706140000000,
+    "online_cpus": 4,
+    "throttling_data": {
+      "periods": 0,
+      "throttled_periods": 0,
+      "throttled_time": 0
+    }
+  }
+}
