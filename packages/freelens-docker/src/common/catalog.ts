@@ -5,7 +5,10 @@ export const DOCKER_CATALOG_VERSION = "v1alpha1";
 export const DOCKER_ENTITY_KIND = "DockerWorkspace";
 export const DOCKER_ENTITY_UID = "freelens-docker-workspace";
 export const DOCKER_PAGE_ID = "docker";
-export const DOCKER_ICON = "deployed_code";
+/** A ligature of the "Material Icons" font Freelens ships (Material Symbols names render empty). */
+export const DOCKER_ICON = "inventory_2";
+/** Hotbar tile background of the entity, Docker blue. */
+const DOCKER_ICON_BACKGROUND = "#1d63ed";
 
 type PageOpener = (pageId: string) => void;
 
@@ -35,7 +38,7 @@ export function dockerEntity(): DockerEntity {
   return new DockerEntity({
     metadata: { uid: DOCKER_ENTITY_UID, name: "Docker", source: "freelens-docker", labels: {} },
     status: { phase: "available" },
-    spec: { icon: { material: DOCKER_ICON } },
+    spec: { icon: { material: DOCKER_ICON, background: DOCKER_ICON_BACKGROUND } },
   });
 }
 
