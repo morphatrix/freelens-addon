@@ -8,6 +8,7 @@ import { HostList } from "../components/host-list";
 import { ResourceDetails } from "../components/resource-details";
 import { ResourceTable } from "../components/resource-table";
 import { TasksPanel } from "../components/tasks-panel";
+import { VncView } from "../components/vnc-view";
 import { errorMessage } from "../format";
 import { ProxmoxStore } from "../store";
 
@@ -69,6 +70,19 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
       cur.some((t) => t.key === key)
         ? cur
         : [...cur, { key, hostId: host.id, node: r.node, title: `Shell ${r.node} (${host.name})`, kind: "term" }],
+    );
+    setActiveTab(key);
+  };
+
+  const openConsole = (r: PveResource) => {
+    if (!host || (r.type !== "qemu" && r.type !== "lxc") || r.vmid === undefined) return;
+    const vmid = r.vmid;
+    const vmKind = r.type;
+    const key = `vnc:${host.id}:${r.node}:${vmKind}:${vmid}`;
+    setTabs((cur) =>
+      cur.some((t) => t.key === key)
+        ? cur
+        : [...cur, { key, hostId: host.id, node: r.node, title: `${r.name} (${vmid})`, kind: "vnc", vmKind, vmid }],
     );
     setActiveTab(key);
   };
@@ -164,13 +178,21 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
           )}
         </div>
         {host && <TasksPanel ipc={ipc} hostId={host.id} tasks={store.tasks} active={task} onOpen={setTask} />}
-        <ConsolePanel ipc={ipc} tabs={tabs} activeKey={current} onSelect={setActiveTab} onClose={closeTab} />
+        <ConsolePanel
+          ipc={ipc}
+          tabs={tabs}
+          activeKey={current}
+          onSelect={setActiveTab}
+          onClose={closeTab}
+          renderVnc={(t, active) => <VncView ipc={ipc} tab={t} active={active} />}
+        />
       </div>
       <ResourceDetails
         resource={store.selectedResource}
         onAction={(r, act) => store.guestAction(r, act)}
         onTask={(upid, node) => host && setTask({ hostId: host.id, node, upid })}
         onShell={openShell}
+        onConsole={openConsole}
         onClose={() => store.selectResource(null)}
       />
       {hostFormDialog}

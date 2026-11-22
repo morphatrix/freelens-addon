@@ -15,10 +15,11 @@ export interface ResourceDetailsProps {
   onAction: (r: PveResource, act: GuestAction) => Promise<string>;
   onTask: (upid: string, node: string) => void;
   onShell: (r: PveResource) => void;
+  onConsole: (r: PveResource) => void;
   onClose: () => void;
 }
 
-export function ResourceDetails({ resource, onAction, onTask, onShell, onClose }: ResourceDetailsProps) {
+export function ResourceDetails({ resource, onAction, onTask, onShell, onConsole, onClose }: ResourceDetailsProps) {
   const [busy, setBusy] = useState(false);
 
   const run = async (r: PveResource, act: GuestAction) => {
@@ -83,6 +84,9 @@ export function ResourceDetails({ resource, onAction, onTask, onShell, onClose }
             ))}
             {r.type === "node" && r.status === "online" && (
               <Button label="Shell" disabled={busy} onClick={() => onShell(r)} />
+            )}
+            {(r.type === "qemu" || r.type === "lxc") && r.status === "running" && (
+              <Button label="Console" disabled={busy} onClick={() => onConsole(r)} />
             )}
           </div>
         </div>
