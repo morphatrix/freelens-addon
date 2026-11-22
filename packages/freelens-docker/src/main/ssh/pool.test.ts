@@ -26,7 +26,10 @@ class FakeClient extends EventEmitter implements SshClientLike {
   ended = false;
   config?: ConnectConfig;
 
-  constructor(private readonly presentedKey: Buffer) {
+  constructor(
+    private readonly presentedKey: Buffer,
+    private readonly closeFirst = false,
+  ) {
     super();
   }
 
@@ -35,7 +38,10 @@ class FakeClient extends EventEmitter implements SshClientLike {
     setImmediate(() => {
       const verify = config.hostVerifier as (key: Buffer) => boolean;
       if (verify(this.presentedKey)) this.emit("ready");
-      else this.emit("error", new Error("Host denied (verification failed)"));
+      else if (this.closeFirst) {
+        this.emit("close");
+        this.emit("error", new Error("Host denied (verification failed)"));
+      } else this.emit("error", new Error("Host denied (verification failed)"));
     });
     return this;
   }
@@ -53,11 +59,11 @@ class FakeClient extends EventEmitter implements SshClientLike {
   }
 }
 
-function setup(presentedKey = SERVER_KEY) {
+function setup(presentedKey = SERVER_KEY, closeFirst = false) {
   const clients: FakeClient[] = [];
   const pool = new SshPool({
     connect: () => {
-      const c = new FakeClient(presentedKey);
+      const c = new FakeClient(presentedKey, closeFirst);
       clients.push(c);
       return c;
     },
@@ -111,6 +117,12 @@ describe("SshPool", () => {
     );
     expect(clients[0].execCalls).toBe(0);
     expect(pool.channelCount("h1")).toBe(0);
+  });
+
+  it("rejects changed host key even when close comes before error", async () => {
+    const { pool } = setup(Buffer.from("attacker-key"), true);
+    const err = await pool.openChannel(host, "PEM").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HostKeyMismatchError);
   });
 
   it("dispose closes all connections", async () => {

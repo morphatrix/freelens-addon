@@ -158,19 +158,20 @@ export class SshPool {
       return presented === host.hostKeyFingerprint;
     };
     const conn: Connection = { client, ready: Promise.resolve(), channels: 0, closed: false };
+    // ssh2 may emit close before error: either way a refused host key is reported as such.
+    const mismatch = () =>
+      presented !== undefined && presented !== host.hostKeyFingerprint
+        ? new HostKeyMismatchError(host.hostKeyFingerprint, presented)
+        : undefined;
     conn.ready = new Promise<void>((resolve, reject) => {
       client.on("ready", () => resolve());
       client.on("error", (err: Error) => {
         this.forget(host.id, conn);
-        if (presented !== undefined && presented !== host.hostKeyFingerprint) {
-          reject(new HostKeyMismatchError(host.hostKeyFingerprint, presented));
-        } else {
-          reject(err);
-        }
+        reject(mismatch() ?? err);
       });
       client.on("close", () => {
         this.forget(host.id, conn);
-        reject(new Error(`ssh connection to ${host.address}:${host.port} closed`));
+        reject(mismatch() ?? new Error(`ssh connection to ${host.address}:${host.port} closed`));
       });
     });
     // Rejections are delivered through openChannel; avoid an unhandled rejection
