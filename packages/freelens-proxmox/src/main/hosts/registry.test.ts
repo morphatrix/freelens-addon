@@ -1,0 +1,86 @@
+import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { HostRegistry } from "./registry";
+
+import type { HostConfig } from "../../common/types";
+
+const FP = `${Array.from({ length: 32 }, () => "AB").join(":")}`;
+
+const host = (over: Partial<HostConfig> = {}): HostConfig => ({
+  id: "pve1",
+  name: "PVE 1",
+  address: "10.0.0.20",
+  port: 8006,
+  tokenId: "root@pam!freelens",
+  ...over,
+});
+
+let dir: string;
+let file: string;
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "pve-registry-"));
+  file = join(dir, "hosts.json");
+});
+
+describe("HostRegistry", () => {
+  it("returns an empty list when the file is missing", async () => {
+    const reg = new HostRegistry(file, () => undefined);
+    await reg.load();
+    expect(reg.list()).toEqual([]);
+  });
+
+  it("roundtrips save and load, with a fingerprint", async () => {
+    const reg = new HostRegistry(file, () => undefined);
+    await reg.save(host({ tlsFingerprint: FP }));
+    const reg2 = new HostRegistry(file, () => undefined);
+    await reg2.load();
+    expect(reg2.list()).toEqual([host({ tlsFingerprint: FP })]);
+    expect(reg2.get("pve1")?.name).toBe("PVE 1");
+    expect(await readdir(dir)).toEqual(["hosts.json"]);
+  });
+
+  it("replaces a host with the same id and deletes", async () => {
+    const reg = new HostRegistry(file, () => undefined);
+    await reg.save(host());
+    await reg.save(host({ name: "Renamed" }));
+    expect(reg.list()).toHaveLength(1);
+    expect(reg.get("pve1")?.name).toBe("Renamed");
+    await reg.delete("pve1");
+    expect(reg.list()).toEqual([]);
+  });
+
+  it("never writes a stray tokenSecret", async () => {
+    const reg = new HostRegistry(file, () => undefined);
+    await reg.save({ ...host(), tokenSecret: "s3cr3t-value" } as HostConfig);
+    const raw = await readFile(file, "utf8");
+    expect(raw).not.toContain("tokenSecret");
+    expect(raw).not.toContain("s3cr3t-value");
+  });
+
+  it("skips invalid entries with a warning free of field values", async () => {
+    const bad = [
+      host({ id: "badtoken", tokenId: "LEAKY-bad-token" }),
+      host({ id: "badport", port: 70000 }),
+      host({ id: "badfp", tlsFingerprint: "nothex-SECRETISH" }),
+      { ...host({ id: "" }) },
+      { ...host({ id: "noaddr", address: "" }) },
+      host({ id: "ok" }),
+    ];
+    await writeFile(file, JSON.stringify([...bad, null, 42]), "utf8");
+    const warn = vi.fn();
+    const reg = new HostRegistry(file, warn);
+    await reg.load();
+    expect(reg.list().map((h) => h.id)).toEqual(["ok"]);
+    expect(warn).toHaveBeenCalled();
+    const all = warn.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(all).not.toContain("LEAKY");
+    expect(all).not.toContain("SECRETISH");
+  });
+
+  it("rejects a corrupt file", async () => {
+    await writeFile(file, "{not json", "utf8");
+    await expect(new HostRegistry(file, () => undefined).load()).rejects.toThrow("corrupt");
+  });
+});
