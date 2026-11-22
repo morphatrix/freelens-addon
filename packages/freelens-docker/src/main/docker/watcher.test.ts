@@ -19,7 +19,14 @@ function host(id: string): HostConfig {
 }
 
 function info(id: string, state: string) {
-  return { Id: id, Names: [`/${id}`], Image: "img", State: state, Status: state, Ports: [] };
+  return {
+    Id: id,
+    Names: [`/${id}`],
+    Image: "img",
+    State: state,
+    Status: state,
+    Ports: [],
+  };
 }
 
 interface Fake {
@@ -30,7 +37,13 @@ interface Fake {
   streams: PassThrough[];
 }
 
-function fake(opts: { listError?: Error; containers?: ReturnType<typeof info>[]; eventsError?: Error } = {}): Fake {
+function fake(
+  opts: {
+    listError?: Error;
+    containers?: ReturnType<typeof info>[];
+    eventsError?: Error;
+  } = {},
+): Fake {
   const streams: PassThrough[] = [];
   const list = vi.fn(async () => {
     if (opts.listError) throw opts.listError;
@@ -43,7 +56,11 @@ function fake(opts: { listError?: Error; containers?: ReturnType<typeof info>[];
     return s;
   });
   const stats = vi.fn(async () => ({
-    cpu_stats: { cpu_usage: { total_usage: 200 }, system_cpu_usage: 2000, online_cpus: 1 },
+    cpu_stats: {
+      cpu_usage: { total_usage: 200 },
+      system_cpu_usage: 2000,
+      online_cpus: 1,
+    },
     precpu_stats: { cpu_usage: { total_usage: 100 }, system_cpu_usage: 1000 },
     memory_stats: { usage: 1000, limit: 4000, stats: {} },
   }));
@@ -75,14 +92,26 @@ describe("HostWatcher", () => {
 
   it("watcher isolates failing host", async () => {
     const a = fake();
-    const b = fake({ listError: new Error("boom"), eventsError: new Error("boom") });
+    const b = fake({
+      listError: new Error("boom"),
+      eventsError: new Error("boom"),
+    });
     const { w, emit } = setup({ a, b });
     w.start();
     await vi.advanceTimersByTimeAsync(10);
     const states = w.states();
-    expect(states.find((s) => s.hostId === "a")).toMatchObject({ status: "up", running: 1, total: 2 });
-    expect(states.find((s) => s.hostId === "b")).toMatchObject({ status: "down", error: "boom" });
-    const last = emit.mock.calls.filter((c) => c[0] === IPC.evHostsState).at(-1)![1] as HostState[];
+    expect(states.find((s) => s.hostId === "a")).toMatchObject({
+      status: "up",
+      running: 1,
+      total: 2,
+    });
+    expect(states.find((s) => s.hostId === "b")).toMatchObject({
+      status: "down",
+      error: "boom",
+    });
+    const last = emit.mock.calls
+      .filter((c) => c[0] === IPC.evHostsState)
+      .at(-1)![1] as HostState[];
     expect(last).toHaveLength(2);
     expect(emit).toHaveBeenCalledWith(IPC.evContainers, "a", expect.any(Array));
     w.stop();
@@ -94,7 +123,8 @@ describe("HostWatcher", () => {
     w.start();
     await vi.advanceTimersByTimeAsync(10);
     expect(a.list).toHaveBeenCalledTimes(1);
-    const line = (action: string) => JSON.stringify({ Type: "container", Action: action }) + "\n";
+    const line = (action: string) =>
+      JSON.stringify({ Type: "container", Action: action }) + "\n";
     const s = a.streams[0]!;
     s.write(line("start"));
     await vi.advanceTimersByTimeAsync(50);
@@ -109,6 +139,58 @@ describe("HostWatcher", () => {
     w.stop();
   });
 
+  it("split event object triggers exactly one refresh", async () => {
+    const a = fake();
+    const { w } = setup({ a });
+    w.start();
+    await vi.advanceTimersByTimeAsync(10);
+    const whole = JSON.stringify({ Type: "container", Action: "die" }) + "\n";
+    a.streams[0]!.write(whole.slice(0, 12));
+    await vi.advanceTimersByTimeAsync(700);
+    expect(a.list).toHaveBeenCalledTimes(1);
+    a.streams[0]!.write(whole.slice(12));
+    await vi.advanceTimersByTimeAsync(700);
+    expect(a.list).toHaveBeenCalledTimes(2);
+    w.stop();
+  });
+
+  it("hanging host does not delay other host state emit", async () => {
+    const a = fake();
+    const b = fake();
+    b.list.mockImplementation(() => new Promise(() => {}));
+    const { w, emit } = setup({ a, b });
+    w.start();
+    await vi.advanceTimersByTimeAsync(10);
+    const last = emit.mock.calls
+      .filter((c) => c[0] === IPC.evHostsState)
+      .at(-1)![1] as HostState[];
+    expect(last.find((x) => x.hostId === "a")?.status).toBe("up");
+    expect(last.find((x) => x.hostId === "b")?.status).toBe("connecting");
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(w.states().find((x) => x.hostId === "b")).toMatchObject({
+      status: "down",
+      error: expect.stringContaining("Timeout"),
+    });
+    w.stop();
+  });
+
+  it("select switch while stats hangs still polls new host", async () => {
+    const a = fake();
+    const b = fake();
+    a.stats.mockImplementation(() => new Promise(() => {}));
+    const { w, emit } = setup({ a, b });
+    w.start();
+    await vi.advanceTimersByTimeAsync(10);
+    w.select("a");
+    await vi.advanceTimersByTimeAsync(10);
+    w.select("b");
+    await vi.advanceTimersByTimeAsync(10);
+    const calls = emit.mock.calls.filter((c) => c[0] === IPC.evStats);
+    expect(calls.some((c) => c[1] === "b")).toBe(true);
+    expect(calls.some((c) => c[1] === "a")).toBe(false);
+    w.stop();
+  });
+
   it("stats only for selected host", async () => {
     const a = fake();
     const b = fake();
@@ -117,7 +199,8 @@ describe("HostWatcher", () => {
     await vi.advanceTimersByTimeAsync(10);
     w.select("a");
     await vi.advanceTimersByTimeAsync(10);
-    const statsCalls = () => emit.mock.calls.filter((c) => c[0] === IPC.evStats);
+    const statsCalls = () =>
+      emit.mock.calls.filter((c) => c[0] === IPC.evStats);
     expect(statsCalls().length).toBeGreaterThan(0);
     expect(statsCalls().every((c) => c[1] === "a")).toBe(true);
     const payload = statsCalls()[0]![2] as ContainerStats[];
@@ -172,7 +255,9 @@ describe("HostWatcher", () => {
     w.start();
     await vi.advanceTimersByTimeAsync(10);
     w.select("a");
-    a.streams[0]!.write(JSON.stringify({ Type: "container", Action: "start" }) + "\n");
+    a.streams[0]!.write(
+      JSON.stringify({ Type: "container", Action: "start" }) + "\n",
+    );
     await vi.advanceTimersByTimeAsync(10);
     w.stop();
     expect(a.streams[0]!.destroyed).toBe(true);

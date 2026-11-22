@@ -3,9 +3,18 @@ import { toStats, toSummary } from "./mapping";
 
 import type Docker from "dockerode";
 
-import type { ContainerStats, ContainerSummary, HostConfig, HostId, HostState } from "../../common/types";
+import type {
+  ContainerStats,
+  ContainerSummary,
+  HostConfig,
+  HostId,
+  HostState,
+} from "../../common/types";
 
-export type DockerLike = Pick<Docker, "listContainers" | "getContainer" | "getEvents" | "getExec">;
+export type DockerLike = Pick<
+  Docker,
+  "listContainers" | "getContainer" | "getEvents" | "getExec"
+>;
 
 export interface HostWatcherDeps {
   hosts: () => HostConfig[];
@@ -16,9 +25,18 @@ export interface HostWatcherDeps {
 }
 
 const DEBOUNCE_MS = 500;
+const CALL_TIMEOUT_MS = 15000;
 const BACKOFF_START_MS = 1000;
 const BACKOFF_MAX_MS = 60000;
-const WATCHED_ACTIONS = new Set(["start", "stop", "die", "destroy", "create", "rename", "health_status"]);
+const WATCHED_ACTIONS = new Set([
+  "start",
+  "stop",
+  "die",
+  "destroy",
+  "create",
+  "rename",
+  "health_status",
+]);
 
 interface Runtime {
   host: HostConfig;
@@ -29,6 +47,7 @@ interface Runtime {
   reconnect?: ReturnType<typeof setTimeout>;
   backoff: number;
   generation: number;
+  inflight?: Promise<void>;
 }
 
 function messageOf(e: unknown): string {
@@ -39,7 +58,8 @@ export class HostWatcher {
   private readonly runtimes = new Map<HostId, Runtime>();
   private listTimer?: ReturnType<typeof setInterval>;
   private statsTimer?: ReturnType<typeof setInterval>;
-  private statsBusy = false;
+  private readonly statsBusy = new Set<HostId>();
+  private readonly timeouts = new Set<ReturnType<typeof setTimeout>>();
   private selected: HostId | null = null;
   private running = false;
 
@@ -73,9 +93,44 @@ export class HostWatcher {
   async refresh(hostId?: HostId): Promise<void> {
     if (!this.running) return;
     this.sync();
-    const targets = [...this.runtimes.values()].filter((r) => hostId === undefined || r.host.id === hostId);
-    await Promise.allSettled(targets.map((r) => this.listHost(r)));
-    this.emitStates();
+    const targets = [...this.runtimes.values()].filter(
+      (r) => hostId === undefined || r.host.id === hostId,
+    );
+    await Promise.allSettled(targets.map((r) => this.refreshHost(r)));
+  }
+
+  private refreshHost(r: Runtime): Promise<void> {
+    if (r.inflight) return r.inflight;
+    const p = this.listHost(r).finally(() => {
+      if (r.inflight === p) r.inflight = undefined;
+      this.emitStates();
+    });
+    r.inflight = p;
+    return p;
+  }
+
+  private withTimeout<T>(p: Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const t = setTimeout(() => {
+        this.timeouts.delete(t);
+        reject(new Error(`Timeout after ${CALL_TIMEOUT_MS / 1000}s`));
+      }, CALL_TIMEOUT_MS);
+      this.timeouts.add(t);
+      const done = () => {
+        clearTimeout(t);
+        this.timeouts.delete(t);
+      };
+      p.then(
+        (v) => {
+          done();
+          resolve(v);
+        },
+        (e: unknown) => {
+          done();
+          reject(e instanceof Error ? e : new Error(String(e)));
+        },
+      );
+    });
   }
 
   stop(): void {
@@ -84,6 +139,9 @@ export class HostWatcher {
     if (this.statsTimer) clearInterval(this.statsTimer);
     this.listTimer = undefined;
     this.statsTimer = undefined;
+    for (const t of this.timeouts) clearTimeout(t);
+    this.timeouts.clear();
+    this.statsBusy.clear();
     for (const r of this.runtimes.values()) this.dispose(r);
     this.runtimes.clear();
   }
@@ -139,8 +197,11 @@ export class HostWatcher {
   private async listHost(r: Runtime): Promise<void> {
     const gen = r.generation;
     try {
-      const docker = await this.deps.docker(r.host);
-      const list = await docker.listContainers({ all: true });
+      const list = await this.withTimeout(
+        this.deps
+          .docker(r.host)
+          .then((docker) => docker.listContainers({ all: true })),
+      );
       if (!this.alive(r) || gen !== r.generation) return;
       r.containers = list.map(toSummary);
       r.state = {
@@ -152,7 +213,13 @@ export class HostWatcher {
       this.deps.emit(IPC.evContainers, r.host.id, r.containers);
     } catch (e) {
       if (!this.alive(r) || gen !== r.generation) return;
-      r.state = { hostId: r.host.id, status: "down", error: messageOf(e), running: 0, total: 0 };
+      r.state = {
+        hostId: r.host.id,
+        status: "down",
+        error: messageOf(e),
+        running: 0,
+        total: 0,
+      };
     }
   }
 
@@ -160,7 +227,9 @@ export class HostWatcher {
     const gen = r.generation;
     try {
       const docker = await this.deps.docker(r.host);
-      const stream = await docker.getEvents({ filters: JSON.stringify({ type: ["container"] }) });
+      const stream = await docker.getEvents({
+        filters: JSON.stringify({ type: ["container"] }),
+      });
       if (!this.alive(r) || gen !== r.generation) {
         (stream as { destroy?: () => void }).destroy?.();
         return;
@@ -173,7 +242,10 @@ export class HostWatcher {
         if (ended || gen !== r.generation) return;
         ended = true;
         r.stream = undefined;
-        this.markDown(r, e === undefined ? "Docker event stream closed" : messageOf(e));
+        this.markDown(
+          r,
+          e === undefined ? "Docker event stream closed" : messageOf(e),
+        );
         this.scheduleReconnect(r);
       };
       stream.on("data", (chunk: Buffer | string) => {
@@ -197,7 +269,13 @@ export class HostWatcher {
 
   private markDown(r: Runtime, error: string): void {
     if (!this.alive(r)) return;
-    r.state = { hostId: r.host.id, status: "down", error, running: 0, total: 0 };
+    r.state = {
+      hostId: r.host.id,
+      status: "down",
+      error,
+      running: 0,
+      total: 0,
+    };
     this.emitStates();
   }
 
@@ -230,23 +308,37 @@ export class HostWatcher {
 
   private async pollStats(): Promise<void> {
     const hostId = this.selected;
-    if (!this.running || hostId === null || this.statsBusy) return;
+    if (!this.running || hostId === null || this.statsBusy.has(hostId)) return;
     const r = this.runtimes.get(hostId);
     if (!r || r.state.status !== "up") return;
-    this.statsBusy = true;
+    this.statsBusy.add(hostId);
     try {
-      const docker = await this.deps.docker(r.host);
-      const ids = r.containers.filter((c) => c.state === "running").map((c) => c.id);
-      const results = await Promise.allSettled(
-        ids.map(async (id) => toStats(id, await docker.getContainer(id).stats({ stream: false }))),
+      const ids = r.containers
+        .filter((c) => c.state === "running")
+        .map((c) => c.id);
+      const results = await this.withTimeout(
+        this.deps
+          .docker(r.host)
+          .then((docker) =>
+            Promise.allSettled(
+              ids.map(async (id) =>
+                toStats(
+                  id,
+                  await docker.getContainer(id).stats({ stream: false }),
+                ),
+              ),
+            ),
+          ),
       );
       if (!this.running || this.selected !== hostId) return;
-      const out = results.flatMap((x) => (x.status === "fulfilled" ? [x.value] : [])) as ContainerStats[];
+      const out = results.flatMap((x) =>
+        x.status === "fulfilled" ? [x.value] : [],
+      ) as ContainerStats[];
       this.deps.emit(IPC.evStats, hostId, out);
     } catch {
       // Host errors surface through the list and event paths.
     } finally {
-      this.statsBusy = false;
+      this.statsBusy.delete(hostId);
     }
   }
 }
