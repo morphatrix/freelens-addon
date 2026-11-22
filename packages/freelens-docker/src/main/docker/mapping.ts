@@ -55,21 +55,26 @@ function detailStatus(state: Docker.ContainerInspectInfo["State"]): string {
   return state.Status === "exited" ? `exited (${state.ExitCode})` : state.Status;
 }
 
+type Bindings = { [spec: string]: { HostIp?: string; HostPort?: string }[] | null };
+
+/**
+ * The live bindings of a running container; a stopped one has none
+ * (`NetworkSettings.Ports` is empty), so its configured `HostConfig.PortBindings` are read.
+ */
 function detailPorts(i: Docker.ContainerInspectInfo): PortMapping[] {
+  const live = (i.NetworkSettings?.Ports ?? {}) as Bindings;
+  const source = Object.keys(live).length > 0 ? live : ((i.HostConfig?.PortBindings ?? {}) as Bindings);
   const ports: Docker.Port[] = [];
-  for (const [spec, bindings] of Object.entries(i.NetworkSettings?.Ports ?? {})) {
+  for (const [spec, bindings] of Object.entries(source)) {
     const [port, type = "tcp"] = spec.split("/");
     if (!bindings || bindings.length === 0) {
       ports.push({ PrivatePort: Number(port), Type: type } as Docker.Port);
       continue;
     }
     for (const b of bindings) {
-      ports.push({
-        IP: b.HostIp,
-        PrivatePort: Number(port),
-        PublicPort: Number(b.HostPort),
-        Type: type,
-      } as Docker.Port);
+      // An empty HostPort is a binding Docker has not chosen a port for yet.
+      const hostPort = b.HostPort ? Number(b.HostPort) : undefined;
+      ports.push({ IP: b.HostIp, PrivatePort: Number(port), PublicPort: hostPort, Type: type } as Docker.Port);
     }
   }
   return mapPorts(ports);

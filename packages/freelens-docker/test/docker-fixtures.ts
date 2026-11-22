@@ -22,3 +22,14 @@ export const hostModeInspect: Docker.ContainerInspectInfo = {
     Networks: { host: { ...inspectFixture.NetworkSettings.Networks.proxy!, Aliases: null } as never },
   },
 };
+
+/** gitea2 stopped: Docker empties NetworkSettings.Ports, the bindings stay in HostConfig.PortBindings. */
+export const stoppedInspect: Docker.ContainerInspectInfo = {
+  ...inspectFixture,
+  State: { ...inspectFixture.State, Status: "exited", Running: false, ExitCode: 0 },
+  HostConfig: {
+    ...inspectFixture.HostConfig,
+    PortBindings: { "3000/tcp": [{ HostIp: "", HostPort: "3001" }], "22/tcp": [{ HostIp: "127.0.0.1", HostPort: "" }] },
+  },
+  NetworkSettings: { ...inspectFixture.NetworkSettings, Ports: {} },
+};

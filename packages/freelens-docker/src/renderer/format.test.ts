@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { stoppedInspect } from "../../test/docker-fixtures";
+import { toDetail } from "../main/docker/mapping";
 import { errorMessage, formatMemory, formatPorts, portRows, portsCell, uptimeOf } from "./format";
 
 import type { ContainerDetail } from "../common/types";
@@ -48,6 +50,13 @@ describe("format", () => {
     expect(portRows(d as ContainerDetail)).toEqual([
       { container: "53/tcp", host: "53" },
       { container: "5380/tcp", host: "5380" },
+    ]);
+  });
+
+  it("port rows of a stopped container show its configured bindings as published", () => {
+    expect(portRows(toDetail(stoppedInspect))).toEqual([
+      { container: "3000/tcp", host: "0.0.0.0:3001" },
+      { container: "22/tcp", host: "", note: "non publié" },
     ]);
   });
 

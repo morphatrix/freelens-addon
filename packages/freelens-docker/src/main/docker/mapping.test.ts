@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { hostModeInspect } from "../../../test/docker-fixtures";
+import { hostModeInspect, stoppedInspect } from "../../../test/docker-fixtures";
 import { demuxLogFrames, toDetail, toStats, toSummary } from "./mapping";
 
 import type Docker from "dockerode";
@@ -97,6 +97,15 @@ describe("toDetail", () => {
     expect(d.networkMode).toBe("host");
     expect(d.ports).toEqual([]);
     expect(d.exposedPorts).toEqual(["53/tcp", "53/udp", "5380/tcp"]);
+  });
+
+  it("a stopped container keeps its configured bindings (NetworkSettings.Ports is empty)", () => {
+    const d = toDetail(stoppedInspect);
+    expect(d.state).toBe("exited");
+    expect(d.ports).toEqual([
+      { containerPort: 3000, protocol: "tcp", hostPort: 3001 },
+      { containerPort: 22, protocol: "tcp", hostIp: "127.0.0.1" },
+    ]);
   });
 
   it("maps mounts with readOnly", () => {
