@@ -25,8 +25,8 @@ import type { ImageDefaults } from "./docker/compose";
 import type { SessionManager } from "./docker/sessions";
 import type { HostWatcher } from "./docker/watcher";
 import type { HostRegistry } from "./hosts/registry";
-import type { HostSecrets } from "./hosts/secrets";
-import type { SshPool } from "./ssh/pool";
+import type { HostSecrets, SecretKind } from "./hosts/secrets";
+import type { SshAuth, SshPool } from "./ssh/pool";
 
 export interface MainDeps {
   registry: HostRegistry;
@@ -174,14 +174,28 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: MainDeps): void
     return { keyId: putPending(pem), publicKey };
   });
 
-  on(IPC.hostsTest, async (draft: HostDraft, keyId?: string): Promise<ConnectionTest> => {
+  /**
+   * The credential to connect a draft with: the one typed or chosen in the wizard, else the one the
+   * saved host already has for the same auth method.
+   */
+  const draftAuth = async (draft: HostDraft, keyId?: string, password?: string): Promise<SshAuth> => {
+    const existing = draft.id ? registry.get(draft.id) : undefined;
+    const keeps = existing?.auth === draft.auth;
+    if (draft.auth === "password") {
+      if (typeof password === "string" && password !== "") return { password };
+      if (existing && keeps) return { password: await secrets.getPassword(existing.id) };
+      throw new Error("a password is required");
+    }
+    if (keyId !== undefined) return { privateKey: pendingKey(keyId) };
+    if (existing && keeps) return { privateKey: await secrets.getPrivateKey(existing.id) };
+    throw new Error("a private key is required");
+  };
+
+  on(IPC.hostsTest, async (draft: HostDraft, keyId?: string, password?: string): Promise<ConnectionTest> => {
     validate(draft);
-    let key: string;
-    if (keyId !== undefined) key = pendingKey(keyId);
-    else if (draft.id && registry.get(draft.id)) key = await secrets.getPrivateKey(draft.id);
-    else throw new Error("a private key is required");
+    const auth = await draftAuth(draft, keyId, password);
     const { address, port, username, dockerCommand } = draft;
-    const probe = await probeHost({ address, port, username, dockerCommand }, { privateKey: key });
+    const probe = await probeHost({ address, port, username, dockerCommand }, auth);
     // An empty fingerprint means the connection failed before key exchange.
     const fingerprint = probe.fingerprint || undefined;
     return {
@@ -193,55 +207,74 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: MainDeps): void
     };
   });
 
-  on(IPC.hostsSave, async (draft: HostDraft, fingerprint: string, keyId?: string): Promise<HostConfig> => {
-    validate(draft);
-    if (!fingerprint) throw new Error("host key fingerprint is required");
-    const existing = draft.id ? registry.get(draft.id) : undefined;
-    const pem = keyId !== undefined ? pendingKey(keyId) : undefined;
-    let host: HostConfig;
-    if (existing) {
-      // Secret first: a failed write leaves the entry and its key unchanged.
-      const previous = pem !== undefined ? await secrets.getPrivateKey(existing.id).catch(() => undefined) : undefined;
-      if (pem !== undefined) await secrets.setPrivateKey(existing.id, pem);
-      try {
-        host = await registry.upsert(draft, fingerprint);
-      } catch (e) {
-        // A client may have reached the new key meanwhile.
-        pool.closeHost(existing.id);
-        if (pem !== undefined) {
-          await (previous === undefined
-            ? secrets.delete(existing.id)
-            : secrets.setPrivateKey(existing.id, previous)
-          ).catch(() => undefined);
-        }
-        throw e;
-      }
-    } else {
-      if (pem === undefined) throw new Error("a private key is required");
-      host = await registry.upsert(draft, fingerprint);
-      try {
-        await secrets.setPrivateKey(host.id, pem);
-      } catch (e) {
+  on(
+    IPC.hostsSave,
+    async (draft: HostDraft, fingerprint: string, keyId?: string, password?: string): Promise<HostConfig> => {
+      validate(draft);
+      if (!fingerprint) throw new Error("host key fingerprint is required");
+      const existing = draft.id ? registry.get(draft.id) : undefined;
+      // The secret of the draft's auth method, when a new one is given; else the host keeps its own.
+      const kind: SecretKind = draft.auth === "password" ? "password" : "privateKey";
+      const missing = () => new Error(kind === "password" ? "a password is required" : "a private key is required");
+      const value =
+        kind === "password"
+          ? typeof password === "string" && password !== ""
+            ? password
+            : undefined
+          : keyId !== undefined
+            ? pendingKey(keyId)
+            : undefined;
+      if (value === undefined && existing?.auth !== draft.auth) throw missing();
+      let host: HostConfig;
+      if (existing) {
+        // Secret first: a failed write leaves the entry and its secret unchanged.
+        const previous =
+          value !== undefined ? await secrets.getSecret(existing.id, kind).catch(() => undefined) : undefined;
+        if (value !== undefined) await secrets.setSecret(existing.id, kind, value);
         try {
-          await registry.remove(host.id);
-        } finally {
-          pool.closeHost(host.id);
+          host = await registry.upsert(draft, fingerprint);
+        } catch (e) {
+          // A client may have reached the new secret meanwhile.
+          pool.closeHost(existing.id);
+          if (value !== undefined) {
+            await (previous === undefined
+              ? secrets.deleteSecret(existing.id, kind)
+              : secrets.setSecret(existing.id, kind, previous)
+            ).catch(() => undefined);
+          }
+          throw e;
         }
-        throw e;
+        // The secret of the method the host no longer uses is not kept.
+        if (existing.auth !== host.auth) {
+          await secrets.deleteSecret(host.id, kind === "password" ? "privateKey" : "password").catch(() => undefined);
+        }
+      } else {
+        if (value === undefined) throw missing();
+        host = await registry.upsert(draft, fingerprint);
+        try {
+          await secrets.setSecret(host.id, kind, value);
+        } catch (e) {
+          try {
+            await registry.remove(host.id);
+          } finally {
+            pool.closeHost(host.id);
+          }
+          throw e;
+        }
       }
-    }
-    if (!existing) log(`host ${host.id}: host key fingerprint pinned: ${host.hostKeyFingerprint}`);
-    else if (existing.hostKeyFingerprint !== host.hostKeyFingerprint) {
-      log(
-        `host ${host.id}: host key fingerprint changed from ${existing.hostKeyFingerprint} to ${host.hostKeyFingerprint}`,
-      );
-    }
-    if (keyId !== undefined) dropPending(keyId);
-    // Retires every connection and agent built for the previous config.
-    pool.closeHost(host.id);
-    refresh();
-    return host;
-  });
+      if (!existing) log(`host ${host.id}: host key fingerprint pinned: ${host.hostKeyFingerprint}`);
+      else if (existing.hostKeyFingerprint !== host.hostKeyFingerprint) {
+        log(
+          `host ${host.id}: host key fingerprint changed from ${existing.hostKeyFingerprint} to ${host.hostKeyFingerprint}`,
+        );
+      }
+      if (keyId !== undefined) dropPending(keyId);
+      // Retires every connection and agent built for the previous config.
+      pool.closeHost(host.id);
+      refresh();
+      return host;
+    },
+  );
 
   on(IPC.hostsDelete, async (id: HostId) => {
     pool.closeHost(id);

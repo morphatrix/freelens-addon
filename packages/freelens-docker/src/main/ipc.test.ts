@@ -534,6 +534,133 @@ describe("host edit and delete retire old connections", () => {
   });
 });
 
+describe("password auth", () => {
+  const PASSWORD = "correct horse battery staple";
+  const pwDraft: HostDraft = { ...draft, auth: "password", dockerCommand: "sudo -n docker system dial-stdio" };
+  const pwTarget = { ...target, dockerCommand: "sudo -n docker system dial-stdio" };
+
+  async function savedPasswordHost() {
+    return (await call(IPC.hostsSave, pwDraft, "SHA256:pinned", undefined, PASSWORD)) as HostConfig;
+  }
+
+  /** Everything main handed back, wrote or logged must be free of the password. */
+  async function expectNoPasswordOutsideSecrets(...returned: unknown[]) {
+    const { readFile } = await import("node:fs/promises");
+    expect(await readFile(join(dir, "hosts.json"), "utf8").catch(() => "")).not.toContain(PASSWORD);
+    expect(JSON.stringify(await call(IPC.hostsList))).not.toContain(PASSWORD);
+    for (const r of returned) expect(JSON.stringify(r)).not.toContain(PASSWORD);
+    for (const args of vi.mocked(deps.log).mock.calls) expect(args.join(" ")).not.toContain(PASSWORD);
+  }
+
+  it("test passes the typed password and the draft's docker command to the probe", async () => {
+    probe.probeHost.mockResolvedValue({ fingerprint: "SHA256:fp", dockerVersion: "27.3.1" });
+    const result = await call(IPC.hostsTest, pwDraft, undefined, PASSWORD);
+    expect(result).toMatchObject({ ok: true, fingerprint: "SHA256:fp" });
+    expect(probe.probeHost).toHaveBeenCalledWith(pwTarget, { password: PASSWORD });
+  });
+
+  it("test of a new password host requires the password", async () => {
+    await expect(call(IPC.hostsTest, pwDraft)).rejects.toThrow("a password is required");
+    await expect(call(IPC.hostsTest, pwDraft, undefined, "")).rejects.toThrow("a password is required");
+    expect(probe.probeHost).not.toHaveBeenCalled();
+  });
+
+  it("test of a saved password host without a password uses the stored one", async () => {
+    const { id } = await savedPasswordHost();
+    probe.probeHost.mockResolvedValue({ fingerprint: "SHA256:pinned", dockerVersion: "27.3.1" });
+    await call(IPC.hostsTest, { ...pwDraft, id });
+    expect(probe.probeHost).toHaveBeenCalledWith(pwTarget, { password: PASSWORD });
+  });
+
+  it("test of a key host switched to password requires the password", async () => {
+    const { id } = await savedHost();
+    await expect(call(IPC.hostsTest, { ...pwDraft, id })).rejects.toThrow("a password is required");
+  });
+
+  it("a refused authentication reaches the wizard as such, without the password", async () => {
+    probe.probeHost.mockResolvedValue({ fingerprint: "SHA256:fp", error: "authentification refusée" });
+    const result = await call(IPC.hostsTest, pwDraft, undefined, PASSWORD);
+    expect(result).toEqual({
+      ok: false,
+      fingerprint: "SHA256:fp",
+      knownHostsMatch: false,
+      error: "authentification refusée",
+    });
+    await expectNoPasswordOutsideSecrets(result);
+  });
+
+  it("save keeps the password in the credential store only, and connects with it", async () => {
+    const host = await savedPasswordHost();
+    expect(host).toMatchObject({ id: "pi-4", auth: "password", dockerCommand: "sudo -n docker system dial-stdio" });
+    expect([...store.values.keys()]).toEqual(["host.pi-4.password"]);
+    expect(store.values.get("host.pi-4.password")).toBe(PASSWORD);
+    await expectNoPasswordOutsideSecrets(host);
+    expect(deps.pool.closeHost).toHaveBeenCalledWith("pi-4");
+    await deps.docker.forId("pi-4");
+    await connectVia(lastAgent());
+    expect(ssh[0]!.config).toMatchObject({ password: PASSWORD, tryKeyboard: true });
+    expect(ssh[0]!.config).not.toHaveProperty("privateKey");
+  });
+
+  it("save of a new password host requires the password", async () => {
+    await expect(call(IPC.hostsSave, pwDraft, "SHA256:x")).rejects.toThrow("a password is required");
+    expect(deps.registry.list()).toEqual([]);
+  });
+
+  it("save of a password host without a password keeps the stored one", async () => {
+    const { id } = await savedPasswordHost();
+    await call(IPC.hostsSave, { ...pwDraft, id, port: 2222 }, "SHA256:pinned");
+    expect(await deps.secrets.getPassword(id)).toBe(PASSWORD);
+    await call(IPC.hostsSave, { ...pwDraft, id }, "SHA256:pinned", undefined, "new password");
+    expect(await deps.secrets.getPassword(id)).toBe("new password");
+  });
+
+  it("switching a key host to password stores the password and drops the key", async () => {
+    const { id } = await savedHost();
+    await expect(call(IPC.hostsSave, { ...pwDraft, id }, "SHA256:pinned")).rejects.toThrow("a password is required");
+    await call(IPC.hostsSave, { ...pwDraft, id }, "SHA256:pinned", undefined, PASSWORD);
+    expect([...store.values.keys()]).toEqual([`host.${id}.password`]);
+  });
+
+  it("switching a password host to key stores the key and drops the password", async () => {
+    const { id } = await savedPasswordHost();
+    await expect(call(IPC.hostsSave, { ...draft, id }, "SHA256:pinned")).rejects.toThrow("a private key is required");
+    const { keyId } = (await call(IPC.keyGenerate)) as { keyId: string };
+    await call(IPC.hostsSave, { ...draft, id }, "SHA256:pinned", keyId);
+    expect([...store.values.keys()]).toEqual([`host.${id}.privateKey`]);
+  });
+
+  it("a failed registry write when switching to password keeps the key and leaves no password", async () => {
+    const { id } = await savedHost();
+    const pem = await deps.secrets.getPrivateKey(id);
+    vi.spyOn(deps.registry, "upsert").mockRejectedValueOnce(new Error("disk full"));
+    await expect(call(IPC.hostsSave, { ...pwDraft, id }, "SHA256:pinned", undefined, PASSWORD)).rejects.toThrow(
+      "disk full",
+    );
+    expect([...store.values.keys()]).toEqual([`host.${id}.privateKey`]);
+    expect(await deps.secrets.getPrivateKey(id)).toBe(pem);
+  });
+
+  it("save rejects a docker command outside the allowlist", async () => {
+    await expect(
+      call(
+        IPC.hostsSave,
+        { ...pwDraft, dockerCommand: "docker system dial-stdio; id" },
+        "SHA256:x",
+        undefined,
+        PASSWORD,
+      ),
+    ).rejects.toThrow("docker command is not allowed");
+    expect(store.values.size).toBe(0);
+  });
+
+  it("delete removes the password", async () => {
+    const { id } = await savedPasswordHost();
+    await call(IPC.hostsDelete, id);
+    expect(store.values.size).toBe(0);
+  });
+});
+
 describe("pending keys", () => {
   it("expire after 15 minutes", async () => {
     vi.useFakeTimers();
