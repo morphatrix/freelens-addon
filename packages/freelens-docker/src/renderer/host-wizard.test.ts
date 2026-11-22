@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   canSave,
+  confirmedForTest,
   confirmFingerprint,
   draftComplete,
   fingerprintToSave,
   hasCredential,
   initialWizard,
+  isConfirmed,
   isHostKeyMismatch,
   needsConfirmation,
   needsTest,
@@ -148,7 +150,21 @@ describe("save decision", () => {
     const changed = setDraft(w, patch);
     expect(needsTest(changed)).toBe(true);
     expect(canSave(changed)).toBe(false);
-    expect(changed.confirmed).toBe(false);
+  });
+
+  it.each([
+    ["the address", { address: "10.0.0.6" }],
+    ["the port", { port: 2222 }],
+  ])("changing %s drops the confirmed fingerprint", (_label, patch) => {
+    const w = confirmFingerprint(tested(fresh(), ok()), true);
+    expect(w.confirmedFingerprint).toBe("SHA256:new");
+    expect(setDraft(w, patch).confirmedFingerprint).toBeUndefined();
+  });
+
+  it("changing the user keeps the confirmed fingerprint, valid again for a test presenting the same key", () => {
+    const w = setDraft(confirmFingerprint(tested(fresh(), ok()), true), { username: "other" });
+    expect(w.confirmedFingerprint).toBe("SHA256:new");
+    expect(canSave(tested(w, ok()))).toBe(true);
   });
 
   it("changing the name keeps the test", () => {
@@ -172,7 +188,9 @@ describe("save decision", () => {
 
   it("a new test clears the previous confirmation", () => {
     const w = confirmFingerprint(tested(fresh(), ok()), true);
-    expect(tested(w, ok({ fingerprint: "SHA256:other" })).confirmed).toBe(false);
+    const other = tested(w, ok({ fingerprint: "SHA256:other" }));
+    expect(needsConfirmation(other)).toBe(true);
+    expect(canSave(other)).toBe(false);
   });
 
   it("edits with the existing key: the test runs without key id and the fingerprint comes from it", () => {
@@ -183,7 +201,7 @@ describe("save decision", () => {
   });
 
   it("cannot confirm without a current test", () => {
-    expect(confirmFingerprint(fresh(), true).confirmed).toBe(false);
+    expect(confirmFingerprint(fresh(), true).confirmedFingerprint).toBeUndefined();
   });
 });
 
@@ -238,6 +256,52 @@ describe("password auth", () => {
     const toKey = setDraft(initialWizard(pwHost), { auth: "key" });
     expect(hasCredential(toKey)).toBe(false);
     expect(hasCredential(setKey(toKey, "k1"))).toBe(true);
+  });
+
+  it("a test that did not authenticate asks to confirm the fingerprint before the password is sent", () => {
+    const w = setPassword(fresh(), "s3cret");
+    const pending = tested(w, { ok: false, fingerprint: "SHA256:new", knownHostsMatch: true, authPending: true });
+    expect(needsConfirmation(pending)).toBe(true);
+    expect(needsTest(pending)).toBe(true);
+    expect(canSave(confirmFingerprint(pending, true))).toBe(false);
+    expect(confirmedForTest(pending)).toBeUndefined();
+    const confirmed = confirmFingerprint(pending, true);
+    expect(confirmedForTest(confirmed)).toBe("SHA256:new");
+    // The second test authenticates against that key: no second confirmation.
+    const done = tested(confirmed, ok());
+    expect(isConfirmed(done)).toBe(true);
+    expect(canSave(done)).toBe(true);
+    expect(fingerprintToSave(done)).toBe("SHA256:new");
+  });
+
+  it("a pinned key mismatch shows the new fingerprint for confirmation", () => {
+    const w = initialWizard(pwHost, true);
+    const mismatch = tested(w, {
+      ok: false,
+      fingerprint: "SHA256:new",
+      knownHostsMatch: false,
+      authPending: true,
+      error: "host key mismatch: expected SHA256:old, got SHA256:new",
+    });
+    expect(needsConfirmation(mismatch)).toBe(true);
+    expect(confirmedForTest(confirmFingerprint(mismatch, true))).toBe("SHA256:new");
+  });
+
+  it("retyping the password keeps the confirmed fingerprint", () => {
+    const pending = tested(setPassword(fresh(), "typo"), {
+      ok: false,
+      fingerprint: "SHA256:new",
+      knownHostsMatch: false,
+      authPending: true,
+    });
+    const retyped = setPassword(confirmFingerprint(pending, true), "s3cret");
+    expect(retyped.test).toBeNull();
+    expect(confirmedForTest(retyped)).toBe("SHA256:new");
+  });
+
+  it("a key host sends no confirmed fingerprint", () => {
+    const w = confirmFingerprint(tested(setKey(setDraft(fresh(), { auth: "key" }), "k1"), ok()), true);
+    expect(confirmedForTest(w)).toBeUndefined();
   });
 
   it("cannot save without the credential, even with a good test", () => {

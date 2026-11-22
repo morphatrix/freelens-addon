@@ -4,11 +4,13 @@ import { DEFAULT_DOCKER_COMMAND, IPC, isDockerCommandAllowed, SUDO_DOCKER_COMMAN
 import { errorMessage } from "../format";
 import {
   canSave,
+  confirmedForTest,
   confirmFingerprint,
   draftComplete,
   fingerprintToSave,
   hasCredential,
   initialWizard,
+  isConfirmed,
   needsConfirmation,
   recordTest,
   setDraft,
@@ -103,11 +105,17 @@ function TestResult({ w, onConfirm }: { w: HostWizardState; onConfirm: (v: boole
           Empreinte de l'hôte : <span style={code}>{r.fingerprint}</span>
         </div>
       )}
-      {r.ok && r.fingerprint && r.knownHostsMatch && (
+      {r.fingerprint && r.knownHostsMatch && (
         <div style={{ color: "var(--colorSuccess)" }}>Présente dans known_hosts</div>
       )}
+      {r.authPending && (
+        <div>
+          Mot de passe non envoyé : vérifiez l'empreinte, cochez la case, le test reprend alors avec le mot de passe,
+          vers cette clé seulement.
+        </div>
+      )}
       {needsConfirmation(w) && (
-        <Checkbox label="J'ai vérifié cette empreinte" value={w.confirmed} onChange={onConfirm} />
+        <Checkbox label="J'ai vérifié cette empreinte" value={isConfirmed(w)} onChange={onConfirm} />
       )}
       {r.dockerVersion !== undefined && <div>Docker {r.dockerVersion}</div>}
     </div>
@@ -158,12 +166,19 @@ export function HostForm({ ipc, host, reviewFingerprint = false, onClose, onSave
     void takeKey(async () => ipc.invoke(IPC.keyImport, await file.text()));
   };
 
-  const test = async () => {
-    const params = testParams(w);
+  /** Runs a test of `cur`; a password test carries the confirmed fingerprint, the only key it may go to. */
+  const runTest = async (cur: HostWizardState) => {
+    const params = testParams(cur);
     setTesting(true);
     setTestError(null);
     try {
-      const result: ConnectionTest = await ipc.invoke(IPC.hostsTest, { ...w.draft }, params.keyId, params.password);
+      const result: ConnectionTest = await ipc.invoke(
+        IPC.hostsTest,
+        { ...cur.draft },
+        params.keyId,
+        params.password,
+        confirmedForTest(cur),
+      );
       setW((cur) => recordTest(cur, params, result));
     } catch (e) {
       // Validation errors of main (validateDraft) and an expired key id land here.
@@ -333,11 +348,21 @@ export function HostForm({ ipc, host, reviewFingerprint = false, onClose, onSave
                   label="Tester la connexion"
                   waiting={testing}
                   disabled={!hasCredential(w)}
-                  onClick={test}
+                  onClick={() => {
+                    void runTest(w);
+                  }}
                 />
               </div>
               {testError !== null && <div style={errorStyle}>{testError}</div>}
-              <TestResult w={w} onConfirm={(v) => setW((cur) => confirmFingerprint(cur, v))} />
+              <TestResult
+                w={w}
+                onConfirm={(v) => {
+                  const next = confirmFingerprint(w, v);
+                  setW(next);
+                  // A test stopped at the host key resumes with the password, toward the confirmed key.
+                  if (v && w.test?.result.authPending && !testing) void runTest(next);
+                }}
+              />
             </div>
           </WizardStep>
           <WizardStep

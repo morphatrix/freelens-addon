@@ -34,7 +34,11 @@ export interface HostWizardState {
   password: string;
   test: { params: TestParams; result: ConnectionTest } | null;
   /** The user checked "J'ai vérifié cette empreinte" for the current test. */
-  confirmed: boolean;
+  /**
+   * The fingerprint the user checked "J'ai vérifié cette empreinte" for. Bound to the key, not to
+   * one test: a retyped password or another user keeps it, a new address or port drops it.
+   */
+  confirmedFingerprint?: string;
 }
 
 export function initialWizard(host?: HostConfig, reviewFingerprint = false): HostWizardState {
@@ -65,7 +69,6 @@ export function initialWizard(host?: HostConfig, reviewFingerprint = false): Hos
     draft,
     password: "",
     test: null,
-    confirmed: false,
   };
 }
 
@@ -113,10 +116,15 @@ function sameParams(a: TestParams, b: TestParams): boolean {
   );
 }
 
-/** Drops the test and its confirmation once what it tested has changed. */
+/** Drops the test once what it tested has changed, and the confirmed key once the host may be another. */
 function revalidate(w: HostWizardState): HostWizardState {
-  if (w.test && !sameParams(w.test.params, testParams(w))) return { ...w, test: null, confirmed: false };
-  return w;
+  let next = w;
+  const tested = w.test?.params;
+  if (tested && (tested.address !== w.draft.address || tested.port !== w.draft.port)) {
+    next = { ...next, confirmedFingerprint: undefined };
+  }
+  if (tested && !sameParams(tested, testParams(next))) next = { ...next, test: null };
+  return next;
 }
 
 export function setDraft(w: HostWizardState, patch: Partial<Omit<HostDraft, "id">>): HostWizardState {
@@ -135,7 +143,7 @@ export function setPassword(w: HostWizardState, password: string): HostWizardSta
 /** Records a result for `params`; dropped when the draft or key changed while the test ran. */
 export function recordTest(w: HostWizardState, params: TestParams, result: ConnectionTest): HostWizardState {
   if (!sameParams(params, testParams(w))) return w;
-  return { ...w, test: { params, result }, confirmed: false };
+  return { ...w, test: { params, result } };
 }
 
 /** The successful test of the current parameters with a fingerprint, if any. */
@@ -148,21 +156,48 @@ export function needsTest(w: HostWizardState): boolean {
   return goodTest(w) === undefined;
 }
 
-/** known_hosts compares one key type only, so a miss asks for confirmation, not an alarm. */
+/** A password test stopped before authenticating: its fingerprint awaits confirmation. */
+function pendingFingerprint(w: HostWizardState): string | undefined {
+  const r = w.test?.result;
+  return r?.authPending && r.fingerprint ? r.fingerprint : undefined;
+}
+
+/** The fingerprint shown for confirmation: the one of a good test, or of a test awaiting it. */
+function shownFingerprint(w: HostWizardState): string | undefined {
+  return goodTest(w)?.fingerprint ?? pendingFingerprint(w);
+}
+
+/**
+ * known_hosts compares one key type only, so a miss asks for confirmation, not an alarm. A password
+ * test that stopped at the host key always asks: the password goes only to a confirmed key.
+ */
 export function needsConfirmation(w: HostWizardState): boolean {
+  if (pendingFingerprint(w) !== undefined) return true;
   const r = goodTest(w);
   return r !== undefined && !r.knownHostsMatch;
 }
 
+/** The checkbox state: the fingerprint shown is the one confirmed. */
+export function isConfirmed(w: HostWizardState): boolean {
+  const fp = shownFingerprint(w);
+  return fp !== undefined && fp === w.confirmedFingerprint;
+}
+
 export function confirmFingerprint(w: HostWizardState, confirmed: boolean): HostWizardState {
-  return { ...w, confirmed: confirmed && goodTest(w) !== undefined };
+  const fp = shownFingerprint(w);
+  return { ...w, confirmedFingerprint: confirmed && fp !== undefined ? fp : undefined };
+}
+
+/** The confirmed fingerprint to send with a password test (hostsTest's last argument). */
+export function confirmedForTest(w: HostWizardState): string | undefined {
+  return w.draft.auth === "password" ? w.confirmedFingerprint : undefined;
 }
 
 /** The fingerprint to pin with the host, or null while saving is not allowed. */
 export function fingerprintToSave(w: HostWizardState): string | null {
   const r = goodTest(w);
   if (!r?.fingerprint) return null;
-  return r.knownHostsMatch || w.confirmed ? r.fingerprint : null;
+  return r.knownHostsMatch || r.fingerprint === w.confirmedFingerprint ? r.fingerprint : null;
 }
 
 export function canSave(w: HostWizardState): boolean {
