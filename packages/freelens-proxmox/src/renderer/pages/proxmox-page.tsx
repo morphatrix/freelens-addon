@@ -2,6 +2,7 @@ import { Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
 import { useEffect, useState } from "react";
 import { PROXMOX_ICON } from "../../common/catalog";
+import { ConsolePanel } from "../components/console-panel";
 import { HostForm } from "../components/host-form";
 import { HostList } from "../components/host-list";
 import { ResourceDetails } from "../components/resource-details";
@@ -10,7 +11,8 @@ import { TasksPanel } from "../components/tasks-panel";
 import { errorMessage } from "../format";
 import { ProxmoxStore } from "../store";
 
-import type { HostConfig } from "../../common/types";
+import type { HostConfig, PveResource } from "../../common/types";
+import type { ConsoleTab } from "../components/console-panel";
 import type { TaskTarget } from "../components/tasks-panel";
 import type { IpcLike, TypeFilter } from "../store";
 
@@ -37,6 +39,8 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
   const [store] = useState(() => new ProxmoxStore());
   const [hostForm, setHostForm] = useState<HostFormTarget | null>(null);
   const [task, setTask] = useState<TaskTarget | null>(null);
+  const [tabs, setTabs] = useState<ConsoleTab[]>([]);
+  const [activeTab, setActiveTab] = useState<string | null>(null);
 
   useEffect(() => {
     const dispose = store.attach(ipc);
@@ -48,6 +52,22 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
 
   // A task log opened on a host does not follow the selection to another one.
   useEffect(() => setTask(null), [store.selectedHostId]);
+
+  const closeTab = (key: string) => {
+    setTabs((cur) => cur.filter((t) => t.key !== key));
+    setActiveTab((cur) => (cur === key ? null : cur));
+  };
+
+  const openShell = (r: PveResource) => {
+    if (!host) return;
+    const key = `term:${host.id}:${r.node}`;
+    setTabs((cur) =>
+      cur.some((t) => t.key === key)
+        ? cur
+        : [...cur, { key, hostId: host.id, node: r.node, title: `Shell ${r.node}`, kind: "term" }],
+    );
+    setActiveTab(key);
+  };
 
   const openHostForm = (host?: HostConfig) => setHostForm({ key: Date.now(), ...(host ? { host } : {}) });
 
@@ -140,11 +160,19 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
           )}
         </div>
         {host && <TasksPanel ipc={ipc} hostId={host.id} tasks={store.tasks} active={task} onOpen={setTask} />}
+        <ConsolePanel
+          ipc={ipc}
+          tabs={tabs}
+          activeKey={activeTab ?? tabs[tabs.length - 1]?.key ?? null}
+          onSelect={setActiveTab}
+          onClose={closeTab}
+        />
       </div>
       <ResourceDetails
         resource={store.selectedResource}
         onAction={(r, act) => store.guestAction(r, act)}
         onTask={(upid, node) => host && setTask({ hostId: host.id, node, upid })}
+        onShell={openShell}
         onClose={() => store.selectResource(null)}
       />
       {hostFormDialog}

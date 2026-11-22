@@ -14,10 +14,11 @@ export interface ResourceDetailsProps {
   /** Runs the action and resolves to the UPID of the task it started. */
   onAction: (r: PveResource, act: GuestAction) => Promise<string>;
   onTask: (upid: string, node: string) => void;
+  onShell: (r: PveResource) => void;
   onClose: () => void;
 }
 
-export function ResourceDetails({ resource, onAction, onTask, onClose }: ResourceDetailsProps) {
+export function ResourceDetails({ resource, onAction, onTask, onShell, onClose }: ResourceDetailsProps) {
   const [busy, setBusy] = useState(false);
 
   const run = async (r: PveResource, act: GuestAction) => {
@@ -80,6 +81,9 @@ export function ResourceDetails({ resource, onAction, onTask, onClose }: Resourc
                 onClick={() => trigger(r, a)}
               />
             ))}
+            {r.type === "node" && r.status === "online" && (
+              <Button label="Shell" disabled={busy} onClick={() => onShell(r)} />
+            )}
           </div>
         </div>
       )}
