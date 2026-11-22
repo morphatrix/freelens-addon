@@ -1,6 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
 import { useEffect, useState } from "react";
+import { ContainerDetails } from "../components/container-details";
 import { ContainersTable } from "../components/containers-table";
 import { HostList } from "../components/host-list";
 import { errorMessage } from "../format";
@@ -13,16 +14,15 @@ const { Button, ConfirmDialog, Icon, Notifications, SearchInput, Spinner } = Ren
 
 export interface DockerPageProps {
   ipc: IpcLike;
-  /** The detail drawer (Task 9). */
-  onOpenDetail?: (hostId: string, container: ContainerSummary) => void;
   /** The host form (Task 11), empty for a new host. */
   onEditHost?: (host?: HostConfig) => void;
 }
 
 const todo = () => Notifications.info("todo");
 
-export const DockerPage = observer(({ ipc, onOpenDetail, onEditHost = todo }: DockerPageProps) => {
+export const DockerPage = observer(({ ipc, onEditHost = todo }: DockerPageProps) => {
   const [store] = useState(() => new DockerStore());
+  const [detail, setDetail] = useState<{ hostId: string; container: ContainerSummary } | null>(null);
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
@@ -32,6 +32,9 @@ export const DockerPage = observer(({ ipc, onOpenDetail, onEditHost = todo }: Do
       dispose();
     };
   }, [store, ipc]);
+
+  // A drawer opened on a host does not follow the selection to another one.
+  useEffect(() => setDetail(null), [store.selected]);
 
   const run = async (c: ContainerSummary, action: ContainerAction) => {
     setBusy((b) => new Set(b).add(c.id));
@@ -126,11 +129,12 @@ export const DockerPage = observer(({ ipc, onOpenDetail, onEditHost = todo }: Do
             containers={store.visibleContainers}
             stats={store.stats.get(host.id)}
             busy={busy}
-            onOpenDetail={(c) => onOpenDetail?.(host.id, c)}
+            onOpenDetail={(c) => setDetail({ hostId: host.id, container: c })}
             onAction={onAction}
           />
         )}
       </div>
+      <ContainerDetails ipc={ipc} target={detail} onClose={() => setDetail(null)} />
     </div>
   );
 });
