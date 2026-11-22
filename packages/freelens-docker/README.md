@@ -1,256 +1,66 @@
-# @freelensapp/example-extension
+# freelens-docker
 
-[![Home](https://img.shields.io/badge/%F0%9F%8F%A0-freelens.app-02a7a0)](https://freelens.app)
-[![GitHub](https://img.shields.io/github/stars/freelensapp/freelens?style=flat&label=GitHub%20%E2%AD%90)](https://github.com/freelensapp/freelens)
-[![DeepWiki](https://img.shields.io/badge/Ask-DeepWiki-blue)](https://deepwiki.com/freelensapp/freelens-example-extension)
-[![Release](https://img.shields.io/github/v/release/freelensapp/freelens-example-extension?display_name=tag&sort=semver)](https://github.com/freelensapp/freelens-example-extension)
-[![npm](https://img.shields.io/npm/v/@freelensapp/example-extension.svg)](https://www.npmjs.com/package/@freelensapp/example-extension)
-[![Integration tests](https://github.com/freelensapp/freelens-example-extension/actions/workflows/integration-tests.yaml/badge.svg?branch=main)](https://github.com/freelensapp/freelens-example-extension/actions/workflows/integration-tests.yaml)
-
-## Overview
-
-This repository is the reference template for building, type-checking,
-testing and releasing an extension for the [Freelens](https://freelens.app)
-application. The
-[Freelens extension documentation](https://github.com/freelensapp/freelens/tree/v2.0.0/docs/extensions)
-describes the extension API and points here for everything around it. Start a
-new extension from a copy of this repository.
-
-The extension adds a cluster page, a details panel and a context menu item
-for a custom resource, `Example`, and a setting on the preferences page:
-
-- **Two API versions of one CRD.** `Example` is implemented for `v1alpha1`
-  and `v1alpha2`, each with its own model, list page, details and menu item.
-  `v1alpha2` renames `spec.active` to `spec.suspended`, with the meaning
-  inverted.
-- **The served API version picked at runtime.** The "Examples" page shows the
-  newest version the cluster serves, or a message when the CRDs are not
-  installed.
-- **One sidebar entry for the resource.** While the extension is enabled,
-  `Example` is left out of the Custom Resources tree of the cluster sidebar,
-  so it is listed once, under "Examples".
-- **Static helpers on the model.** Per-object logic is a `static` method that
-  takes the object, such as `Example.getSuspended(object)`.
-- **An error boundary.** Each page, details panel and menu item renders an
-  error message instead of breaking the view when it throws.
-- **A persisted preference.** The "Example checkbox" setting is kept across
-  restarts and shown in the details panel.
-
-## Agent skills
-
-Two skills in the [Agent Skills](https://agentskills.io/specification)
-format guide a coding agent, such as Claude Code, Codex, GitHub Copilot,
-Cursor or Gemini CLI, through an extension in its own repository:
-
-- `create-extension` starts a new Freelens extension from a copy of this
-  repository.
-- `port-extension-to-v2` ports an extension written for the v1 extension API
-  to v2.
-
-They are the `freelens` plugin of Claude Code in
-[freelensapp/freelens](https://github.com/freelensapp/freelens/tree/main/plugins/freelens),
-whose `SKILL.md` files other agents read too. Add the marketplace with
-`--sparse`, which checks out only the plugin instead of the whole Freelens
-repository, then install the plugin from it:
-
-```sh
-claude plugin marketplace add freelensapp/freelens --sparse .claude-plugin plugins
-claude plugin install freelens@freelens
-```
-
-## Requirements
-
-- Freelens >= 2.0.0
-- Kubernetes >= 1.24
-
-## Supported APIs
-
-### example.freelens.app
-
-| API Version | Kind      | Scope      | Description                        |
-| ----------- | --------- | ---------- | ---------------------------------- |
-| v1alpha1    | `Example` | Namespaced | Example custom resource (v1alpha1) |
-| v1alpha2    | `Example` | Namespaced | Example custom resource (v1alpha2) |
-
-To install the Custom Resource Definitions for this example, run:
-
-```sh
-kubectl apply -k examples/v1alpha1/crds
-kubectl apply -k examples/v1alpha2/crds
-```
-
-Example resources for testing:
-
-```sh
-kubectl apply -k examples/v1alpha2/test
-# or
-kubectl apply -k examples/v1alpha1/test
-```
+Freelens extension (API v2, Freelens 2.1.0) that lists Docker hosts reached over SSH: containers, details, live logs, exec terminal, start/stop/restart.
 
 ## Install
 
-Open Freelens and go to Extensions (`ctrl`+`shift`+`E` or
-`cmd`+`shift`+`E`). The field at the top takes a package name, the URL of a
-tarball, or the path to a tarball or a directory.
+1. Build the package: `pnpm install && pnpm build && pnpm pack` produces `freelens-docker-0.1.0.tgz`.
+2. In Freelens, open the Extensions page, then drag the `.tgz` file onto it, or paste its absolute path in the install field and click Install.
+3. Updating: install a `.tgz` of a higher version the same way.
+4. Pin the entry: open the Catalog, find the Docker entry, and pin it to the hotbar (right-click, Pin to hotbar). Clicking it opens the Docker page.
 
-### From the registry
+## Add a host
 
-Enter `@freelensapp/example-extension` and press Install.
+The Docker page shows "Aucun hôte Docker." until a host is added. Click "Ajouter un hôte" and follow the wizard:
 
-Alternatively, open the following URL in the browser to install directly:
+1. Address, SSH port and username of the host.
+2. SSH key: generate a dedicated ed25519 key, or import one without passphrase. The private key is stored through the Freelens credentials store (macOS Keychain), never in a file of the extension.
+3. Host preparation: the wizard shows the commands below, with your public key. Paste them as root on the host.
+4. Connection test and host key: compare the displayed fingerprint with the one of the host before confirming.
 
-[freelens://app/extensions/install/%40freelensapp%2Fexample-extension](freelens://app/extensions/install/%40freelensapp%2Fexample-extension)
+### Host preparation
 
-### From a release tarball
-
-Each [release](https://github.com/freelensapp/freelens-example-extension/releases)
-has the extension as `freelensapp-example-extension-<version>.tgz`, with its
-checksum in `freelensapp-example-extension-<version>.tgz.sha256`. Use a
-release whose major version matches your Freelens version.
-
-- Enter the URL of the `.tgz` asset and press Install. Freelens downloads the
-  `.tgz.sha256` next to it and checks the tarball against it.
-- Or download both files into one directory and enter the path to the `.tgz`,
-  or drop the `.tgz` on the Freelens window. Freelens checks it against the
-  `.tgz.sha256` next to it.
-
-### From a directory
-
-Build the extension (see below), then enter the path to your checkout, the
-directory with `package.json`, and press Install. Freelens runs the extension
-from that directory, from the files in `dist/`, and lists it as unverified.
-This is how you work on the extension: see
-[Development loop](#development-loop).
-
-## Build from the source
-
-### Prerequisites
-
-Use [NVM](https://github.com/nvm-sh/nvm),
-[mise-en-place](https://mise.jdx.dev/), or
-[windows-nvm](https://github.com/coreybutler/nvm-windows) to install the
-Node.js version in `.nvmrc`.
-
-From the root of this repository:
+The commands for a user named `freelens`, with `<publicKey>` standing for the public key line (ssh-ed25519, ecdsa-sha2-nistp256/384/521 or ssh-rsa):
 
 ```sh
-nvm install
-# or
-mise install
-# or
-winget install CoreyButler.NVMforWindows
-nvm install "$(cat .nvmrc)"
-nvm use "$(cat .nvmrc)"
+useradd -m -s /bin/bash -G docker freelens
+passwd -l freelens
+install -d -m 700 -o freelens -g freelens /home/freelens/.ssh
+echo 'restrict,command="docker system dial-stdio" <publicKey>' > /home/freelens/.ssh/authorized_keys
+chown freelens:freelens /home/freelens/.ssh/authorized_keys
+chmod 600 /home/freelens/.ssh/authorized_keys
 ```
 
-Install pnpm:
+Membership of the `docker` group is root-equivalent on the host: anyone who can talk to the Docker socket can start a privileged container that mounts `/`. That is why the key is restricted: `restrict` disables forwarding, pty and agent, and `command="docker system dial-stdio"` makes the key able to run only the Docker stdio bridge, nothing else. Keep the key dedicated to this extension, and remove the user to revoke access.
 
-```sh
-corepack install
-# or
-curl -fsSL https://get.pnpm.io/install.sh | sh -
-# or
-winget install pnpm.pnpm
+## Memory shows n/a on a Raspberry Pi
+
+When the memory cgroup is disabled (`cgroup_disable=memory` on the kernel command line, the default on Raspberry Pi OS), Docker reports no memory figures and the extension shows `n/a` instead of an error. To enable it, append to the single line of `/boot/firmware/cmdline.txt` (`/boot/cmdline.txt` on older releases), then reboot:
+
+```text
+cgroup_enable=memory cgroup_memory=1
 ```
 
-### Build extension
+## Limits of v1
+
+- SSH transport only. The key is dedicated to the extension: generated (ed25519) or imported without passphrase.
+- No ssh-agent (`SSH_AUTH_SOCK` is not used), no passphrase-protected keys, no ProxyJump or bastion, `~/.ssh/config` is not read.
+- No native Docker API over TLS (port 2376), no Docker Swarm, Podman or Windows hosts.
+- Read-mostly: no creation or deletion of containers, no management of compose stacks, images, volumes or networks as objects (they appear read-only in a container's details).
+- No secret export: after reinstalling on another Mac, generate the keys again.
+- The agent transport, for hosts without SSH or with restricted rights, is planned for v2.
+
+## Development
 
 ```sh
 pnpm install
-pnpm build
-```
-
-The extension is built into `dist/`. To pack it into a tarball:
-
-```sh
-pnpm pack
-```
-
-One script to bump the prerelease version, build and pack the extension for
-testing:
-
-```sh
-pnpm pack:dev
-```
-
-The tarball is placed in the current directory. Install it as described in
-[From a release tarball](#from-a-release-tarball).
-
-### Development loop
-
-Install the extension from your checkout once, as described in
-[From a directory](#from-a-directory), then run:
-
-```sh
-pnpm dev
-```
-
-It rebuilds the extension whenever a source file changes, and Freelens
-reloads the extension after each rebuild, without a restart and without
-packing. Stop it with `ctrl`+`C`.
-
-Neither `pnpm build` nor `pnpm dev` type-checks; run `pnpm type:check` for
-that. A change to `main` or `renderer` in `package.json` needs Freelens
-restarted once.
-
-To check the extension in Freelens with an AI agent, see "Checking the
-Extension in Freelens Dev" in [AGENTS.md](AGENTS.md).
-
-### Check the code
-
-```sh
 pnpm type:check
 pnpm test:unit
-pnpm lint:check
-pnpm knip:check
-```
-
-and, for the formats that Biome does not cover:
-
-```sh
-pnpm trunk:check
-```
-
-### Integration tests
-
-The integration tests drive Freelens dev, started from a
-[freelensapp/freelens](https://github.com/freelensapp/freelens) checkout,
-against a [kind](https://kind.sigs.k8s.io/) cluster. In the Freelens checkout:
-
-```sh
-pnpm dev
-```
-
-Freelens dev lists no cluster until a kubeconfig is added in Preferences >
-Kubernetes > Kubeconfig Syncs. Add one with the kind cluster, for example:
-
-```sh
-kubectl config view --minify --flatten --context kind-kind > ~/kind-kind.kubeconfig
-```
-
-Then, with the kind cluster running, in the extension repository:
-
-```sh
 pnpm build
-pnpm test:integration
 ```
 
-The tests install the checkout in place, replacing any other installation of
-the extension in Freelens dev. They delete the `examples.example.freelens.app`
-CRD, and with it every `Example`, so use a kind cluster with nothing worth
-keeping. Without Freelens dev or the cluster the tests are skipped.
-
-Optional variables:
-
-- `TEST_KIND_CLUSTER_NAME`: the kind cluster, `kind` by default, used
-  through the context `kind-<name>`.
-- `FREELENS_CDP_URL`: the CDP endpoint of Freelens dev,
-  `http://127.0.0.1:9223` by default.
-- `FREELENS_MAIN_LOG`: a log of the main process to check for errors, such
-  as its `lens.log`. Without it only the renderer's errors are checked.
+`pnpm test:integration` attaches to a Freelens dev instance (checkout of freelensapp/freelens started with `pnpm dev`, CDP on port 9223, or `FREELENS_CDP_URL`) and expects a profile without Docker hosts.
 
 ## License
 
-Copyright (c) 2025-2026 Freelens Authors.
-
-[MIT License](https://opensource.org/licenses/MIT)
+MIT

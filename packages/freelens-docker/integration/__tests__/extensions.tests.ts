@@ -3,15 +3,16 @@
  * Licensed under MIT License. See LICENSE in root directory for more information.
  */
 
-// Installs this checkout in place in Freelens dev, uninstalling whatever
-// installation of the extension the app had, and opens its preferences.
+// Installs this checkout in place in Freelens dev, runs the Docker entity of
+// the Catalog, and checks that the extension's page shows its empty state.
+// The empty state needs a profile without Docker hosts.
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { appReady, connectApp, installExtension, openExtensionPreferences } from "./extension-helpers";
+import { appReady, connectApp, installExtension, runDockerEntity, waitForDockerPage } from "./extension-helpers";
 
 import type { AppSession } from "./extension-helpers";
 
-describe.skipIf(!(await appReady({ cluster: false })))("extensions page tests", () => {
+describe.skipIf(!(await appReady()))("freelens-docker integration", () => {
   let session: AppSession | undefined;
 
   beforeAll(async () => {
@@ -23,15 +24,29 @@ describe.skipIf(!(await appReady({ cluster: false })))("extensions page tests", 
     expect((await session?.close()) ?? []).toEqual([]);
   });
 
-  it("installs the extension", () => {
-    expect(session?.errors()).toEqual([]);
-  });
-
-  it("opens the extension's preferences", async () => {
+  const app = () => {
     if (!session) {
       throw new Error("The app is not connected");
     }
 
-    await openExtensionPreferences(session);
+    return session;
+  };
+
+  it("installs the extension without errors", () => {
+    expect(app().errors()).toEqual([]);
+  });
+
+  it("publishes the Docker entity in the Catalog", async () => {
+    expect(await runDockerEntity(app())).toBe("Docker");
+  });
+
+  it("opens the extension's page and shows the empty state", async () => {
+    await waitForDockerPage(app());
+    await app()
+      .window.getByText("Aucun hôte Docker.", { exact: true })
+      .waitFor({ timeout: 60 * 1000 });
+    await app()
+      .window.getByRole("button", { name: "Ajouter un hôte" })
+      .waitFor({ timeout: 60 * 1000 });
   });
 });

@@ -13,7 +13,7 @@ import {
 } from "./error-boundary";
 
 // A minimal stub extension - only `name` is read by the boundary.
-const extension = { name: "example-extension" } as Renderer.LensExtension;
+const extension = { name: "freelens-docker" } as Renderer.LensExtension;
 
 beforeEach(() => {
   // React reports an error that a boundary caught on the console as well.
@@ -54,7 +54,7 @@ describe("ErrorBoundary", () => {
     expect(screen.getByText("before")).toBeDefined();
     expect(screen.getByText("after")).toBeDefined();
     expect(Common.logger.error).toHaveBeenCalledTimes(1);
-    expect(Common.logger.error).toHaveBeenCalledWith("[example-extension]: Error: boom", expect.any(String));
+    expect(Common.logger.error).toHaveBeenCalledWith("[freelens-docker]: Error: boom", expect.any(String));
   });
 
   it("renders nothing in place of a child that throws with the fallback nothing, and logs it", () => {
@@ -70,7 +70,7 @@ describe("ErrorBoundary", () => {
     );
 
     expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Edit", "Delete"]);
-    expect(Common.logger.error).toHaveBeenCalledWith("[example-extension]: Error: menu item", expect.any(String));
+    expect(Common.logger.error).toHaveBeenCalledWith("[freelens-docker]: Error: menu item", expect.any(String));
   });
 
   it("renders its children without an error", () => {
@@ -168,7 +168,7 @@ describe("the registration wrappers", () => {
 
     expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["Edit", "Delete"]);
     expect(screen.queryByText(/menu item/)).toBeNull();
-    expect(Common.logger.error).toHaveBeenCalledWith("[example-extension]: Error: menu item", expect.any(String));
+    expect(Common.logger.error).toHaveBeenCalledWith("[freelens-docker]: Error: menu item", expect.any(String));
   });
 
   it("render nothing for a preference input or hint that throws, and leave the other one and the page rendered", () => {
@@ -190,10 +190,7 @@ describe("the registration wrappers", () => {
     expect(screen.getByText("hint")).toBeDefined();
     expect(screen.getByText("Broken")).toBeDefined();
     expect(screen.getByText("other preference")).toBeDefined();
-    expect(Common.logger.error).toHaveBeenCalledWith(
-      "[example-extension]: Error: preference input",
-      expect.any(String),
-    );
+    expect(Common.logger.error).toHaveBeenCalledWith("[freelens-docker]: Error: preference input", expect.any(String));
   });
 
   it("render nothing for a preference hint that throws, and leave the input rendered", () => {
@@ -211,7 +208,7 @@ describe("the registration wrappers", () => {
 
     expect(screen.getByText("input")).toBeDefined();
     expect(screen.queryByText(/preference hint/)).toBeNull();
-    expect(Common.logger.error).toHaveBeenCalledWith("[example-extension]: Error: preference hint", expect.any(String));
+    expect(Common.logger.error).toHaveBeenCalledWith("[freelens-docker]: Error: preference hint", expect.any(String));
   });
 
   it("keep an error of a Workloads Overview item inside the item, and leave the host's panels rendered", () => {
@@ -228,6 +225,6 @@ describe("the registration wrappers", () => {
 
     expect(screen.getByText("Error: overview item")).toBeDefined();
     expect(screen.getByText("host panel")).toBeDefined();
-    expect(Common.logger.error).toHaveBeenCalledWith("[example-extension]: Error: overview item", expect.any(String));
+    expect(Common.logger.error).toHaveBeenCalledWith("[freelens-docker]: Error: overview item", expect.any(String));
   });
 });

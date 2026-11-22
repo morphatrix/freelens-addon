@@ -9,14 +9,13 @@
 // with Playwright. Its name does not match `*.tests.ts`, so Vitest does not
 // collect it as a test file.
 
-import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { chromium } from "playwright";
 
-import type { Browser, ConsoleMessage, Frame, Locator, Page } from "playwright";
+import type { Browser, ConsoleMessage, Locator, Page } from "playwright";
 
-export const extensionName = "@freelensapp/example-extension";
+export const extensionName = "freelens-docker";
 
 // The root of this checkout, installed in place and read for the manifests.
 const extensionDir = path.resolve(import.meta.dirname, "..", "..");
@@ -29,31 +28,6 @@ const cdpUrl = process.env.FREELENS_CDP_URL || "http://127.0.0.1:9223";
 // `pnpm dev` of Freelens, or its `lens.log`. Without it only the renderer's
 // errors are checked.
 const mainLogFile = process.env.FREELENS_MAIN_LOG;
-
-// The kind cluster the sessions run against.
-export const kindClusterName = process.env.TEST_KIND_CLUSTER_NAME || "kind";
-
-// The namespace of the test objects, created by the fixtures.
-const testNamespace = "integration-tests";
-
-// The CRD of every API version of the extension's kind.
-const crdName = "examples.example.freelens.app";
-
-// The package name with `@` dropped and `/` turned into `--`
-// (`sanitizeExtensionName` in Freelens's `lens-extension.ts`).
-const sanitizedExtensionId = extensionName.replace("@", "").replace("/", "--");
-
-// The link inside the sidebar item of the extension's cluster page: the
-// `clusterPageMenus` id, after the sanitized package name. Only the link
-// navigates.
-const pageLinkTestId = `link-for-sidebar-item-${sanitizedExtensionId}-example`;
-
-// The title and the input label of the extension's `appPreferences` entry.
-const preferencesTitle = "Example Preferences";
-const preferencesInputLabel = "Example checkbox";
-
-// The name of the test object in `examples/<version>/test`.
-const testObjectName = "test";
 
 const viewTimeout = { timeout: 60 * 1000 };
 
@@ -103,12 +77,11 @@ export interface AppSession {
 }
 
 /**
- * Whether Freelens dev answers on its CDP endpoint and the kind cluster is
- * reachable. Outside CI a session skips with a warning otherwise; in CI the
+ * Whether Freelens dev answers on its CDP endpoint. Outside CI a session skips with a warning otherwise; in CI the
  * run fails, so that a mistake in the workflow does not turn into a silent
  * skip.
  */
-export async function appReady({ cluster }: { cluster: boolean }): Promise<boolean> {
+export async function appReady(): Promise<boolean> {
   let reason: string | undefined;
 
   try {
@@ -119,12 +92,6 @@ export async function appReady({ cluster }: { cluster: boolean }): Promise<boole
     }
   } catch (error) {
     reason = `Freelens dev does not answer on ${cdpUrl}: ${error instanceof Error ? error.message : error}`;
-  }
-
-  if (!reason && cluster) {
-    if (spawnSync("kubectl", ["--context", `kind-${kindClusterName}`, "get", "--raw", "/readyz"]).status !== 0) {
-      reason = `the kind cluster ${kindClusterName} is not reachable`;
-    }
   }
 
   if (!reason) {
@@ -508,306 +475,47 @@ export async function installExtension({ window }: AppSession, { reinstall = fal
 }
 
 /**
- * Opens the extension's tab in the "Extensions" tab group of the preferences,
- * and waits for the title and the input label of the extension's block. The
- * entry sets no `showInPreferencesTab`, so it is on the page of that tab
- * (`registrator-for-preference-items.injectable.tsx` in Freelens). It does not
- * change the preference.
+ * Runs the extension's catalog entity from the Catalog, as a click on its card
+ * does: finds it by API version and kind, and calls its `onRun`. Returns the
+ * entity's name.
  */
-export async function openExtensionPreferences({ window }: AppSession) {
-  await navigate(window, `/preferences/extension/${sanitizedExtensionId}`);
-
-  const page = window.locator(
-    `[data-preference-page-test="preference-item-for-extension-${sanitizedExtensionId}-page"]`,
-  );
-
-  await page.getByText(preferencesTitle, { exact: true }).waitFor(viewTimeout);
-  await page.getByText(preferencesInputLabel, { exact: true }).waitFor(viewTimeout);
-}
-
-/**
- * The catalog id of the kind cluster, looked up by its name.
- */
-async function kindClusterId(window: Page): Promise<string> {
-  const id = await window.waitForFunction(
-    (name) =>
-      globalThis.FreelensExtensionApi.Renderer?.Catalog.catalogEntities
-        .getItemsForApiKind("entity.k8slens.dev/v1alpha1", "KubernetesCluster")
-        .find((entity) => entity.getName() === name)
-        ?.getId(),
-    `kind-${kindClusterName}`,
-    viewTimeout,
-  );
-
-  return id.jsonValue() as Promise<string>;
-}
-
-/**
- * The phase of the kind cluster in the catalog: `connected`, `connecting`,
- * `disconnected`.
- */
-async function kindClusterPhase(window: Page, id: string): Promise<string | undefined> {
-  return window.evaluate(
-    (id) => globalThis.FreelensExtensionApi.Renderer?.Catalog.catalogEntities.getById(id)?.status.phase,
-    id,
-  );
-}
-
-/**
- * Disconnects the kind cluster if it is connected, and waits until it is
- * disconnected. The app reads which versions of a CRD are served when it
- * connects, so a session that changes the CRDs starts and ends with a
- * disconnected cluster. Only the kind cluster is touched; the app may have
- * others.
- */
-export async function disconnectKindCluster({ window }: AppSession) {
-  const id = await kindClusterId(window);
-
-  if ((await kindClusterPhase(window, id)) === "disconnected") {
-    return;
-  }
-
-  console.log(`disconnect kind-${kindClusterName}`);
+export async function runDockerEntity({ window }: AppSession): Promise<string> {
   await navigate(window, "/catalog");
-  await window.evaluate(async (id) => {
-    const entity = globalThis.FreelensExtensionApi.Renderer?.Catalog.catalogEntities.getById(id);
 
-    if (!entity || !("disconnect" in entity) || typeof entity.disconnect !== "function") {
-      throw new Error(`The catalog has no cluster ${id}`);
-    }
-
-    await entity.disconnect();
-  }, id);
-  await window.waitForFunction(
-    (id) =>
-      globalThis.FreelensExtensionApi.Renderer?.Catalog.catalogEntities.getById(id)?.status.phase === "disconnected",
-    id,
+  const name = await window.waitForFunction(
+    () =>
+      globalThis.FreelensExtensionApi.Renderer?.Catalog.catalogEntities
+        .getItemsForApiKind("freelens.app/v1alpha1", "DockerWorkspace")
+        .find((entity) => entity.getName() === "Docker")
+        ?.getName(),
+    null,
     viewTimeout,
   );
-}
 
-/**
- * Connects the kind cluster, selects the namespace of the test objects, and
- * returns the cluster's frame, where the extension's pages, details and menus
- * render.
- *
- * When the frame does not render and the dev file route of Freelens dev has
- * failed a request since the cluster was opened, a module of the frame did not
- * load (see `devFileRouteFailurePattern`), and the frame is loaded once more.
- * A frame that does not render for any other reason fails on the timeout.
- */
-export async function openKindCluster(session: AppSession): Promise<Frame> {
-  const { window } = session;
-  const id = await kindClusterId(window);
-  const failuresBefore = session.devFileRouteFailures().length;
+  await window.evaluate(() => {
+    const entity = globalThis.FreelensExtensionApi.Renderer?.Catalog.catalogEntities
+      .getItemsForApiKind("freelens.app/v1alpha1", "DockerWorkspace")
+      .find((entity) => entity.getName() === "Docker");
 
-  await navigate(window, `/cluster/${id}`);
-
-  const element = await window.waitForSelector(`#cluster-frame-${id}`, viewTimeout);
-  const frame = await element.contentFrame();
-
-  if (!frame) {
-    throw new Error(`No iframe for kind-${kindClusterName}`);
-  }
-
-  const sidebarSelector = "[data-testid=cluster-sidebar]";
-
-  try {
-    await frame.waitForSelector(sidebarSelector, viewTimeout);
-  } catch (error) {
-    const failures = session.devFileRouteFailures().slice(failuresBefore);
-
-    if (failures.length === 0) {
-      throw error;
+    if (!entity) {
+      throw new Error("The catalog has no Docker entity");
     }
 
-    console.log(`reload the frame of kind-${kindClusterName}: the dev file route failed ${failures.join(", ")}`);
-    await frame.goto(frame.url(), viewTimeout);
-    await frame.waitForSelector(sidebarSelector, viewTimeout);
-  }
-
-  await selectTestNamespace(frame);
-
-  return frame;
-}
-
-/**
- * Clicks a sidebar item of the cluster frame. The entries navigate in their
- * `onClick`, and a dispatched click reaches it even while the cluster overview
- * re-lays out over the click point (`clickSidebarItem` in Freelens's
- * integration helpers).
- */
-async function clickSidebarItem(frame: Frame, testId: string) {
-  await frame.dispatchEvent(`[data-testid="${testId}"]`, "click");
-}
-
-/**
- * Selects the namespace of the test objects in the namespace filter of the
- * extension's page, which its `KubeObjectListLayout` renders for a namespaced
- * resource. The selection holds for every namespaced list of the cluster, and
- * the app keeps it, so it is made only when the filter shows another one. The
- * session opens no page of the host, whose requests can log errors of their
- * own: the Pods page asks for pod metrics, and kind has no metrics server.
- */
-async function selectTestNamespace(frame: Frame) {
-  await frame.waitForSelector(`[data-testid="${pageLinkTestId}"]`, viewTimeout);
-  await clickSidebarItem(frame, pageLinkTestId);
-
-  const label = frame.locator(".NamespaceSelect").getByText(`Namespace: ${testNamespace}`, { exact: true });
-  const namespaceSelect = await frame.waitForSelector(".NamespaceSelect", viewTimeout);
-
-  if (await label.count()) {
-    return;
-  }
-
-  console.log(`select namespace ${testNamespace}`);
-  await namespaceSelect.click();
-  await namespaceSelect.type(testNamespace);
-  await namespaceSelect.press("Enter");
-  await namespaceSelect.click();
-  await label.waitFor(viewTimeout);
-}
-
-/**
- * Runs kubectl against the kind cluster, never the current context, and fails
- * with its stderr when it exits non-zero.
- */
-function kubectl(...args: string[]): string {
-  const argv = ["--context", `kind-${kindClusterName}`, ...args];
-  const command = `kubectl ${argv.join(" ")}`;
-
-  console.log(command);
-
-  const { error, status, signal, stdout, stderr } = spawnSync("kubectl", argv, {
-    encoding: "utf8",
-    timeout: 5 * 60 * 1000,
+    // The entity's onRun reads nothing from its context.
+    void entity.onRun?.({} as never);
   });
 
-  if (error) {
-    throw new Error(`${command} failed: ${error.message}`);
-  }
-
-  if (status !== 0) {
-    throw new Error(`${command} exited with ${status ?? signal}: ${stderr.trim()}`);
-  }
-
-  if (stdout.trim()) {
-    console.log(stdout.trim());
-  }
-
-  return stdout;
+  return name.jsonValue() as Promise<string>;
 }
 
 /**
- * Removes what an earlier run left, then applies the CRD of the API version
- * and, once it is established, the test objects.
+ * Waits until the root frame is on the extension's page, the path
+ * `/extension/<name>/<pageId>`.
  */
-export function setUpCluster(version: string) {
-  kubectl("delete", "namespace", testNamespace, "--ignore-not-found", "--wait");
-  kubectl("delete", "crd", crdName, "--ignore-not-found", "--wait");
-
-  kubectl("apply", "-k", path.join(extensionDir, "examples", version, "crds"));
-  kubectl("wait", "--for=condition=Established", `crd/${crdName}`, "--timeout=120s");
-  kubectl("apply", "-k", path.join(extensionDir, "integration", "fixtures", version));
-}
-
-/**
- * Deletes the test objects and the CRD of the API version.
- */
-export function tearDownCluster(version: string) {
-  try {
-    kubectl(
-      "delete",
-      "-k",
-      path.join(extensionDir, "integration", "fixtures", version),
-      "--ignore-not-found",
-      "--wait",
-    );
-  } finally {
-    kubectl("delete", "-k", path.join(extensionDir, "examples", version, "crds"), "--ignore-not-found", "--wait");
-  }
-}
-
-/**
- * Closes the details drawer if it is open: a click on a row toggles it.
- */
-async function closeDetails(frame: Frame) {
-  const details = frame.locator(".KubeObjectDetails");
-
-  if (await details.isVisible()) {
-    await frame.locator("body").press("Escape");
-    await details.waitFor({ state: "hidden", ...viewTimeout });
-  }
-}
-
-/**
- * Opens the extension's page from the sidebar and returns the table row of the
- * test object.
- */
-export async function openListPage(frame: Frame): Promise<Locator> {
-  await frame.waitForSelector(`[data-testid="${pageLinkTestId}"]`, viewTimeout);
-  await clickSidebarItem(frame, pageLinkTestId);
-  await closeDetails(frame);
-
-  const row = frame
-    .locator(".TableRow")
-    .filter({ has: frame.locator(".TableCell").getByText(testObjectName, { exact: true }) });
-
-  await row.waitFor(viewTimeout);
-
-  return row;
-}
-
-/**
- * Opens the details of the row's object and returns the value of the details
- * panel's `Api Version` item, after checking that the extension's error
- * boundary rendered no error page in the drawer.
- */
-export async function openDetails(frame: Frame, row: Locator): Promise<string | null> {
-  await row.getByText(testObjectName, { exact: true }).click();
-
-  const details = frame.locator(".KubeObjectDetails");
-  const apiVersion = details
-    .locator(".DrawerItem")
-    .filter({ has: frame.locator(".name").getByText("Api Version", { exact: true }) })
-    .locator(".value");
-
-  await apiVersion.waitFor(viewTimeout);
-
-  // The class of `ErrorPage`, as CSS modules name it in the bundle.
-  const errorPages = await details.locator('[class*="_errorPage_"]').count();
-
-  if (errorPages > 0) {
-    throw new Error(`The details drawer shows ${errorPages} error page(s) of the extension`);
-  }
-
-  return apiVersion.textContent();
-}
-
-/**
- * Opens the context menu of the row and returns the menu, which the host
- * renders outside the row.
- */
-export async function openRowMenu(frame: Frame, row: Locator): Promise<Locator> {
-  const trigger = row.locator('.TableCell.menu [data-testid^="icon-for-menu-actions-for-kube-object-menu-for-"]');
-  const triggerTestId = await trigger.getAttribute("data-testid", viewTimeout);
-
-  if (!triggerTestId) {
-    throw new Error("The row has no menu");
-  }
-
-  await trigger.click();
-
-  const menu = frame.getByTestId(triggerTestId.replace(/^icon-for-/, ""));
-
-  await menu.waitFor(viewTimeout);
-
-  return menu;
-}
-
-/**
- * Waits for the item of the menu with the title.
- */
-export async function waitForMenuItem(menu: Locator, title: string) {
-  await menu.locator(".MenuItem .title").getByText(title, { exact: true }).waitFor(viewTimeout);
+export async function waitForDockerPage({ window }: AppSession) {
+  await window.waitForFunction(
+    (path) => globalThis.location.pathname === path,
+    `/extension/${extensionName}/docker`,
+    viewTimeout,
+  );
 }
