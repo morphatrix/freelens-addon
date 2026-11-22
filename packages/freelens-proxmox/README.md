@@ -1,12 +1,49 @@
 # freelens-proxmox
 
-Freelens extension (API v2, Freelens 2.1.0) for Proxmox VE hosts. Version 0.1.0: package skeleton, the Proxmox entry of the Catalog and an empty page ("Aucun hôte Proxmox").
+Extension Freelens (API v2, Freelens 2.1.0) pour hotes Proxmox VE.
 
-## Install
+## Fonctionnalites 0.1.0
 
-1. `pnpm install && pnpm build && pnpm pack` produces `freelens-proxmox-0.1.0.tgz`.
-2. In Freelens, Extensions, install the tarball, then restart Freelens completely so the Proxmox entry appears in the Catalog.
+- Hotes Proxmox ajoutes par jeton API.
+- Arbre et tableau : noeuds, VM, CT, stockages, avec CPU, memoire, disque et uptime (rafraichis toutes les 5 s).
+- Actions sur VM et CT : demarrer, arreter proprement, redemarrer, suspendre, reprendre, forcer l arret (confirmation demandee).
+- Taches et journal.
 
-## Development
+## Installation
 
-`pnpm test:unit`, `pnpm type:check`, `pnpm biome:check`, `pnpm build`.
+1. `pnpm install && pnpm build && pnpm pack` produit `freelens-proxmox-0.1.0.tgz`.
+2. Dans Freelens, ouvrir Extensions, installer le tgz depuis le chemin `freelens-proxmox-0.1.0.tgz`.
+3. Cliquer sur Enable (tarball local, sans checksum).
+
+## Creer le jeton
+
+```bash
+pveum user add freelens@pve --comment Freelens
+pveum acl modify / --users freelens@pve --roles Administrator --propagate 1
+pveum user token add freelens@pve app --privsep 0
+```
+
+Le secret affiche une seule fois se colle dans le champ « Secret du jeton ». Il est stocke par le magasin d identifiants de Freelens, jamais dans hosts.json, et n est jamais renvoye a l interface.
+
+Des droits plus restreints sont possibles (PVEAuditor + PVEVMAdmin), mais les fonctions a venir (administration) demandent Administrator.
+
+## TLS
+
+- La verification utilise les CA de Node plus le magasin systeme. Une CA interne installee dans le trousseau macOS suffit.
+- Sinon, l empreinte SHA-256 du certificat est affichee et peut etre epinglee.
+- Un certificat epingle renouvele impose de re-tester la connexion et de re-epingler l empreinte.
+
+## Revocation
+
+```bash
+pveum user token remove freelens@pve app
+pveum user delete freelens@pve
+```
+
+## Feuille de route
+
+- 0.2 : consoles
+- 0.3 : snapshots et sauvegardes
+- 0.4 : creation et edition
+- 0.5 : stockage et reseau
+- 0.6 : administration
