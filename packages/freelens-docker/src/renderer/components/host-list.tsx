@@ -1,8 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
 import { useState } from "react";
-import { hostStatusColor } from "../format";
-import { errorMessage } from "../ipc";
+import { errorMessage, hostStatusColor } from "../format";
 
 import type { HostConfig, HostState } from "../../common/types";
 import type { DockerStore } from "../store";

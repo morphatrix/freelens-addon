@@ -1,5 +1,6 @@
 import { action, computed, observable, runInAction } from "mobx";
 import { IPC } from "../common/types";
+import { errorMessage } from "./format";
 
 import type { ContainerAction, ContainerStats, ContainerSummary, HostConfig, HostId, HostState } from "../common/types";
 
@@ -24,6 +25,10 @@ export class DockerStore {
   @observable accessor filter = "";
   /** False until the first host list arrives, so the page does not flash its empty state. */
   @observable accessor hostsLoaded = false;
+  /** Why the last host list failed; null once one succeeds. */
+  @observable accessor loadError: string | null = null;
+  /** Why main could not watch or list the selected host; null on the next selection. */
+  @observable accessor watchError: string | null = null;
 
   private ipc?: IpcLike;
 
@@ -47,24 +52,34 @@ export class DockerStore {
       ipc.listen(IPC.evContainers, (_e, hostId: HostId, list: ContainerSummary[]) => this.setContainers(hostId, list)),
       ipc.listen(IPC.evStats, (_e, hostId: HostId, list: ContainerStats[]) => this.setStats(hostId, list)),
     ];
-    void this.reloadHosts().catch(() => undefined);
+    // reloadHosts records its failure in loadError, which the page shows.
+    this.reloadHosts().catch(() => undefined);
     return () => {
       for (const dispose of disposers) dispose();
       if (this.ipc === ipc) this.ipc = undefined;
     };
   }
 
-  /** Reads the hosts and their states again; keeps the selection when the host still exists. */
+  /**
+   * Reads the hosts and their states again; keeps the selection when the host still exists.
+   * A failure is kept in `loadError` and rethrown. Nothing changes once the store is detached.
+   */
   async reloadHosts(): Promise<void> {
     const ipc = this.ipc;
     if (!ipc) return;
-    const [hosts, states] = (await Promise.all([ipc.invoke(IPC.hostsList), ipc.invoke(IPC.hostsStates)])) as [
-      HostConfig[],
-      HostState[],
-    ];
+    let hosts: HostConfig[];
+    let states: HostState[];
+    try {
+      [hosts, states] = await Promise.all([ipc.invoke(IPC.hostsList), ipc.invoke(IPC.hostsStates)]);
+    } catch (e) {
+      if (this.ipc === ipc) runInAction(() => (this.loadError = errorMessage(e)));
+      throw e;
+    }
+    if (this.ipc !== ipc) return;
     runInAction(() => {
       this.hosts = hosts;
       this.hostsLoaded = true;
+      this.loadError = null;
       this.setStates(states);
       const ids = new Set(hosts.map((h) => h.id));
       for (const id of [...this.containers.keys()]) if (!ids.has(id)) this.containers.delete(id);
@@ -76,10 +91,15 @@ export class DockerStore {
   @action select(id: HostId | null): void {
     this.selected = id;
     this.stats.clear();
+    this.watchError = null;
     const ipc = this.ipc;
     if (!ipc) return;
-    ipc.invoke(IPC.watchSelect, id).catch(() => undefined);
-    if (id !== null) ipc.invoke(IPC.watchRefresh, id).catch(() => undefined);
+    const failed = (e: unknown) =>
+      runInAction(() => {
+        if (this.ipc === ipc && this.selected === id) this.watchError = errorMessage(e);
+      });
+    ipc.invoke(IPC.watchSelect, id).catch(failed);
+    if (id !== null) ipc.invoke(IPC.watchRefresh, id).catch(failed);
   }
 
   /** Lists the selected host again and reloads the hosts. */

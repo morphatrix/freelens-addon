@@ -12,9 +12,12 @@ class FakeIpc implements IpcLike {
   invokes: [string, ...unknown[]][] = [];
   listeners = new Map<string, Set<Listener>>();
   replies: Record<string, unknown> = {};
+  failures: Record<string, Error> = {};
 
   async invoke(channel: string, ...args: unknown[]): Promise<unknown> {
     this.invokes.push([channel, ...args]);
+    const failure = this.failures[channel];
+    if (failure) throw failure;
     return this.replies[channel];
   }
 
@@ -171,5 +174,112 @@ describe("DockerStore", () => {
     await flush();
     await store.containerAction("c1", "restart");
     expect(ipc.invokes).toContainEqual([IPC.containersAction, "a", "c1", "restart"]);
+  });
+
+  it("a failed first load sets loadError instead of loading forever, and a retry clears it", async () => {
+    const ipc = new FakeIpc();
+    ipc.failures[IPC.hostsList] = new Error("Error invoking remote method 'hosts:list': Error: no handler");
+    ipc.replies[IPC.hostsStates] = [];
+    const store = new DockerStore();
+    store.attach(ipc);
+    await flush();
+    expect(store.loadError).toBe("no handler");
+    expect(store.hostsLoaded).toBe(false);
+
+    delete ipc.failures[IPC.hostsList];
+    ipc.replies[IPC.hostsList] = [host("a")];
+    await store.reloadHosts();
+    expect(store.loadError).toBeNull();
+    expect(store.hostsLoaded).toBe(true);
+    expect(store.selected).toBe("a");
+  });
+
+  it("a failed watch:select or watch:refresh is surfaced as watchError", async () => {
+    const ipc = new FakeIpc();
+    ipc.replies[IPC.hostsList] = [host("a"), host("b")];
+    ipc.replies[IPC.hostsStates] = [];
+    const store = new DockerStore();
+    store.attach(ipc);
+    await flush();
+    expect(store.watchError).toBeNull();
+
+    ipc.failures[IPC.watchRefresh] = new Error("unknown host: b");
+    store.select("b");
+    await flush();
+    expect(store.watchError).toBe("unknown host: b");
+
+    delete ipc.failures[IPC.watchRefresh];
+    store.select("a");
+    expect(store.watchError).toBeNull();
+  });
+
+  it("reloadHosts resolving after dispose changes nothing", async () => {
+    const ipc = new FakeIpc();
+    ipc.replies[IPC.hostsList] = [host("a")];
+    ipc.replies[IPC.hostsStates] = [];
+    const store = new DockerStore();
+    const dispose = store.attach(ipc);
+    dispose();
+    await flush();
+    expect(store.selected).toBeNull();
+    expect(store.hostsLoaded).toBe(false);
+    expect(ipc.channels()).not.toContain(IPC.watchSelect);
+  });
+
+  it("reloadHosts selects the fallback host through watch:select", async () => {
+    const ipc = new FakeIpc();
+    ipc.replies[IPC.hostsList] = [host("a"), host("b")];
+    ipc.replies[IPC.hostsStates] = [];
+    const store = new DockerStore();
+    store.attach(ipc);
+    await flush();
+    store.select("b");
+    ipc.invokes = [];
+    ipc.replies[IPC.hostsList] = [host("a")];
+    await store.reloadHosts();
+    expect(ipc.invokes).toContainEqual([IPC.watchSelect, "a"]);
+  });
+
+  it("refresh lists the selected host and reloads hosts and states", async () => {
+    const ipc = new FakeIpc();
+    ipc.replies[IPC.hostsList] = [host("a")];
+    ipc.replies[IPC.hostsStates] = [];
+    const store = new DockerStore();
+    store.attach(ipc);
+    await flush();
+    ipc.invokes = [];
+    ipc.replies[IPC.hostsStates] = [{ hostId: "a", status: "up", running: 3, total: 4 }];
+    await store.refresh();
+    expect(ipc.invokes).toContainEqual([IPC.watchRefresh, "a"]);
+    expect(ipc.channels()).toEqual(expect.arrayContaining([IPC.hostsList, IPC.hostsStates]));
+    expect(store.states.get("a")?.running).toBe(3);
+  });
+
+  it("deleteHost deletes in main, then reloads and moves the selection", async () => {
+    const ipc = new FakeIpc();
+    ipc.replies[IPC.hostsList] = [host("a"), host("b")];
+    ipc.replies[IPC.hostsStates] = [];
+    const store = new DockerStore();
+    store.attach(ipc);
+    await flush();
+    ipc.emit(IPC.evContainers, "a", [container("1", "web", "nginx")]);
+    ipc.replies[IPC.hostsList] = [host("b")];
+    await store.deleteHost("a");
+    expect(ipc.invokes).toContainEqual([IPC.hostsDelete, "a"]);
+    expect(store.hosts.map((h) => h.id)).toEqual(["b"]);
+    expect(store.containers.has("a")).toBe(false);
+    expect(store.selected).toBe("b");
+  });
+
+  it("deleteHost rejects with main's error and keeps the host", async () => {
+    const ipc = new FakeIpc();
+    ipc.replies[IPC.hostsList] = [host("a")];
+    ipc.replies[IPC.hostsStates] = [];
+    const store = new DockerStore();
+    store.attach(ipc);
+    await flush();
+    ipc.failures[IPC.hostsDelete] = new Error("disk full");
+    await expect(store.deleteHost("a")).rejects.toThrow("disk full");
+    expect(store.hosts.map((h) => h.id)).toEqual(["a"]);
   });
 });

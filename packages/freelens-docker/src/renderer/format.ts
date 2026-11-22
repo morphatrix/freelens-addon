@@ -31,3 +31,9 @@ export function hostStatusColor(status: HostStatus | undefined): string {
   if (status === "down") return "var(--colorError)";
   return "var(--colorWarning)";
 }
+
+/** Electron prefixes a rejected invoke with the channel; the user sees main's message only. */
+export function errorMessage(e: unknown): string {
+  const text = e instanceof Error ? e.message : String(e);
+  return text.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, "");
+}

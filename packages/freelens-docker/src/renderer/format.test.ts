@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatMemory, formatPorts, uptimeOf } from "./format";
+import { errorMessage, formatMemory, formatPorts, uptimeOf } from "./format";
 
 describe("format", () => {
   it("memory without a cgroup is n/a", () => {
@@ -21,5 +21,12 @@ describe("format", () => {
   it("uptime is read from the status of a running container", () => {
     expect(uptimeOf({ state: "running", status: "Up 2 hours (healthy)" })).toBe("2 hours");
     expect(uptimeOf({ state: "exited", status: "Exited (0) 3 days ago" })).toBe("");
+  });
+
+  it("error messages drop Electron's invoke prefix", () => {
+    expect(
+      errorMessage(new Error("Error invoking remote method 'containers:action': Error: container not found: x")),
+    ).toBe("container not found: x");
+    expect(errorMessage("plain")).toBe("plain");
   });
 });

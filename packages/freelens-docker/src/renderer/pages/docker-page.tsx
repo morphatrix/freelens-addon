@@ -3,7 +3,7 @@ import { observer } from "mobx-react";
 import { useEffect, useState } from "react";
 import { ContainersTable } from "../components/containers-table";
 import { HostList } from "../components/host-list";
-import { errorMessage } from "../ipc";
+import { errorMessage } from "../format";
 import { DockerStore } from "../store";
 
 import type { ContainerAction, ContainerSummary, HostConfig } from "../../common/types";
@@ -63,9 +63,17 @@ export const DockerPage = observer(({ ipc, onOpenDetail, onEditHost = todo }: Do
   const root = { width: "100%", height: "100%", zIndex: 1, display: "flex" } as const;
 
   if (!store.hostsLoaded) {
+    const error = store.loadError;
     return (
-      <div style={root}>
-        <Spinner center />
+      <div style={{ ...root, flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 16 }}>
+        {error === null ? (
+          <Spinner center />
+        ) : (
+          <>
+            <p style={{ color: "var(--colorError)" }}>Impossible de lire les hôtes : {error}</p>
+            <Button primary label="Réessayer" onClick={() => store.reloadHosts().catch(() => undefined)} />
+          </>
+        )}
       </div>
     );
   }
@@ -106,6 +114,9 @@ export const DockerPage = observer(({ ipc, onOpenDetail, onEditHost = todo }: Do
             onClick={() => store.refresh().catch((e: unknown) => Notifications.error(errorMessage(e)))}
           />
         </div>
+        {store.watchError !== null && (
+          <div style={{ color: "var(--colorError)", marginBottom: 12 }}>{store.watchError}</div>
+        )}
         {state?.status === "down" && (
           <div style={{ color: "var(--colorError)", marginBottom: 12 }}>{state.error ?? "down"}</div>
         )}
