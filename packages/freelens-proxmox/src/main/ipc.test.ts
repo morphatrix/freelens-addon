@@ -105,6 +105,17 @@ describe("hostsSave", () => {
     expect(h.hosts.get("gen-id")?.name).toBe("Renamed");
   });
 
+  it("requires a new secret when address, port or token id change", async () => {
+    const h = harness();
+    await h.call(IPC.hostsSave, draft());
+    for (const over of [{ address: "evil.example" }, { port: 9999 }, { tokenId: "other@pam!x" }]) {
+      await expect(h.call(IPC.hostsSave, draft({ id: "gen-id", tokenSecret: "", ...over }))).rejects.toThrow("secret");
+    }
+    expect(h.hosts.get("gen-id")?.address).toBe("10.0.0.20");
+    await h.call(IPC.hostsSave, draft({ id: "gen-id", tokenSecret: "new", address: "10.0.0.21" }));
+    expect(h.secrets.get("gen-id")).toBe("new");
+  });
+
   it("rejects an invalid draft", async () => {
     const h = harness();
     await expect(h.call(IPC.hostsSave, draft({ tokenId: "bad" }))).rejects.toThrow();
@@ -157,6 +168,25 @@ describe("hostsTest", () => {
     const r = (await h.call(IPC.hostsTest, draft({ id: "gen-id", tokenSecret: "" }))) as { ok: boolean };
     expect(r.ok).toBe(true);
     expect(h.requests[0]?.secret).toBe(SECRET);
+  });
+
+  it("never sends the stored secret to a changed address, port or token id", async () => {
+    const h = harness();
+    await h.call(IPC.hostsSave, draft());
+    h.requests.length = 0;
+    for (const over of [{ address: "evil.example" }, { port: 9999 }, { tokenId: "other@pam!x" }]) {
+      const r = (await h.call(IPC.hostsTest, draft({ id: "gen-id", tokenSecret: "", ...over }))) as {
+        ok: boolean;
+        error?: string;
+      };
+      expect(r).toMatchObject({ ok: false, error: "secret du jeton requis" });
+    }
+    expect(h.requests).toHaveLength(0);
+    expect(h.created).toHaveLength(0);
+    const renewed = (await h.call(IPC.hostsTest, draft({ id: "gen-id", tokenSecret: "", tlsFingerprint: FP }))) as {
+      ok: boolean;
+    };
+    expect(renewed.ok).toBe(true);
   });
 
   it("fails without a secret, and never echoes the secret in an error", async () => {

@@ -102,7 +102,15 @@ export class HostWatcher {
   /** Takes the host list into account (added, changed, deleted hosts) and polls everything now. */
   async refresh(): Promise<void> {
     this.sync();
-    await Promise.all([...this.runtimes.values()].map((rt) => this.poll(rt)));
+    await Promise.all(
+      [...this.runtimes.values()].map((rt) => {
+        if (rt.inflight) {
+          rt.rerun = true;
+          return Promise.resolve();
+        }
+        return this.poll(rt);
+      }),
+    );
   }
 
   states(): HostState[] {
@@ -172,8 +180,17 @@ export class HostWatcher {
     this.emitStates();
   }
 
+  /** A throwing broadcast must neither mark the host down nor escape as an unhandled rejection. */
+  private safeEmit(channel: string, ...args: unknown[]): void {
+    try {
+      this.deps.emit(channel, ...args);
+    } catch {
+      // Nothing to do: the next change emits again.
+    }
+  }
+
   private emitStates(): void {
-    this.deps.emit(IPC.evHostsState, this.states());
+    this.safeEmit(IPC.evHostsState, this.states());
   }
 
   private async poll(rt: Runtime): Promise<void> {
@@ -187,10 +204,10 @@ export class HostWatcher {
       if (this.selected === id) {
         const resources = parseResources(await t.request("GET", "/cluster/resources"));
         if (!this.current(rt, gen) || this.selected !== id) return;
-        this.deps.emit(IPC.evResources, id, resources);
+        this.safeEmit(IPC.evResources, id, resources);
         const tasks = parseTasks(await t.request("GET", "/cluster/tasks"));
         if (!this.current(rt, gen) || this.selected !== id) return;
-        this.deps.emit(IPC.evTasks, id, tasks);
+        this.safeEmit(IPC.evTasks, id, tasks);
         if (version === undefined) {
           version = await this.readVersion(t);
         }
@@ -204,7 +221,7 @@ export class HostWatcher {
       rt.inflight = false;
       if (rt.rerun) {
         rt.rerun = false;
-        if (this.selected === id) void this.poll(rt);
+        if (this.current(rt, gen)) void this.poll(rt);
       }
     }
   }

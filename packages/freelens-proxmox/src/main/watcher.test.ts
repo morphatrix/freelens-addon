@@ -138,6 +138,41 @@ describe("HostWatcher", () => {
     w.stop();
   });
 
+  it("refresh during a poll in flight is followed by a fresh poll", async () => {
+    const m = manual();
+    const { w } = setup([host("a")], { a: m.t });
+    w.start();
+    w.select("a");
+    await flush();
+    void w.refresh();
+    await flush();
+    expect(m.calls).toHaveLength(1);
+    m.calls[0]!.reject(new Error("x"));
+    await flush();
+    expect(m.calls).toHaveLength(2);
+    w.stop();
+  });
+
+  it("survives a throwing emit", async () => {
+    const t = table({
+      "/cluster/resources": () => [],
+      "/cluster/tasks": () => [],
+      "/version": () => ({ version: "8" }),
+    });
+    const w = new HostWatcher({
+      hosts: () => [host("a")],
+      transport: async () => t.t,
+      emit: () => {
+        throw new Error("broadcast");
+      },
+    });
+    w.start();
+    w.select("a");
+    await flush();
+    expect(w.states()[0]).toMatchObject({ status: "up" });
+    w.stop();
+  });
+
   it("goes down with the error then back up, without a tight loop", async () => {
     let fail = true;
     let n = 0;

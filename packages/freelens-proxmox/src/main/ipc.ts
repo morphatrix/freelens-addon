@@ -68,6 +68,9 @@ export function createTransports(
   return { get, invalidate: (hostId: string) => void cache.delete(hostId) };
 }
 
+const sameEndpoint = (a: Omit<HostConfig, "id">, b: Omit<HostConfig, "id">): boolean =>
+  a.address === b.address && a.port === b.port && a.tokenId === b.tokenId;
+
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** Validates a draft and returns its normalised, secret-free host fields. */
@@ -119,6 +122,8 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     const existing = draft.id ? registry.get(draft.id) : undefined;
     if (draft.id && !existing) throw new Error("hote inconnu");
     if (!existing && !secret) throw new Error("secret du jeton requis");
+    // The stored secret stays bound to the endpoint and token id it was given for.
+    if (existing && !secret && !sameEndpoint(existing, fields)) throw new Error("secret du jeton requis");
     const host: HostConfig = { id: existing?.id ?? newId(), ...fields };
     if (secret) await secrets.setTokenSecret(host.id, secret);
     try {
@@ -159,7 +164,8 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
       } else if (!tls.trusted) {
         return { ok: false, tls, error: "certificat non reconnu" };
       }
-      if (!secret && draft.id && registry.get(draft.id)) secret = await secrets.getTokenSecret(draft.id);
+      const saved = draft.id ? registry.get(draft.id) : undefined;
+      if (!secret && saved && sameEndpoint(saved, fields)) secret = await secrets.getTokenSecret(saved.id);
       if (!secret) return { ok: false, tls, error: "secret du jeton requis" };
       const t = create({
         address: fields.address,
