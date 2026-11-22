@@ -5,6 +5,7 @@ import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { WebSocketServer } from "ws";
 import { createHttpsTransport, PveError } from "./client";
 import { probeTls } from "./tls";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -268,5 +269,84 @@ describe("probeTls", () => {
     expect(b.trusted).toBe(true);
     const c = await probeTls("127.0.0.1", port, 5000, [cert]);
     expect(c.trusted).toBe(false);
+  });
+});
+
+describe("openWebSocket", () => {
+  let wss: WebSocketServer;
+  let upgrades: { url?: string; auth?: string }[] = [];
+
+  beforeAll(() => {
+    wss = new WebSocketServer({ noServer: true });
+    server.on("upgrade", (req, socket, head) => {
+      upgrades.push({ url: req.url, auth: req.headers.authorization });
+      wss.handleUpgrade(req, socket, head, (ws) => ws.send("hello"));
+    });
+  });
+
+  afterAll(() => {
+    for (const c of wss.clients) c.terminate();
+    wss.close();
+  });
+
+  const wsPath = "/nodes/n1/vncwebsocket?port=5900&vncticket=x";
+
+  it("sends token header", async () => {
+    upgrades = [];
+    const ws = await createHttpsTransport(base()).openWebSocket(wsPath);
+    expect(upgrades).toEqual([
+      { url: "/api2/json/nodes/n1/vncwebsocket?port=5900&vncticket=x", auth: "PVEAPIToken=a@pve!x=s3cret" },
+    ]);
+    ws.close();
+  });
+
+  it("passes subprotocols", async () => {
+    const ws = await createHttpsTransport(base()).openWebSocket(wsPath, ["binary"]);
+    ws.close();
+  });
+
+  it("pinned mismatch rejects without upgrade", async () => {
+    upgrades = [];
+    const { ca: _ca, ...o } = base();
+    const bad = fp().replace(/^../, (h) => (h === "AA" ? "BB" : "AA"));
+    const err = await createHttpsTransport({ ...o, tlsFingerprint: bad })
+      .openWebSocket(wsPath)
+      .then(
+        () => {
+          throw new Error("expected rejection");
+        },
+        (e: Error) => e,
+      );
+    expect(err.message).toContain("certificat change");
+    expect(err.message).not.toContain("s3cret");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(upgrades).toHaveLength(0);
+  });
+
+  it("pinned match opens", async () => {
+    const { ca: _ca, ...o } = base();
+    const ws = await createHttpsTransport({ ...o, tlsFingerprint: fp() }).openWebSocket(wsPath);
+    expect(ws.readyState).toBe(1);
+    ws.close();
+  });
+
+  it("invalid pin rejects without connection", async () => {
+    upgrades = [];
+    calls = 0;
+    const err = await createHttpsTransport({ ...base(), tlsFingerprint: "AB:CD" })
+      .openWebSocket(wsPath)
+      .then(
+        () => {
+          throw new Error("expected rejection");
+        },
+        (e: Error) => e,
+      );
+    expect(err.message).toBe("empreinte invalide");
+    expect(upgrades).toHaveLength(0);
+  });
+
+  it("untrusted certificate without pin rejects", async () => {
+    const { ca: _ca, ...o } = base();
+    await expect(createHttpsTransport({ ...o, ca: [] }).openWebSocket(wsPath)).rejects.toBeInstanceOf(Error);
   });
 });

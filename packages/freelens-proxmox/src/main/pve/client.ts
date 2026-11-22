@@ -1,5 +1,6 @@
 import https from "node:https";
 import tls from "node:tls";
+import WebSocket from "ws";
 import { defaultCa, normalizeFingerprint, serverName } from "./tls";
 import type { ClientRequest } from "node:http";
 import type { Duplex } from "node:stream";
@@ -19,6 +20,7 @@ export interface PveTransport {
     path: string,
     params?: Record<string, string | number | boolean>,
   ): Promise<T>;
+  openWebSocket(path: string, protocols?: string[]): Promise<WebSocket>;
 }
 
 export interface HttpsTransportOptions {
@@ -61,7 +63,41 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
     return socket;
   };
 
+  // Shared by REST and websocket so both verify the server the same way.
+  const tlsOptions = (): https.RequestOptions => {
+    if (pin) return { servername, createConnection: pinnedConnection };
+    return { servername, ca: opts.ca ?? defaultCa(), rejectUnauthorized: true, agent: false };
+  };
+
   return {
+    openWebSocket(path: string, protocols?: string[]): Promise<WebSocket> {
+      if (pinInvalid) return Promise.reject(new PveError("empreinte invalide"));
+      return new Promise<WebSocket>((resolve, reject) => {
+        let settled = false;
+        const ws = new WebSocket(`wss://${opts.address}:${opts.port}/api2/json${path}`, protocols, {
+          headers: { Authorization: authorization },
+          handshakeTimeout: timeoutMs,
+          ...tlsOptions(),
+        });
+        const fail = (e: unknown) => {
+          if (settled) return;
+          settled = true;
+          ws.terminate();
+          const msg = e instanceof Error ? e.message : String(e);
+          reject(e instanceof PveError ? e : new PveError(msg.replaceAll(opts.secret, "***")));
+        };
+        ws.once("open", () => {
+          if (settled) return;
+          settled = true;
+          ws.off("error", fail);
+          resolve(ws);
+        });
+        ws.on("error", fail);
+        ws.once("unexpected-response", (_req, res) => {
+          fail(new PveError(`HTTP ${res.statusCode ?? 0}`, res.statusCode));
+        });
+      });
+    },
     request<T>(
       method: "GET" | "POST" | "PUT" | "DELETE",
       path: string,
@@ -97,15 +133,8 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
           method,
           path: url,
           headers,
-          servername,
+          ...tlsOptions(),
         };
-        if (pin) {
-          options.createConnection = pinnedConnection;
-        } else {
-          options.ca = opts.ca ?? defaultCa();
-          options.rejectUnauthorized = true;
-          options.agent = false;
-        }
         req = https.request(options, (res) => {
           const chunks: Buffer[] = [];
           let size = 0;

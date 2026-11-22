@@ -25,6 +25,7 @@ interface Call {
 function manual() {
   const calls: Call[] = [];
   const t: PveTransport = {
+    openWebSocket: () => Promise.reject(new Error("not implemented")),
     request<T>(_m: string, path: string) {
       return new Promise<T>((resolve, reject) => {
         calls.push({ path, resolve: resolve as (v: unknown) => void, reject });
@@ -38,6 +39,7 @@ function manual() {
 function table(answers: Record<string, () => unknown>) {
   const seen: string[] = [];
   const t: PveTransport = {
+    openWebSocket: () => Promise.reject(new Error("not implemented")),
     async request<T>(_m: string, path: string) {
       seen.push(path);
       const a = answers[path];
@@ -195,6 +197,7 @@ describe("HostWatcher", () => {
     let fail = true;
     let n = 0;
     const t: PveTransport = {
+      openWebSocket: () => Promise.reject(new Error("not implemented")),
       async request<T>(_m: string, path: string) {
         n++;
         if (fail) throw new Error("connect ECONNREFUSED");

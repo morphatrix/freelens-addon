@@ -32,7 +32,16 @@ const entryPoints = {
     entry: "src/main/index.ts",
     emptyOutDir: false,
     // Node and Electron resolve their own modules at runtime.
-    external: ["electron", /^electron\//, /^node:/, ...builtinModules, "cpu-features", /\.node$/],
+    external: [
+      "electron",
+      /^electron\//,
+      /^node:/,
+      ...builtinModules,
+      "cpu-features",
+      "bufferutil",
+      "utf-8-validate",
+      /\.node$/,
+    ],
     // Bundled CommonJS packages `require()` the builtins. For the browser
     // platform Rolldown turns such a call into a shim that throws in an ES
     // module, where there is no `require`; for Node it creates one with
