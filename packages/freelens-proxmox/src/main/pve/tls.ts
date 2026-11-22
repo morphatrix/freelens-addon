@@ -31,7 +31,7 @@ export function probeTls(address: string, port: number, timeoutMs = 10000, ca?: 
       socket.destroy();
       reject(new Error("timeout"));
     }, timeoutMs);
-    socket.once("error", (e) => {
+    socket.on("error", (e) => {
       clearTimeout(timer);
       reject(e);
     });

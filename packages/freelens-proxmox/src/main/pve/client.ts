@@ -29,11 +29,14 @@ export interface HttpsTransportOptions {
   tlsFingerprint?: string;
   timeoutMs?: number;
   ca?: string[];
+  maxBodyBytes?: number;
 }
 
 export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport {
   const pin = opts.tlsFingerprint ? normalizeFingerprint(opts.tlsFingerprint) : "";
+  const pinInvalid = !!opts.tlsFingerprint && !/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(pin);
   const timeoutMs = opts.timeoutMs ?? 10000;
+  const maxBody = opts.maxBodyBytes ?? 32 * 1024 * 1024;
   const servername = serverName(opts.address);
   const authorization = `PVEAPIToken=${opts.tokenId}=${opts.secret}`;
 
@@ -64,6 +67,7 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
       path: string,
       params?: Record<string, string | number | boolean>,
     ): Promise<T> {
+      if (pinInvalid) return Promise.reject(new PveError("empreinte invalide"));
       return new Promise<T>((resolve, reject) => {
         const qs = new URLSearchParams();
         for (const [k, v] of Object.entries(params ?? {})) qs.set(k, String(v));
@@ -104,7 +108,12 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
         }
         req = https.request(options, (res) => {
           const chunks: Buffer[] = [];
-          res.on("data", (d: Buffer) => chunks.push(d));
+          let size = 0;
+          res.on("data", (d: Buffer) => {
+            size += d.length;
+            if (size > maxBody) return fail(new PveError("reponse trop volumineuse"));
+            chunks.push(d);
+          });
           res.on("error", fail);
           res.on("end", () => {
             if (settled) return;

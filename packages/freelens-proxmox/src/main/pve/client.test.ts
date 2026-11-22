@@ -186,6 +186,44 @@ describe("createHttpsTransport", () => {
     expect(calls).toBe(0);
   });
 
+  it("invalid pin rejects without CA fallback", async () => {
+    calls = 0;
+    handler = (_req, res) => json(res, 200, { data: 1 });
+    const err = await createHttpsTransport({ ...base(), tlsFingerprint: "AB:CD" })
+      .request("GET", "/version")
+      .then(
+        () => {
+          throw new Error("expected rejection");
+        },
+        (e: PveError) => e,
+      );
+    expect(err.message).toBe("empreinte invalide");
+    expect(calls).toBe(0);
+  });
+
+  it("body cap", async () => {
+    handler = (_req, res) => {
+      res.writeHead(200);
+      res.end(`{"data":"${"x".repeat(5000)}"}`);
+    };
+    const err = await createHttpsTransport({ ...base(), maxBodyBytes: 1000 })
+      .request("GET", "/x")
+      .then(
+        () => {
+          throw new Error("expected rejection");
+        },
+        (e: PveError) => e,
+      );
+    expect(err.message).toBe("reponse trop volumineuse");
+  });
+
+  it("IP address does not match DNS SAN", async () => {
+    handler = (_req, res) => json(res, 200, { data: 1 });
+    await expect(
+      createHttpsTransport({ ...base(), address: "127.0.0.1" }).request("GET", "/version"),
+    ).rejects.toBeInstanceOf(Error);
+  });
+
   it("timeout", async () => {
     handler = () => {};
     const err = await createHttpsTransport({ ...base(), timeoutMs: 150 })
@@ -209,5 +247,7 @@ describe("probeTls", () => {
     expect(a.subject).toContain("localhost");
     const b = await probeTls("localhost", port, 5000, [cert]);
     expect(b.trusted).toBe(true);
+    const c = await probeTls("127.0.0.1", port, 5000, [cert]);
+    expect(c.trusted).toBe(false);
   });
 });
