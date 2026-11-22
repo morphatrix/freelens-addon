@@ -1,5 +1,7 @@
 import { join } from "node:path";
 import { Common, Main } from "@freelensapp/extensions";
+import { observable } from "mobx";
+import { DockerCategory, dockerEntity } from "../common/catalog";
 import { SessionManager } from "./docker/sessions";
 import { HostWatcher } from "./docker/watcher";
 import { HostRegistry } from "./hosts/registry";
@@ -11,8 +13,11 @@ import type { MainDeps } from "./ipc";
 
 export class DockerIpcMain extends Main.Ipc {}
 
+const CATALOG_SOURCE = "freelens-docker";
+
 export default class DockerMain extends Main.LensExtension {
   private deps?: MainDeps;
+  private disposeCategory?: () => void;
 
   async onActivate(): Promise<void> {
     const ipc = DockerIpcMain.createInstance(this);
@@ -38,9 +43,15 @@ export default class DockerMain extends Main.LensExtension {
     this.deps = { registry, secrets, pool, watcher, sessions, docker, pendingKeys: new Map() };
     registerHandlers(ipc, this.deps);
     watcher.start();
+    // Main's entity registry keeps only the entities whose category it knows.
+    this.disposeCategory = Main.Catalog.catalogCategories.add(new DockerCategory());
+    this.addCatalogSource(CATALOG_SOURCE, observable.array([dockerEntity()], { deep: false }));
   }
 
   onDeactivate(): void {
+    this.removeCatalogSource(CATALOG_SOURCE);
+    this.disposeCategory?.();
+    this.disposeCategory = undefined;
     if (this.deps) shutdown(this.deps);
     this.deps = undefined;
     DockerIpcMain.resetInstance();

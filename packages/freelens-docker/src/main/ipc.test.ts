@@ -449,6 +449,13 @@ describe("hostsStates", () => {
   });
 });
 
+describe("watchRefresh", () => {
+  it("refreshes the given host through the watcher", async () => {
+    await call(IPC.watchRefresh, "pi-4");
+    expect(deps.watcher.refresh).toHaveBeenCalledWith("pi-4");
+  });
+});
+
 describe("shutdown", () => {
   it("deactivate disposes pool and sessions", () => {
     deps.pendingKeys.set("k", "secret");

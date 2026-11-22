@@ -248,6 +248,8 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: MainDeps): void
   });
 
   on(IPC.watchSelect, (hostId: HostId | null) => watcher.select(hostId));
+  // Lists the host now; the containers and states arrive as events.
+  on(IPC.watchRefresh, (hostId?: HostId) => watcher.refresh(hostId));
 
   on(
     IPC.logsStart,

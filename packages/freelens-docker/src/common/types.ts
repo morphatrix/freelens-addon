@@ -88,6 +88,7 @@ export const IPC = {
   containersInspect: "containers:inspect",
   containersAction: "containers:action",
   watchSelect: "watch:select",
+  watchRefresh: "watch:refresh",
   logsStart: "logs:start",
   logsStop: "logs:stop",
   execStart: "exec:start",

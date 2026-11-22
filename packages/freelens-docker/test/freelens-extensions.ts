@@ -75,7 +75,34 @@ export const Renderer = {
   },
 };
 
+// The host's catalog base classes, reduced to what the entity and category tests read.
+class CatalogEntity {
+  metadata: { uid: string; name: string };
+  status: unknown;
+  spec: unknown;
+
+  constructor({ metadata, status, spec }: { metadata: { uid: string; name: string }; status: unknown; spec: unknown }) {
+    this.metadata = metadata;
+    this.status = status;
+    this.spec = spec;
+  }
+
+  getId() {
+    return this.metadata.uid;
+  }
+
+  getName() {
+    return this.metadata.name;
+  }
+}
+
+class CatalogCategory {}
+
 export const Common = {
+  Catalog: {
+    CatalogEntity,
+    CatalogCategory,
+  },
   logger: {
     debug: vi.fn(),
     info: vi.fn(),
