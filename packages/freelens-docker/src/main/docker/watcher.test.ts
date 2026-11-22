@@ -285,6 +285,24 @@ describe("HostWatcher", () => {
     w.stop();
   });
 
+  it("selecting the host already selected keeps its open stats requests", async () => {
+    const a = fake();
+    const signals: AbortSignal[] = [];
+    a.stats.mockImplementation((opts: { abortSignal?: AbortSignal }) => {
+      signals.push(opts.abortSignal!);
+      return new Promise(() => {});
+    });
+    const { w } = setup({ a });
+    w.start();
+    await vi.advanceTimersByTimeAsync(10);
+    w.select("a");
+    await vi.advanceTimersByTimeAsync(10);
+    w.select("a");
+    expect(signals[0]!.aborted).toBe(false);
+    w.stop();
+    expect(signals[0]!.aborted).toBe(true);
+  });
+
   it("deselecting a host aborts its open stats requests", async () => {
     const a = fake();
     const signals: AbortSignal[] = [];

@@ -110,13 +110,14 @@ describe("toComposeService", () => {
               { HostIp: "::", HostPort: "3001" },
             ],
             "22/tcp": [{ HostIp: "127.0.0.1", HostPort: "2222" }],
+            "8080/tcp": [{ HostIp: "::1", HostPort: "8080" }],
             "53/udp": [{ HostIp: "0.0.0.0", HostPort: "53" }],
             "9000/tcp": [{ HostIp: "", HostPort: "" }],
           },
         },
       }),
     );
-    expect(config.ports).toEqual(["3001:3000", "127.0.0.1:2222:22", "53:53/udp", "9000"]);
+    expect(config.ports).toEqual(["3001:3000", "127.0.0.1:2222:22", "[::1]:8080:8080", "53:53/udp", "9000"]);
     expect(config).not.toHaveProperty("expose");
   });
 

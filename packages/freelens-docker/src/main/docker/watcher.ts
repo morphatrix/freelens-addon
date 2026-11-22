@@ -86,8 +86,9 @@ export class HostWatcher {
   }
 
   select(hostId: HostId | null): void {
+    // Re-selecting the same host keeps its open requests; another host needs none of them.
+    if (hostId !== this.selected) this.abortStats();
     this.selected = hostId;
-    this.abortStats();
     if (this.statsTimer) clearInterval(this.statsTimer);
     this.statsTimer = undefined;
     if (!this.running || hostId === null) return;

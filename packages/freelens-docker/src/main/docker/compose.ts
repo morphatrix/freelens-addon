@@ -99,7 +99,9 @@ function ports(h: InspectExtras["HostConfig"]): string[] {
     const container = portSpec(spec);
     const seen = new Set<string>();
     for (const b of bindings ?? []) {
-      const ip = b.HostIp && b.HostIp !== "0.0.0.0" && b.HostIp !== "::" ? b.HostIp : "";
+      const raw = b.HostIp && b.HostIp !== "0.0.0.0" && b.HostIp !== "::" ? b.HostIp : "";
+      // Compose reads an IPv6 address in brackets.
+      const ip = raw.includes(":") ? `[${raw}]` : raw;
       const hostPort = b.HostPort ?? "";
       const entry = hostPort ? `${ip ? `${ip}:` : ""}${hostPort}:${container}` : container;
       // A binding on every address is listed for IPv4 and IPv6: once is enough.
