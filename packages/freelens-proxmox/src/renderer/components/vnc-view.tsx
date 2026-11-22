@@ -19,7 +19,7 @@ export function VncView({ ipc, tab, active }: { ipc: IpcLike; tab: VncTab; activ
   const wrapper = useRef<HTMLDivElement>(null);
   const screen = useRef<HTMLDivElement>(null);
   const rfbRef = useRef<RFB | null>(null);
-  const [status, setStatus] = useState("Connexion...");
+  const [status, setStatus] = useState("Connexion…");
 
   const { key, hostId, node, vmKind, vmid } = tab;
 
@@ -29,7 +29,7 @@ export function VncView({ ipc, tab, active }: { ipc: IpcLike; tab: VncTab; activ
     let cancelled = false;
     let rfb: RFB | null = null;
     const channel = new VncChannel(ipc, hostId, node);
-    setStatus("Connexion...");
+    setStatus("Connexion…");
 
     channel
       .start(vmKind, vmid)
@@ -60,6 +60,14 @@ export function VncView({ ipc, tab, active }: { ipc: IpcLike; tab: VncTab; activ
       channel.close();
     };
   }, [ipc, key, hostId, node, vmKind, vmid]);
+
+  // A tab created or resized while hidden has a zero-size screen: rescale on return and take focus.
+  useEffect(() => {
+    const rfb = rfbRef.current;
+    if (!active || !rfb) return;
+    rfb.scaleViewport = true;
+    rfb.focus();
+  }, [active]);
 
   return (
     <div

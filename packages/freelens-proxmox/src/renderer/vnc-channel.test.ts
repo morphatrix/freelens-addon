@@ -125,4 +125,30 @@ describe("VncChannel", () => {
     expect(order).toEqual(["error", "close"]);
     expect(ch.readyState).toBe("closed");
   });
+
+  it("reports a remote end with an error as onerror then onclose once", async () => {
+    const ipc = new FakeIpc();
+    const ch = make(ipc);
+    const order: string[] = [];
+    ch.onerror = vi.fn(() => order.push("error"));
+    ch.onclose = vi.fn(() => order.push("close"));
+    await ch.start("qemu", 100);
+    const id = ipc.invokes.find((i) => i[0] === IPC.consoleVncStart)?.[1];
+    ipc.emit(IPC.evConsoleEnd, id, "connexion perdue");
+    expect(order).toEqual(["error", "close"]);
+    expect(ch.readyState).toBe("closed");
+  });
+
+  it("close while connecting stops the session and never opens", async () => {
+    const ipc = new FakeIpc();
+    const ch = make(ipc);
+    const pending = ch.start("qemu", 100);
+    ch.close();
+    await pending;
+    const id = ipc.invokes.find((i) => i[0] === IPC.consoleVncStart)?.[1];
+    expect(ipc.invokes.some((i) => i[0] === IPC.consoleStop && i[1] === id)).toBe(true);
+    expect(ch.onclose).toHaveBeenCalledTimes(1);
+    expect(ch.onopen).not.toHaveBeenCalled();
+    expect(ch.readyState).toBe("closed");
+  });
 });

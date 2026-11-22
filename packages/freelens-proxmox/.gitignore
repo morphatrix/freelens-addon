@@ -1,4 +1,5 @@
 *.d.ts
+!src/renderer/novnc.d.ts
 *.gz
 *.lock
 !mise.lock
