@@ -3,18 +3,9 @@ import { toStats, toSummary } from "./mapping";
 
 import type Docker from "dockerode";
 
-import type {
-  ContainerStats,
-  ContainerSummary,
-  HostConfig,
-  HostId,
-  HostState,
-} from "../../common/types";
+import type { ContainerStats, ContainerSummary, HostConfig, HostId, HostState } from "../../common/types";
 
-export type DockerLike = Pick<
-  Docker,
-  "listContainers" | "getContainer" | "getEvents"
->;
+export type DockerLike = Pick<Docker, "listContainers" | "getContainer" | "getEvents">;
 
 export interface HostWatcherDeps {
   hosts: () => HostConfig[];
@@ -28,15 +19,7 @@ const DEBOUNCE_MS = 500;
 const CALL_TIMEOUT_MS = 15000;
 const BACKOFF_START_MS = 1000;
 const BACKOFF_MAX_MS = 60000;
-const WATCHED_ACTIONS = new Set([
-  "start",
-  "stop",
-  "die",
-  "destroy",
-  "create",
-  "rename",
-  "health_status",
-]);
+const WATCHED_ACTIONS = new Set(["start", "stop", "die", "destroy", "create", "rename", "health_status"]);
 
 interface Runtime {
   host: HostConfig;
@@ -93,9 +76,7 @@ export class HostWatcher {
   async refresh(hostId?: HostId): Promise<void> {
     if (!this.running) return;
     this.sync();
-    const targets = [...this.runtimes.values()].filter(
-      (r) => hostId === undefined || r.host.id === hostId,
-    );
+    const targets = [...this.runtimes.values()].filter((r) => hostId === undefined || r.host.id === hostId);
     await Promise.allSettled(targets.map((r) => this.refreshHost(r)));
   }
 
@@ -198,9 +179,7 @@ export class HostWatcher {
     const gen = r.generation;
     try {
       const list = await this.withTimeout(
-        this.deps
-          .docker(r.host)
-          .then((docker) => docker.listContainers({ all: true })),
+        this.deps.docker(r.host).then((docker) => docker.listContainers({ all: true })),
       );
       if (!this.alive(r) || gen !== r.generation) return;
       r.containers = list.map(toSummary);
@@ -242,10 +221,7 @@ export class HostWatcher {
         if (ended || gen !== r.generation) return;
         ended = true;
         r.stream = undefined;
-        this.markDown(
-          r,
-          e === undefined ? "Docker event stream closed" : messageOf(e),
-        );
+        this.markDown(r, e === undefined ? "Docker event stream closed" : messageOf(e));
         this.scheduleReconnect(r);
       };
       stream.on("data", (chunk: Buffer | string) => {
@@ -313,27 +289,18 @@ export class HostWatcher {
     if (!r || r.state.status !== "up") return;
     this.statsBusy.add(hostId);
     try {
-      const ids = r.containers
-        .filter((c) => c.state === "running")
-        .map((c) => c.id);
+      const ids = r.containers.filter((c) => c.state === "running").map((c) => c.id);
       const results = await this.withTimeout(
         this.deps
           .docker(r.host)
           .then((docker) =>
             Promise.allSettled(
-              ids.map(async (id) =>
-                toStats(
-                  id,
-                  await docker.getContainer(id).stats({ stream: false }),
-                ),
-              ),
+              ids.map(async (id) => toStats(id, await docker.getContainer(id).stats({ stream: false }))),
             ),
           ),
       );
       if (!this.running || this.selected !== hostId) return;
-      const out = results.flatMap((x) =>
-        x.status === "fulfilled" ? [x.value] : [],
-      ) as ContainerStats[];
+      const out = results.flatMap((x) => (x.status === "fulfilled" ? [x.value] : [])) as ContainerStats[];
       this.deps.emit(IPC.evStats, hostId, out);
     } catch {
       // Host errors surface through the list and event paths.

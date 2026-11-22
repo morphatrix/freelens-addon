@@ -65,6 +65,8 @@ export class SshPool {
   private readonly connectClient: SshPoolOptions["connect"];
   private readonly maxChannels: number;
   private readonly hosts = new Map<HostId, Connection[]>();
+  private readonly generations = new Map<HostId, number>();
+  private disposed = false;
 
   constructor(opts: SshPoolOptions) {
     this.connectClient = opts.connect;
@@ -73,11 +75,21 @@ export class SshPool {
 
   /** http.Agent whose sockets are dial-stdio channels from this pool (for dockerode `protocol: "http"`). */
   agentFor(host: HostConfig, privateKey: string): http.Agent {
+    const generation = this.generation(host.id);
     const agent = new http.Agent({ keepAlive: false });
     (agent as unknown as { createConnection: unknown }).createConnection = (
       _opts: unknown,
       cb: (err: Error | null, socket?: Duplex) => void,
     ) => {
+      // closeHost retires every agent made before it: their host config or key may be superseded.
+      if (this.disposed) {
+        cb(new Error("ssh pool disposed"));
+        return;
+      }
+      if (this.generation(host.id) !== generation) {
+        cb(new Error(`host configuration changed: ${host.id}`));
+        return;
+      }
       this.openChannel(host, privateKey).then(
         (stream) => cb(null, stream),
         (err: Error) => cb(err),
@@ -105,13 +117,20 @@ export class SshPool {
     return (this.hosts.get(hostId) ?? []).reduce((n, c) => n + c.channels, 0);
   }
 
+  /** Bumped by closeHost; agents from an older generation open no channel. */
+  generation(hostId: HostId): number {
+    return this.generations.get(hostId) ?? 0;
+  }
+
   closeHost(hostId: HostId): void {
+    this.generations.set(hostId, this.generation(hostId) + 1);
     const conns = this.hosts.get(hostId) ?? [];
     this.hosts.delete(hostId);
     for (const conn of conns) this.drop(conn);
   }
 
   dispose(): void {
+    this.disposed = true;
     for (const hostId of [...this.hosts.keys()]) this.closeHost(hostId);
   }
 

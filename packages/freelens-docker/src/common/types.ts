@@ -79,6 +79,7 @@ export interface ExecOptions {
 
 export const IPC = {
   hostsList: "hosts:list",
+  hostsStates: "hosts:states",
   hostsSave: "hosts:save",
   hostsDelete: "hosts:delete",
   hostsTest: "hosts:test",

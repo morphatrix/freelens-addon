@@ -19,6 +19,7 @@ import type {
   HostConfig,
   HostDraft,
   HostId,
+  HostState,
 } from "../common/types";
 import type { SessionManager } from "./docker/sessions";
 import type { HostWatcher } from "./docker/watcher";
@@ -32,6 +33,8 @@ export interface MainDeps {
   pool: SshPool;
   watcher: HostWatcher;
   sessions: SessionManager;
+  /** The one dockerode client factory, shared with the watcher and the sessions. */
+  docker: DockerClients;
   /** Private keys generated or imported but not yet saved with a host, by key id. Main only. */
   pendingKeys: Map<string, string>;
 }
@@ -42,17 +45,29 @@ export interface IpcHandlerRegistrar {
 
 const KEY_COMMENT = "freelens-docker";
 const ACTIONS = new Set<ContainerAction>(["start", "stop", "restart"]);
+const PENDING_KEY_TTL_MS = 15 * 60 * 1000;
+const MAX_PENDING_KEYS = 16;
+
+export type DockerClients = ReturnType<typeof dockerClients>;
 
 /**
- * dockerode clients over the SSH pool, one per host, rebuilt when the host's
- * config object changes (every save replaces it).
+ * dockerode clients over the SSH pool, one per host. A client is built only for
+ * the host config the registry currently holds (every save replaces the object)
+ * and the pool's current generation for it, so nothing is served for a
+ * superseded address, user, pinned key or private key.
  */
 export function dockerClients(registry: HostRegistry, secrets: HostSecrets, pool: SshPool) {
-  const cache = new Map<HostId, { host: HostConfig; docker: Promise<Docker> }>();
+  const cache = new Map<HostId, { host: HostConfig; generation: number; docker: Promise<Docker> }>();
+  const current = (host: HostConfig, generation: number) =>
+    registry.get(host.id) === host && pool.generation(host.id) === generation;
   const forHost = (host: HostConfig): Promise<Docker> => {
+    const generation = pool.generation(host.id);
+    if (!current(host, generation)) return Promise.reject(new Error(`host configuration changed: ${host.id}`));
     const cached = cache.get(host.id);
-    if (cached?.host === host) return cached.docker;
+    if (cached?.host === host && cached.generation === generation) return cached.docker;
     const docker = secrets.getPrivateKey(host.id).then((key) => {
+      // The host may have been saved or deleted while the key was read.
+      if (!current(host, generation)) throw new Error(`host configuration changed: ${host.id}`);
       // docker-modem passes `agent` to http.request; @types/dockerode does not declare it.
       const opts: Docker.DockerOptions & { agent: http.Agent } = {
         protocol: "http",
@@ -66,7 +81,7 @@ export function dockerClients(registry: HostRegistry, secrets: HostSecrets, pool
     docker.catch(() => {
       if (cache.get(host.id)?.docker === docker) cache.delete(host.id);
     });
-    cache.set(host.id, { host, docker });
+    cache.set(host.id, { host, generation, docker });
     return docker;
   };
   const forId = (hostId: HostId): Promise<Docker> => {
@@ -91,45 +106,57 @@ async function knownHostsMatch(address: string, port: number, fingerprint: strin
   return knownHostsFingerprint(text, address, port) === fingerprint;
 }
 
-function pendingKey(deps: MainDeps, keyId: string): string {
-  const pem = deps.pendingKeys.get(keyId);
-  if (pem === undefined) throw new Error(`unknown key id: ${keyId}`);
-  return pem;
-}
-
 function validate(draft: HostDraft): void {
   const errors = validateDraft(draft);
   if (errors.length > 0) throw new Error(errors.join("; "));
 }
 
 export function registerHandlers(ipc: IpcHandlerRegistrar, deps: MainDeps): void {
-  const { registry, secrets, pool, watcher, sessions, pendingKeys } = deps;
-  const docker = dockerClients(registry, secrets, pool);
+  const { registry, secrets, pool, watcher, sessions, pendingKeys, docker } = deps;
   const on = (ch: string, fn: (...a: any[]) => unknown) => ipc.handle(ch, (_e, ...a) => fn(...a));
   const refresh = () => {
     watcher.refresh().catch(() => undefined);
   };
 
+  const pendingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const dropPending = (keyId: string) => {
+    pendingKeys.delete(keyId);
+    clearTimeout(pendingTimers.get(keyId));
+    pendingTimers.delete(keyId);
+  };
+  /** Keeps a not yet saved private key in main for 15 minutes, at most 16 of them. */
+  const putPending = (pem: string): string => {
+    while (pendingKeys.size >= MAX_PENDING_KEYS) dropPending(pendingKeys.keys().next().value!);
+    const keyId = randomUUID();
+    pendingKeys.set(keyId, pem);
+    const timer = setTimeout(() => dropPending(keyId), PENDING_KEY_TTL_MS);
+    timer.unref?.();
+    pendingTimers.set(keyId, timer);
+    return keyId;
+  };
+  const pendingKey = (keyId: string): string => {
+    const pem = pendingKeys.get(keyId);
+    if (pem === undefined) throw new Error(`unknown or expired key id: ${keyId}`);
+    return pem;
+  };
+
   on(IPC.hostsList, (): HostConfig[] => registry.list());
+  on(IPC.hostsStates, (): HostState[] => watcher.states());
 
   on(IPC.keyGenerate, () => {
     const { privateKey, publicKey } = generateKeyPair(KEY_COMMENT);
-    const keyId = randomUUID();
-    pendingKeys.set(keyId, privateKey);
-    return { keyId, publicKey };
+    return { keyId: putPending(privateKey), publicKey };
   });
 
   on(IPC.keyImport, (pem: string) => {
     const { publicKey } = parsePrivateKey(pem);
-    const keyId = randomUUID();
-    pendingKeys.set(keyId, pem);
-    return { keyId, publicKey };
+    return { keyId: putPending(pem), publicKey };
   });
 
   on(IPC.hostsTest, async (draft: HostDraft, keyId?: string): Promise<ConnectionTest> => {
     validate(draft);
     let key: string;
-    if (keyId !== undefined) key = pendingKey(deps, keyId);
+    if (keyId !== undefined) key = pendingKey(keyId);
     else if (draft.id && registry.get(draft.id)) key = await secrets.getPrivateKey(draft.id);
     else throw new Error("a private key is required");
     const probe = await probeHost(draft.address, draft.port, draft.username, key);
@@ -148,28 +175,54 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: MainDeps): void
     validate(draft);
     if (!fingerprint) throw new Error("host key fingerprint is required");
     const existing = draft.id ? registry.get(draft.id) : undefined;
-    const pem = keyId !== undefined ? pendingKey(deps, keyId) : undefined;
-    if (pem === undefined && !existing) throw new Error("a private key is required");
-    const host = await registry.upsert(draft, fingerprint);
-    if (pem !== undefined) {
+    const pem = keyId !== undefined ? pendingKey(keyId) : undefined;
+    let host: HostConfig;
+    if (existing) {
+      // Secret first: a failed write leaves the entry and its key unchanged.
+      const previous = pem !== undefined ? await secrets.getPrivateKey(existing.id).catch(() => undefined) : undefined;
+      if (pem !== undefined) await secrets.setPrivateKey(existing.id, pem);
+      try {
+        host = await registry.upsert(draft, fingerprint);
+      } catch (e) {
+        if (pem !== undefined) {
+          await (previous === undefined
+            ? secrets.delete(existing.id)
+            : secrets.setPrivateKey(existing.id, previous)
+          ).catch(() => undefined);
+        }
+        throw e;
+      }
+    } else {
+      if (pem === undefined) throw new Error("a private key is required");
+      host = await registry.upsert(draft, fingerprint);
       try {
         await secrets.setPrivateKey(host.id, pem);
       } catch (e) {
-        if (!existing) await registry.remove(host.id);
+        await registry.remove(host.id);
         throw e;
       }
-      pendingKeys.delete(keyId!);
     }
+    if (keyId !== undefined) dropPending(keyId);
+    // Retires every connection and agent built for the previous config.
     pool.closeHost(host.id);
     refresh();
     return host;
   });
 
   on(IPC.hostsDelete, async (id: HostId) => {
-    await registry.remove(id);
-    await secrets.delete(id);
     pool.closeHost(id);
-    refresh();
+    sessions.stopHost(id);
+    try {
+      await registry.remove(id);
+    } finally {
+      try {
+        await secrets.delete(id);
+      } finally {
+        // Again: a client built before the registry change may have reconnected meanwhile.
+        pool.closeHost(id);
+        refresh();
+      }
+    }
   });
 
   on(IPC.containersInspect, async (hostId: HostId, id: string): Promise<ContainerDetail> => {

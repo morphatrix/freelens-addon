@@ -1,20 +1,26 @@
+import { EventEmitter } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IPC } from "../common/types";
 import { HostRegistry } from "./hosts/registry";
 import { HostSecrets } from "./hosts/secrets";
-import { registerHandlers, shutdown } from "./ipc";
+import { dockerClients, registerHandlers, shutdown } from "./ipc";
 import { generateKeyPair } from "./ssh/keygen";
+import { SshPool } from "./ssh/pool";
+import type { Duplex } from "node:stream";
 
-import type { HostDraft } from "../common/types";
+import type { ConnectConfig } from "ssh2";
+
+import type { HostConfig, HostDraft } from "../common/types";
 import type { SessionManager } from "./docker/sessions";
 import type { HostWatcher } from "./docker/watcher";
 import type { CredentialStore } from "./hosts/secrets";
 import type { MainDeps } from "./ipc";
-import type { SshPool } from "./ssh/pool";
+import type { SshClientLike } from "./ssh/pool";
 
 const docker = vi.hoisted(() => ({
   options: [] as unknown[],
@@ -47,6 +53,37 @@ vi.mock("./ssh/pool", async (importOriginal) => ({
 
 type Handler = (e: unknown, ...a: any[]) => unknown;
 
+/** ssh2 stand-in: ready at once, every exec is a dial-stdio channel. */
+class FakeSsh extends EventEmitter implements SshClientLike {
+  config?: ConnectConfig;
+  ended = false;
+  channels: PassThrough[] = [];
+  connect(config: ConnectConfig): this {
+    this.config = config;
+    setImmediate(() => this.emit("ready"));
+    return this;
+  }
+  exec(_command: string, cb: (err: Error | undefined, stream: Duplex) => void): this {
+    const stream = new PassThrough();
+    this.channels.push(stream);
+    setImmediate(() => cb(undefined, stream));
+    return this;
+  }
+  end(): this {
+    this.ended = true;
+    setImmediate(() => this.emit("close"));
+    return this;
+  }
+}
+
+function connectVia(agent: unknown): Promise<Duplex | undefined> {
+  const create = (agent as { createConnection: (o: object, cb: (e: Error | null, s?: Duplex) => void) => void })
+    .createConnection;
+  return new Promise((resolve, reject) => create.call(agent, {}, (e, s) => (e ? reject(e) : resolve(s))));
+}
+
+const lastAgent = () => (docker.options.at(-1) as { agent: http.Agent }).agent;
+
 class MemoryStore implements CredentialStore {
   readonly values = new Map<string, string>();
   async get(key: string) {
@@ -73,6 +110,7 @@ let handlers: Map<string, Handler>;
 let deps: MainDeps;
 let store: MemoryStore;
 let calls: string[];
+let ssh: FakeSsh[];
 let homeBefore: string | undefined;
 
 const call = (ch: string, ...args: unknown[]) => {
@@ -92,19 +130,37 @@ beforeEach(async () => {
   store = new MemoryStore();
   const registry = new HostRegistry(join(dir, "hosts.json"));
   await registry.load();
+  const secrets = new HostSecrets(store);
+  ssh = [];
+  const pool = new SshPool({
+    connect: () => {
+      const c = new FakeSsh();
+      ssh.push(c);
+      return c;
+    },
+  });
+  const closeHost = pool.closeHost.bind(pool);
+  const dispose = pool.dispose.bind(pool);
+  vi.spyOn(pool, "agentFor");
+  vi.spyOn(pool, "closeHost").mockImplementation((id) => {
+    calls.push("pool.closeHost");
+    closeHost(id);
+  });
+  vi.spyOn(pool, "dispose").mockImplementation(() => {
+    calls.push("pool.dispose");
+    dispose();
+  });
   deps = {
     registry,
-    secrets: new HostSecrets(store),
-    pool: {
-      agentFor: vi.fn(() => new http.Agent()),
-      closeHost: vi.fn(() => calls.push("pool.closeHost")),
-      dispose: vi.fn(() => calls.push("pool.dispose")),
-    } as unknown as SshPool,
+    secrets,
+    pool,
+    docker: dockerClients(registry, secrets, pool),
     watcher: {
       refresh: vi.fn(async () => {
         calls.push("watcher.refresh");
       }),
       select: vi.fn(),
+      states: vi.fn(() => [{ hostId: "pi-4", status: "up", running: 1, total: 2 }]),
       stop: vi.fn(() => calls.push("watcher.stop")),
     } as unknown as HostWatcher,
     sessions: {
@@ -114,6 +170,7 @@ beforeEach(async () => {
       resize: vi.fn(async () => {}),
       stop: vi.fn(),
       stopAll: vi.fn(() => calls.push("sessions.stopAll")),
+      stopHost: vi.fn(),
     } as unknown as SessionManager,
     pendingKeys: new Map(),
   };
@@ -122,6 +179,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
+  deps.pool.dispose();
   process.env.HOME = homeBefore;
   await rm(dir, { recursive: true, force: true });
 });
@@ -284,6 +343,109 @@ describe("registerHandlers", () => {
     expect(deps.sessions.stop).toHaveBeenCalledTimes(2);
     await call(IPC.watchSelect, null);
     expect(deps.watcher.select).toHaveBeenCalledWith(null);
+  });
+});
+
+describe("host edit and delete retire old connections", () => {
+  it("a client obtained before save gets no connection with the old config after save", async () => {
+    const { id } = await savedHost();
+    const oldHost = deps.registry.get(id) as HostConfig;
+    await deps.docker.forId(id);
+    const oldAgent = lastAgent();
+    (await connectVia(oldAgent))?.destroy();
+    expect(ssh).toHaveLength(1);
+    expect(ssh[0]!.config).toMatchObject({ host: "10.0.0.5" });
+
+    const { keyId } = (await call(IPC.keyGenerate)) as { keyId: string };
+    const newPem = deps.pendingKeys.get(keyId);
+    await call(IPC.hostsSave, { ...draft, id, address: "10.0.0.9" }, "SHA256:new", keyId);
+    expect(ssh[0]!.ended).toBe(true);
+
+    await expect(connectVia(oldAgent)).rejects.toThrow(`host configuration changed: ${id}`);
+    await expect(deps.docker.forHost(oldHost)).rejects.toThrow(`host configuration changed: ${id}`);
+    expect(ssh).toHaveLength(1);
+
+    await deps.docker.forId(id);
+    await connectVia(lastAgent());
+    expect(ssh).toHaveLength(2);
+    expect(ssh[1]!.config).toMatchObject({ host: "10.0.0.9", privateKey: newPem });
+    expect(deps.pool.channelCount(id)).toBe(1);
+  });
+
+  it("delete leaves no idle connection", async () => {
+    const { id } = await savedHost();
+    const host = deps.registry.get(id) as HostConfig;
+    await deps.docker.forId(id);
+    const agent = lastAgent();
+    const channel = await connectVia(agent);
+    channel?.destroy();
+    await new Promise((r) => setImmediate(r));
+    expect(ssh[0]!.ended).toBe(false);
+
+    await call(IPC.hostsDelete, id);
+    expect(ssh.every((c) => c.ended)).toBe(true);
+    expect(deps.sessions.stopHost).toHaveBeenCalledWith(id);
+    await expect(connectVia(agent)).rejects.toThrow(`host configuration changed: ${id}`);
+    await expect(deps.docker.forHost(host)).rejects.toThrow(`host configuration changed: ${id}`);
+    await expect(deps.docker.forId(id)).rejects.toThrow(`unknown host: ${id}`);
+    expect(ssh).toHaveLength(1);
+    expect(deps.pool.channelCount(id)).toBe(0);
+  });
+
+  it("delete closes connections and refreshes even when the secret delete fails", async () => {
+    const { id } = await savedHost();
+    vi.spyOn(store, "delete").mockRejectedValueOnce(new Error("keychain locked"));
+    calls = [];
+    await expect(call(IPC.hostsDelete, id)).rejects.toThrow("keychain locked");
+    expect(deps.registry.list()).toEqual([]);
+    expect(calls).toEqual(["pool.closeHost", "pool.closeHost", "watcher.refresh"]);
+  });
+
+  it("save of an existing host keeps its old key when the registry write fails", async () => {
+    const { id } = await savedHost();
+    const oldPem = await deps.secrets.getPrivateKey(id);
+    const { keyId } = (await call(IPC.keyGenerate)) as { keyId: string };
+    vi.spyOn(deps.registry, "upsert").mockRejectedValueOnce(new Error("disk full"));
+    await expect(call(IPC.hostsSave, { ...draft, id }, "SHA256:new", keyId)).rejects.toThrow("disk full");
+    expect(await deps.secrets.getPrivateKey(id)).toBe(oldPem);
+    expect(deps.pendingKeys.has(keyId)).toBe(true);
+  });
+
+  it("save of an existing host leaves the entry unchanged when the secret write fails", async () => {
+    const { id } = await savedHost();
+    const before = deps.registry.get(id);
+    const { keyId } = (await call(IPC.keyGenerate)) as { keyId: string };
+    vi.spyOn(store, "set").mockRejectedValueOnce(new Error("keychain locked"));
+    await expect(call(IPC.hostsSave, { ...draft, id, port: 2222 }, "SHA256:new", keyId)).rejects.toThrow(
+      "keychain locked",
+    );
+    expect(deps.registry.get(id)).toBe(before);
+  });
+});
+
+describe("pending keys", () => {
+  it("expire after 15 minutes", async () => {
+    vi.useFakeTimers();
+    const { keyId } = (await call(IPC.keyGenerate)) as { keyId: string };
+    vi.advanceTimersByTime(15 * 60 * 1000 - 1);
+    expect(deps.pendingKeys.has(keyId)).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(deps.pendingKeys.has(keyId)).toBe(false);
+    await expect(call(IPC.hostsSave, draft, "SHA256:x", keyId)).rejects.toThrow(`unknown or expired key id: ${keyId}`);
+  });
+
+  it("are capped at 16, oldest dropped first", async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 17; i++) ids.push(((await call(IPC.keyGenerate)) as { keyId: string }).keyId);
+    expect(deps.pendingKeys.size).toBe(16);
+    expect(deps.pendingKeys.has(ids[0]!)).toBe(false);
+    expect(deps.pendingKeys.has(ids[16]!)).toBe(true);
+  });
+});
+
+describe("hostsStates", () => {
+  it("returns the watcher's current states", async () => {
+    expect(await call(IPC.hostsStates)).toEqual([{ hostId: "pi-4", status: "up", running: 1, total: 2 }]);
   });
 });
 

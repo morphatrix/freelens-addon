@@ -1,7 +1,6 @@
 import { StringDecoder } from "node:string_decoder";
 import { IPC } from "../../common/types";
 import { demuxLogFrames } from "./mapping";
-
 import type { Duplex } from "node:stream";
 
 import type { ExecOptions, HostId } from "../../common/types";
@@ -18,13 +17,13 @@ interface ExecHandle {
 }
 
 interface Session {
+  hostId: HostId;
   stream: NodeJS.ReadableStream;
   exec?: ExecHandle;
   ending?: boolean;
 }
 
-const UUID_RE =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHELL_NOT_FOUND_CODES = new Set([126, 127]);
 
 function messageOf(e: unknown): string {
@@ -51,12 +50,7 @@ export class SessionManager {
     }
   }
 
-  async startExec(
-    sessionId: string,
-    hostId: HostId,
-    containerId: string,
-    opts: ExecOptions,
-  ): Promise<string> {
+  async startExec(sessionId: string, hostId: HostId, containerId: string, opts: ExecOptions): Promise<string> {
     this.reserve(sessionId);
     try {
       return await this.openExec(sessionId, hostId, containerId, opts);
@@ -67,8 +61,7 @@ export class SessionManager {
 
   private reserve(sessionId: string): void {
     if (!UUID_RE.test(sessionId)) throw new Error("invalid session id");
-    if (this.sessions.has(sessionId) || this.pending.has(sessionId))
-      throw new Error("session id already in use");
+    if (this.sessions.has(sessionId) || this.pending.has(sessionId)) throw new Error("session id already in use");
     this.pending.add(sessionId);
   }
 
@@ -90,12 +83,11 @@ export class SessionManager {
       timestamps: opts.timestamps,
     })) as unknown as NodeJS.ReadableStream;
 
-    this.sessions.set(id, { stream });
+    this.sessions.set(id, { hostId, stream });
     const decoder = new StringDecoder("utf8");
     let rest: Buffer = Buffer.alloc(0);
     stream.on("data", (chunk: Buffer | string) => {
-      const buf =
-        typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+      const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
       let text: string;
       if (tty) {
         text = decoder.write(buf);
@@ -112,12 +104,7 @@ export class SessionManager {
     return id;
   }
 
-  private async openExec(
-    id: string,
-    hostId: HostId,
-    containerId: string,
-    opts: ExecOptions,
-  ): Promise<string> {
+  private async openExec(id: string, hostId: HostId, containerId: string, opts: ExecOptions): Promise<string> {
     const docker = await this.deps.docker(hostId);
     const exec = await docker.getContainer(containerId).exec({
       Cmd: [opts.shell],
@@ -131,7 +118,7 @@ export class SessionManager {
       hijack: true,
       stdin: true,
     })) as unknown as Duplex;
-    this.sessions.set(id, { stream, exec });
+    this.sessions.set(id, { hostId, stream, exec });
     const decoder = new StringDecoder("utf8");
     stream.on("data", (chunk: Buffer | string) => {
       const text = typeof chunk === "string" ? chunk : decoder.write(chunk);
@@ -174,6 +161,10 @@ export class SessionManager {
     for (const id of [...this.sessions.keys()]) this.end(id);
   }
 
+  stopHost(hostId: HostId): void {
+    for (const [id, s] of [...this.sessions]) if (s.hostId === hostId) this.end(id);
+  }
+
   count(): number {
     return this.sessions.size;
   }
@@ -185,8 +176,7 @@ export class SessionManager {
     let error: string | undefined;
     try {
       const { ExitCode } = await s.exec.inspect();
-      if (typeof ExitCode === "number" && SHELL_NOT_FOUND_CODES.has(ExitCode))
-        error = `shell not found: ${shell}`;
+      if (typeof ExitCode === "number" && SHELL_NOT_FOUND_CODES.has(ExitCode)) error = `shell not found: ${shell}`;
     } catch {
       // Exit code unavailable: end without error.
     }

@@ -16,6 +16,17 @@ export default class DockerMain extends Main.LensExtension {
 
   async onActivate(): Promise<void> {
     const ipc = DockerIpcMain.createInstance(this);
+    try {
+      await this.start(ipc);
+    } catch (e) {
+      if (this.deps) shutdown(this.deps);
+      this.deps = undefined;
+      DockerIpcMain.resetInstance();
+      throw e;
+    }
+  }
+
+  private async start(ipc: DockerIpcMain): Promise<void> {
     const emit = (channel: string, ...args: unknown[]) => ipc.broadcast(channel, ...args);
     const registry = new HostRegistry(join(await this.getExtensionFileFolder(), "hosts.json"));
     await registry.load();
@@ -24,7 +35,7 @@ export default class DockerMain extends Main.LensExtension {
     const docker = dockerClients(registry, secrets, pool);
     const watcher = new HostWatcher({ hosts: () => registry.list(), docker: docker.forHost, emit });
     const sessions = new SessionManager({ docker: docker.forId, emit });
-    this.deps = { registry, secrets, pool, watcher, sessions, pendingKeys: new Map() };
+    this.deps = { registry, secrets, pool, watcher, sessions, docker, pendingKeys: new Map() };
     registerHandlers(ipc, this.deps);
     watcher.start();
   }

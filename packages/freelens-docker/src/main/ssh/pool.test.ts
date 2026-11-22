@@ -145,4 +145,33 @@ describe("SshPool", () => {
     expect(clients[0].execCalls).toBe(1);
     expect(pool.channelCount("h1")).toBe(1);
   });
+
+  it("an agent made before closeHost opens no connection after it", async () => {
+    const { pool, clients } = setup();
+    const agent = pool.agentFor(host, "OLD-PEM");
+    await connectVia(agent);
+    pool.closeHost("h1");
+    await expect(connectVia(agent)).rejects.toThrow("host configuration changed: h1");
+    expect(clients).toHaveLength(1);
+    expect(clients[0].ended).toBe(true);
+    expect(pool.channelCount("h1")).toBe(0);
+    const fresh = pool.agentFor({ ...host, address: "10.0.0.6" }, "NEW-PEM");
+    await connectVia(fresh);
+    expect(clients).toHaveLength(2);
+    expect(clients[1].config).toMatchObject({ host: "10.0.0.6", privateKey: "NEW-PEM" });
+  });
+
+  it("no agent opens a connection after dispose", async () => {
+    const { pool, clients } = setup();
+    const agent = pool.agentFor(host, "PEM");
+    pool.dispose();
+    await expect(connectVia(agent)).rejects.toThrow("ssh pool disposed");
+    expect(clients).toHaveLength(0);
+  });
 });
+
+function connectVia(agent: unknown): Promise<Duplex | undefined> {
+  const create = (agent as { createConnection: (o: object, cb: (e: Error | null, s?: Duplex) => void) => void })
+    .createConnection;
+  return new Promise((resolve, reject) => create.call(agent, {}, (e, s) => (e ? reject(e) : resolve(s))));
+}

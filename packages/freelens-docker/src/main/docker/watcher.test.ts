@@ -37,13 +37,7 @@ interface Fake {
   streams: PassThrough[];
 }
 
-function fake(
-  opts: {
-    listError?: Error;
-    containers?: ReturnType<typeof info>[];
-    eventsError?: Error;
-  } = {},
-): Fake {
+function fake(opts: { listError?: Error; containers?: ReturnType<typeof info>[]; eventsError?: Error } = {}): Fake {
   const streams: PassThrough[] = [];
   const list = vi.fn(async () => {
     if (opts.listError) throw opts.listError;
@@ -109,9 +103,7 @@ describe("HostWatcher", () => {
       status: "down",
       error: "boom",
     });
-    const last = emit.mock.calls
-      .filter((c) => c[0] === IPC.evHostsState)
-      .at(-1)![1] as HostState[];
+    const last = emit.mock.calls.filter((c) => c[0] === IPC.evHostsState).at(-1)![1] as HostState[];
     expect(last).toHaveLength(2);
     expect(emit).toHaveBeenCalledWith(IPC.evContainers, "a", expect.any(Array));
     w.stop();
@@ -123,8 +115,7 @@ describe("HostWatcher", () => {
     w.start();
     await vi.advanceTimersByTimeAsync(10);
     expect(a.list).toHaveBeenCalledTimes(1);
-    const line = (action: string) =>
-      JSON.stringify({ Type: "container", Action: action }) + "\n";
+    const line = (action: string) => JSON.stringify({ Type: "container", Action: action }) + "\n";
     const s = a.streams[0]!;
     s.write(line("start"));
     await vi.advanceTimersByTimeAsync(50);
@@ -161,9 +152,7 @@ describe("HostWatcher", () => {
     const { w, emit } = setup({ a, b });
     w.start();
     await vi.advanceTimersByTimeAsync(10);
-    const last = emit.mock.calls
-      .filter((c) => c[0] === IPC.evHostsState)
-      .at(-1)![1] as HostState[];
+    const last = emit.mock.calls.filter((c) => c[0] === IPC.evHostsState).at(-1)![1] as HostState[];
     expect(last.find((x) => x.hostId === "a")?.status).toBe("up");
     expect(last.find((x) => x.hostId === "b")?.status).toBe("connecting");
     await vi.advanceTimersByTimeAsync(15000);
@@ -199,8 +188,7 @@ describe("HostWatcher", () => {
     await vi.advanceTimersByTimeAsync(10);
     w.select("a");
     await vi.advanceTimersByTimeAsync(10);
-    const statsCalls = () =>
-      emit.mock.calls.filter((c) => c[0] === IPC.evStats);
+    const statsCalls = () => emit.mock.calls.filter((c) => c[0] === IPC.evStats);
     expect(statsCalls().length).toBeGreaterThan(0);
     expect(statsCalls().every((c) => c[1] === "a")).toBe(true);
     const payload = statsCalls()[0]![2] as ContainerStats[];
@@ -255,9 +243,7 @@ describe("HostWatcher", () => {
     w.start();
     await vi.advanceTimersByTimeAsync(10);
     w.select("a");
-    a.streams[0]!.write(
-      JSON.stringify({ Type: "container", Action: "start" }) + "\n",
-    );
+    a.streams[0]!.write(JSON.stringify({ Type: "container", Action: "start" }) + "\n");
     await vi.advanceTimersByTimeAsync(10);
     w.stop();
     expect(a.streams[0]!.destroyed).toBe(true);
