@@ -1,0 +1,61 @@
+import type { GuestAction, PveResource, ResourceType } from "./types";
+
+const TOKEN_ID = /^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+![A-Za-z][A-Za-z0-9._-]*$/;
+const NODE_NAME = /^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/;
+const UPID = /^UPID:[A-Za-z0-9.-]+:[0-9A-F]{8}:[0-9A-F]{8,}:[0-9A-F]{8}:[a-z0-9]+:[^:]*:[^:]+:$/;
+
+const GUEST_ACTIONS: readonly GuestAction[] = ["start", "shutdown", "stop", "reboot", "suspend", "resume"];
+
+export const isTokenId = (s: unknown): s is string => typeof s === "string" && TOKEN_ID.test(s);
+export const isNodeName = (s: unknown): s is string => typeof s === "string" && NODE_NAME.test(s);
+export const isVmid = (n: unknown): n is number =>
+  Number.isInteger(n) && (n as number) >= 100 && (n as number) <= 999999999;
+export const isPort = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 65535;
+export const isUpid = (s: unknown): s is string => typeof s === "string" && UPID.test(s);
+export const isGuestAction = (s: unknown): s is GuestAction =>
+  typeof s === "string" && (GUEST_ACTIONS as readonly string[]).includes(s);
+
+export function actionsFor(_type: "qemu" | "lxc"): GuestAction[] {
+  return [...GUEST_ACTIONS];
+}
+
+const TYPES: readonly string[] = ["node", "qemu", "lxc", "storage"];
+const NUMERIC = ["cpu", "maxcpu", "mem", "maxmem", "disk", "maxdisk", "uptime", "netin", "netout"] as const;
+
+const str = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
+
+export function parseResources(raw: unknown): PveResource[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PveResource[] = [];
+  for (const e of raw) {
+    if (typeof e !== "object" || e === null) continue;
+    const r = e as Record<string, unknown>;
+    const id = str(r.id);
+    const type = str(r.type);
+    if (!id || !type || !TYPES.includes(type)) continue;
+    const node = str(r.node);
+    if (!node) continue;
+    const storage = str(r.storage);
+    const name = type === "node" ? node : type === "storage" ? storage : str(r.name);
+    const res: PveResource = {
+      id,
+      type: type as ResourceType,
+      node,
+      name: name ?? id,
+      status: str(r.status) ?? "unknown",
+    };
+    if (typeof r.vmid === "number") res.vmid = r.vmid;
+    if (r.template !== undefined) res.template = r.template === 1 || r.template === true;
+    for (const k of NUMERIC) {
+      const v = r[k];
+      if (typeof v === "number" && Number.isFinite(v)) res[k] = v;
+    }
+    const tags = str(r.tags);
+    if (tags) res.tags = tags.split(";").filter(Boolean);
+    if (storage) res.storage = storage;
+    const content = str(r.content);
+    if (content) res.content = content;
+    out.push(res);
+  }
+  return out;
+}

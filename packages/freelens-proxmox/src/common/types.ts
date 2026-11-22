@@ -1,0 +1,105 @@
+export const DEFAULT_PVE_PORT = 8006;
+
+export interface HostConfig {
+  id: string;
+  name: string;
+  address: string;
+  port: number;
+  tokenId: string;
+  tlsFingerprint?: string;
+}
+
+export type HostDraft = Omit<HostConfig, "id"> & { id?: string; tokenSecret?: string };
+
+export interface HostState {
+  hostId: string;
+  status: "connecting" | "up" | "down";
+  error?: string;
+  version?: string;
+}
+
+export type ResourceType = "node" | "qemu" | "lxc" | "storage";
+
+export interface PveResource {
+  id: string;
+  type: ResourceType;
+  node: string;
+  name: string;
+  status: string;
+  vmid?: number;
+  template?: boolean;
+  cpu?: number;
+  maxcpu?: number;
+  mem?: number;
+  maxmem?: number;
+  disk?: number;
+  maxdisk?: number;
+  uptime?: number;
+  netin?: number;
+  netout?: number;
+  tags?: string[];
+  storage?: string;
+  content?: string;
+}
+
+export interface PveTask {
+  upid: string;
+  node: string;
+  type: string;
+  id: string;
+  user: string;
+  status?: string;
+  starttime: number;
+  endtime?: number;
+}
+
+export interface TaskStatus {
+  status: "running" | "stopped";
+  exitstatus?: string;
+}
+
+export interface TaskLogLine {
+  n: number;
+  t: string;
+}
+
+export type GuestAction = "start" | "shutdown" | "stop" | "reboot" | "suspend" | "resume";
+
+export const DESTRUCTIVE_ACTIONS: ReadonlySet<GuestAction> = new Set<GuestAction>([
+  "stop",
+  "reboot",
+  "shutdown",
+  "suspend",
+]);
+
+export interface TlsProbe {
+  trusted: boolean;
+  fingerprint: string;
+  subject: string;
+  issuer: string;
+  validTo: string;
+  error?: string;
+}
+
+export interface ConnectionTest {
+  ok: boolean;
+  version?: string;
+  tls?: TlsProbe;
+  error?: string;
+}
+
+export const IPC = {
+  hostsList: "hosts:list",
+  hostsStates: "hosts:states",
+  hostsSave: "hosts:save",
+  hostsDelete: "hosts:delete",
+  hostsTest: "hosts:test",
+  watchSelect: "watch:select",
+  watchRefresh: "watch:refresh",
+  guestAction: "guest:action",
+  taskStatus: "task:status",
+  taskLog: "task:log",
+  evHostsState: "ev:hosts-state",
+  evResources: "ev:resources",
+  evTasks: "ev:tasks",
+} as const;
