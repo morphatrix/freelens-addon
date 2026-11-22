@@ -15,7 +15,7 @@ import type { Duplex } from "node:stream";
 
 import type { ConnectConfig } from "ssh2";
 
-import type { HostConfig, HostDraft } from "../common/types";
+import type { ContainerDetail, HostConfig, HostDraft } from "../common/types";
 import type { SessionManager } from "./docker/sessions";
 import type { HostWatcher } from "./docker/watcher";
 import type { CredentialStore } from "./hosts/secrets";
@@ -25,12 +25,13 @@ import type { SshClientLike } from "./ssh/pool";
 const docker = vi.hoisted(() => ({
   options: [] as unknown[],
   getContainer: (_id: string): unknown => ({}),
+  getImage: (_id: string): unknown => ({}),
 }));
 
 vi.mock("dockerode", () => ({
   default: vi.fn(function Docker(this: unknown, opts: unknown) {
     docker.options.push(opts);
-    return { getContainer: (id: string) => docker.getContainer(id) };
+    return { getContainer: (id: string) => docker.getContainer(id), getImage: (id: string) => docker.getImage(id) };
   }),
 }));
 
@@ -126,6 +127,7 @@ beforeEach(async () => {
   calls = [];
   docker.options = [];
   docker.getContainer = () => ({});
+  docker.getImage = () => ({});
   probe.probeHost.mockReset();
   store = new MemoryStore();
   const registry = new HostRegistry(join(dir, "hosts.json"));
@@ -299,6 +301,55 @@ describe("registerHandlers", () => {
     docker.getContainer = () => ({ stop: notFound, inspect: notFound });
     await expect(call(IPC.containersAction, id, "abc", "stop")).rejects.toThrow("container not found: abc");
     await expect(call(IPC.containersInspect, id, "abc")).rejects.toThrow("container not found: abc");
+  });
+
+  it("inspect leaves the image's defaults out of the compose service, image read once per image id", async () => {
+    const { id } = await savedHost();
+    const container = {
+      Id: "c".repeat(64),
+      Name: "/web",
+      Image: "sha256:img",
+      RestartCount: 0,
+      State: { Status: "running" },
+      HostConfig: { NetworkMode: "bridge" },
+      Mounts: [],
+      Config: { Image: "nginx", Env: ["PATH=/usr/bin", "MODE=prod"], Cmd: ["nginx"], Labels: {} },
+      NetworkSettings: { Ports: {}, Networks: {} },
+    };
+    docker.getContainer = () => ({ inspect: async () => container });
+    const imageInspect = vi.fn(async () => ({ Config: { Env: ["PATH=/usr/bin"], Cmd: ["nginx"] } }));
+    docker.getImage = vi.fn(() => ({ inspect: imageInspect }));
+    const detail = (await call(IPC.containersInspect, id, "web")) as ContainerDetail;
+    expect(docker.getImage).toHaveBeenCalledWith("sha256:img");
+    expect(detail.compose.config.environment).toEqual({ MODE: "prod" });
+    expect(detail.compose.config).not.toHaveProperty("command");
+    await call(IPC.containersInspect, id, "web");
+    expect(imageInspect).toHaveBeenCalledTimes(1);
+  });
+
+  it("inspect keeps every setting when the image cannot be read, and retries it next time", async () => {
+    const { id } = await savedHost();
+    const container = {
+      Id: "d".repeat(64),
+      Name: "/web",
+      Image: "sha256:gone",
+      RestartCount: 0,
+      State: { Status: "running" },
+      HostConfig: { NetworkMode: "bridge" },
+      Mounts: [],
+      Config: { Image: "nginx", Env: ["PATH=/usr/bin"], Cmd: ["nginx"], Labels: {} },
+      NetworkSettings: { Ports: {}, Networks: {} },
+    };
+    docker.getContainer = () => ({ inspect: async () => container });
+    const imageInspect = vi.fn(async () => {
+      throw new Error("no such image");
+    });
+    docker.getImage = () => ({ inspect: imageInspect });
+    const detail = (await call(IPC.containersInspect, id, "web")) as ContainerDetail;
+    expect(detail.compose.config.environment).toEqual({ PATH: "/usr/bin" });
+    expect(detail.compose.config.command).toEqual(["nginx"]);
+    await call(IPC.containersInspect, id, "web");
+    expect(imageInspect).toHaveBeenCalledTimes(2);
   });
 
   it("action runs on a dockerode http client over the pool agent", async () => {

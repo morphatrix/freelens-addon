@@ -21,6 +21,7 @@ import type {
   HostId,
   HostState,
 } from "../common/types";
+import type { ImageDefaults } from "./docker/compose";
 import type { SessionManager } from "./docker/sessions";
 import type { HostWatcher } from "./docker/watcher";
 import type { HostRegistry } from "./hosts/registry";
@@ -49,6 +50,8 @@ const KEY_COMMENT = "freelens-docker";
 const ACTIONS = new Set<ContainerAction>(["start", "stop", "restart"]);
 const PENDING_KEY_TTL_MS = 15 * 60 * 1000;
 const MAX_PENDING_KEYS = 16;
+/** Image configs kept for the Compose tab; an image id names immutable content. */
+const MAX_CACHED_IMAGES = 64;
 
 export type DockerClients = ReturnType<typeof dockerClients>;
 
@@ -140,6 +143,22 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: MainDeps): void
     const pem = pendingKeys.get(keyId);
     if (pem === undefined) throw new Error(`unknown or expired key id: ${keyId}`);
     return pem;
+  };
+
+  const images = new Map<string, ImageDefaults>();
+  /** The image's Config, to leave its defaults out of the compose service; undefined if unreadable. */
+  const imageDefaults = async (client: Docker, imageId: string): Promise<ImageDefaults | undefined> => {
+    const cached = images.get(imageId);
+    if (cached) return cached;
+    try {
+      const config = (await client.getImage(imageId).inspect()).Config as ImageDefaults;
+      if (images.size >= MAX_CACHED_IMAGES) images.delete(images.keys().next().value!);
+      images.set(imageId, config);
+      return config;
+    } catch {
+      // Not cached: the next inspect retries.
+      return undefined;
+    }
   };
 
   on(IPC.hostsList, (): HostConfig[] => registry.list());
@@ -239,11 +258,13 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: MainDeps): void
 
   on(IPC.containersInspect, async (hostId: HostId, id: string): Promise<ContainerDetail> => {
     const client = await docker.forId(hostId);
+    let info: Docker.ContainerInspectInfo;
     try {
-      return toDetail(await client.getContainer(id).inspect());
+      info = await client.getContainer(id).inspect();
     } catch (e) {
       throw notFound(e, id);
     }
+    return toDetail(info, await imageDefaults(client, info.Image));
   });
 
   on(IPC.containersAction, async (hostId: HostId, id: string, action: ContainerAction) => {

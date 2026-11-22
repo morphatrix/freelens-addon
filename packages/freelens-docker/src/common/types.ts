@@ -52,6 +52,13 @@ export interface MountInfo {
   destination: string;
   readOnly: boolean;
 }
+/** A value of a compose file: what the YAML of the Compose tab is written from. */
+export type ComposeValue = string | number | boolean | ComposeValue[] | { [key: string]: ComposeValue };
+/** One compose service reconstructed from `docker inspect`: its key and its settings. */
+export interface ComposeService {
+  name: string;
+  config: { [key: string]: ComposeValue };
+}
 export interface ContainerDetail extends ContainerSummary {
   imageDigest?: string;
   command: string;
@@ -65,6 +72,8 @@ export interface ContainerDetail extends ContainerSummary {
   env: { name: string; value: string }[];
   /** `Config.ExposedPorts` keys, e.g. `53/udp`. */
   exposedPorts: string[];
+  /** The compose service that would create the container, for the Compose tab. */
+  compose: ComposeService;
 }
 export type ContainerAction = "start" | "stop" | "restart";
 export interface ConnectionTest {

@@ -1,5 +1,6 @@
 import { Renderer } from "@freelensapp/extensions";
 import { useEffect, useState } from "react";
+import { composeYaml } from "../../common/compose-yaml";
 import { IPC } from "../../common/types";
 import { errorMessage, portRows, stateColor } from "../format";
 import { LogsView } from "./logs-view";
@@ -10,6 +11,7 @@ import type { IpcLike } from "../store";
 const {
   Badge,
   Button,
+  Checkbox,
   CopyToClipboardIcon,
   Drawer,
   DrawerItem,
@@ -23,10 +25,11 @@ const {
   Tabs,
 } = Renderer.Component;
 
-type TabId = "summary" | "ports" | "networks" | "storage" | "env" | "logs";
+type TabId = "summary" | "compose" | "ports" | "networks" | "storage" | "env" | "logs";
 
 const TABS: [TabId, string][] = [
   ["summary", "Résumé"],
+  ["compose", "Compose"],
   ["ports", "Ports"],
   ["networks", "Réseaux"],
   ["storage", "Stockage"],
@@ -109,6 +112,8 @@ function DetailTab({ tab, detail }: { tab: TabId; detail: ContainerDetail }) {
   switch (tab) {
     case "summary":
       return <Summary d={detail} />;
+    case "compose":
+      return <Compose d={detail} />;
     case "ports":
       return <Ports d={detail} />;
     case "networks":
@@ -156,6 +161,34 @@ function Summary({ d }: { d: ContainerDetail }) {
           <Badge key={k} label={`${k}=${v}`} />
         ))}
       </DrawerItem>
+    </>
+  );
+}
+
+/** The compose service of the container, read-only; the copy takes the YAML as shown. */
+function Compose({ d }: { d: ContainerDetail }) {
+  const [reveal, setReveal] = useState(false);
+  const yaml = composeYaml(d.compose, reveal);
+  return (
+    <>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+        <Checkbox label="Afficher les valeurs" value={reveal} onChange={setReveal} />
+        <span style={{ flex: 1 }} />
+        <CopyToClipboardIcon getText={() => yaml} />
+      </div>
+      <pre
+        style={{
+          ...mono,
+          margin: 0,
+          padding: 8,
+          overflow: "auto",
+          whiteSpace: "pre",
+          userSelect: "text",
+          border: "1px solid var(--borderColor)",
+        }}
+      >
+        {yaml}
+      </pre>
     </>
   );
 }

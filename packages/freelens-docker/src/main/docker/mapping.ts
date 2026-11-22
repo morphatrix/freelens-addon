@@ -1,3 +1,5 @@
+import { toComposeService } from "./compose";
+
 import type Docker from "dockerode";
 
 import type {
@@ -8,6 +10,7 @@ import type {
   NetworkAttachment,
   PortMapping,
 } from "../../common/types";
+import type { ImageDefaults } from "./compose";
 
 const SHORT_ID_LENGTH = 12;
 
@@ -95,7 +98,8 @@ function splitEnv(entry: string): { name: string; value: string } {
   return eq === -1 ? { name: entry, value: "" } : { name: entry.slice(0, eq), value: entry.slice(eq + 1) };
 }
 
-export function toDetail(i: Docker.ContainerInspectInfo): ContainerDetail {
+/** `image`: the Config of the container's image, to leave its defaults out of the compose service. */
+export function toDetail(i: Docker.ContainerInspectInfo, image?: ImageDefaults): ContainerDetail {
   const entrypoint = i.Config.Entrypoint;
   const lastLog = i.State.Health?.Log?.at(-1);
   const detail: ContainerDetail = {
@@ -115,6 +119,7 @@ export function toDetail(i: Docker.ContainerInspectInfo): ContainerDetail {
     mounts: mapMounts(i),
     env: (i.Config.Env ?? []).map(splitEnv),
     exposedPorts: Object.keys(i.Config.ExposedPorts ?? {}),
+    compose: toComposeService(i, image),
   };
   if (i.HostConfig?.NetworkMode) detail.networkMode = i.HostConfig.NetworkMode;
   if (i.State.Health) {
