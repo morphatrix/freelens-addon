@@ -27,7 +27,7 @@ Changing the address, port, user, Docker command, authentication method or its s
 
 ### Password authentication
 
-The SSH user can log in with its password instead of a dedicated key. The password is sent to the main process of Freelens only for the connection test and the save, and stored through the Freelens credentials store (macOS Keychain) under its own entry; it is never written to `hosts.json`, never sent back to the renderer, never logged. When editing a password host, leaving the field empty keeps the stored password. The password is tried with the `password` method, then answered to every `keyboard-interactive` prompt, which many servers (Synology DSM among them) offer instead. The host key is checked against the pinned fingerprint before any authentication, as with a key. A refused password or key is reported as `authentification refusée`.
+The SSH user can log in with its password instead of a dedicated key. The password is sent to the main process of Freelens only for the connection test and the save, and stored through the Freelens credentials store (macOS Keychain) under its own entry; it is never written to `hosts.json`, never sent back to the renderer, never logged. When editing a password host, leaving the field empty keeps the stored password. The password is never sent to an unverified host key. The connection test first reads the host key without authenticating: for a new host, or a pinned host whose key changed, it shows the fingerprint and stops; once you check "J'ai vérifié cette empreinte", the test resumes and sends the password to that key only. A saved host connects only to its pinned key, checked before authentication. The password is tried with the `password` method, then answered to the hidden password prompts of `keyboard-interactive`, which many servers (Synology DSM among them) offer instead; other prompts get an empty answer. A refused password or key is reported as `authentification refusée`.
 
 Isolation is weaker than with the dedicated key: a password gives a full shell on the account, where the key line in `authorized_keys` is restricted to `docker system dial-stdio`. Use it for hosts where installing a key is not possible, with an account dedicated to this use.
 
@@ -102,7 +102,7 @@ On DSM the Docker socket of Container Manager is root-only, SSH logins are allow
    sshd refuses the key when the home directory is group or world writable, hence the last `chmod`.
 4. In the wizard, choose the command "Autre" and enter `sudo -n /usr/local/bin/docker system dial-stdio`, the same as in sudoers and `authorized_keys` (sudo's `secure_path` may not contain `/usr/local/bin`). With password authentication, skip step 3: the account then keeps a full shell, and its rights in `administrators`.
 
-A major DSM update may reset `/etc/sudoers.d`: the connection then fails with a sudo error, and step 2 has to be done again.
+A major DSM update may reset `/etc/sudoers.d`: the connection then fails with `sudo refusé : autorisez la commande Docker sans mot de passe (sudoers)`, and step 2 has to be done again.
 
 ## Memory shows n/a on a Raspberry Pi
 
