@@ -12,9 +12,9 @@ Extension Freelens (API v2, Freelens 2.1.0) pour hotes Proxmox VE.
 
 ## Consoles
 
-- Shell du noeud : bouton « Shell » sur un noeud en ligne, terminal xterm via termproxy. Le login (root@pam ou un autre compte du noeud) se tape dans le terminal.
+- Shell du noeud : bouton « Shell » sur un noeud en ligne, terminal xterm via termproxy. Au prompt `login:`, taper `root` (compte Linux du noeud) puis son mot de passe, directement dans le terminal.
 - Console graphique des VM et des CT : bouton « Console » sur un invite `running`, ecran noVNC via vncproxy, avec Ctrl+Alt+Suppr et plein ecran. Un onglet par console, ferme avec l onglet.
-- Console serie absente : elle passe par `qm terminal`, qui n a pas d equivalent dans l API REST ; seul le VNC est expose.
+- Console texte des VM et des CT absente : pvedaemon refuse les jetons API sur le `termproxy` des invites (mesure sur PVE 9.1.1, voir la section « Mesures 0.2 » de la spec) ; la console serie des VM attend le transport SSH. Seul le VNC est expose.
 - Le mot de passe RFB a usage unique (VM) ou le ticket (CT) reste en memoire de l onglet, jamais journalise ni persiste. Le secret du jeton ne quitte jamais le processus main.
 
 ## Installation
