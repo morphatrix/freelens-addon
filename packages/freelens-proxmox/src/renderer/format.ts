@@ -89,3 +89,28 @@ export function errorMessage(e: unknown): string {
   const text = e instanceof Error ? e.message : String(e);
   return text.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, "");
 }
+
+/**
+ * Splits text into pieces of at most maxBytes UTF-8 bytes, in order, never inside a character
+ * (a surrogate pair stays whole). maxBytes must be at least 4.
+ */
+export function splitUtf8(text: string, maxBytes: number): string[] {
+  if (maxBytes < 4) throw new Error("maxBytes must be at least 4");
+  const out: string[] = [];
+  let start = 0;
+  let size = 0;
+  let i = 0;
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    const n = cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+    if (size + n > maxBytes) {
+      out.push(text.slice(start, i));
+      start = i;
+      size = 0;
+    }
+    size += n;
+    i += ch.length;
+  }
+  if (i > start) out.push(text.slice(start, i));
+  return out;
+}

@@ -67,6 +67,44 @@ describe("VncChannel", () => {
     expect([...new Uint8Array(evt.data)]).toEqual([1, 2, 3]);
   });
 
+  it("queues frames received before open and delivers them in order right after onopen", async () => {
+    const ipc = new FakeIpc();
+    const ch = make(ipc);
+    let id: unknown;
+    const origInvoke = ipc.invoke.bind(ipc);
+    ipc.invoke = async (channel: string, ...args: any[]) => {
+      if (channel === IPC.consoleVncStart) {
+        id = args[0];
+        ipc.emit(IPC.evConsoleBinary, id, new Uint8Array([1]));
+        ipc.emit(IPC.evConsoleBinary, id, new Uint8Array([2]));
+      }
+      return origInvoke(channel, ...args);
+    };
+    const seen: number[] = [];
+    ch.onmessage = (e) => void seen.push(new Uint8Array(e.data)[0]!);
+    const opened = vi.fn(() => expect(seen).toEqual([]));
+    ch.onopen = opened;
+    await ch.start("qemu", 100);
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(seen).toEqual([1, 2]);
+    ipc.emit(IPC.evConsoleBinary, id, new Uint8Array([3]));
+    expect(seen).toEqual([1, 2, 3]);
+  });
+
+  it("keeps frames until a consumer attaches onmessage, then delivers them in order", async () => {
+    const ipc = new FakeIpc();
+    const ch = new VncChannel(ipc, "h1", "pve1");
+    await ch.start("qemu", 100);
+    const id = ipc.invokes.find((i) => i[0] === IPC.consoleVncStart)?.[1];
+    ipc.emit(IPC.evConsoleBinary, id, new Uint8Array([7]));
+    ipc.emit(IPC.evConsoleBinary, id, new Uint8Array([8]));
+    const seen: number[] = [];
+    ch.onmessage = (e) => void seen.push(new Uint8Array(e.data)[0]!);
+    expect(seen).toEqual([]);
+    await Promise.resolve();
+    expect(seen).toEqual([7, 8]);
+  });
+
   it("sends Uint8Array and ArrayBuffer through consoleSend", async () => {
     const ipc = new FakeIpc();
     const ch = make(ipc);

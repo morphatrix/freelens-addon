@@ -15,21 +15,36 @@ type VncTab = ConsoleTab & { kind: "vnc" };
  * One noVNC screen bound to one VM or CT. The session and the RFB object are created in the effect
  * and both disposed in its cleanup. The RFB password stays in the effect closure.
  */
-export function VncView({ ipc, tab, active }: { ipc: IpcLike; tab: VncTab; active: boolean }) {
+export function VncView({
+  ipc,
+  tab,
+  active,
+  onEnd: onEndProp,
+}: {
+  ipc: IpcLike;
+  tab: VncTab;
+  active: boolean;
+  onEnd?: (key: string) => void;
+}) {
   const wrapper = useRef<HTMLDivElement>(null);
   const screen = useRef<HTMLDivElement>(null);
   const rfbRef = useRef<RFB | null>(null);
   const [status, setStatus] = useState("Connexion…");
 
   const { key, hostId, node, vmKind, vmid } = tab;
+  const endRef = useRef(onEndProp);
+  endRef.current = onEndProp;
 
   useEffect(() => {
     const el = screen.current;
     if (!el) return;
     let cancelled = false;
     let rfb: RFB | null = null;
+    // noVNC fires securityfailure and then a clean=false disconnect: the first message is the useful one.
+    let authFailed = false;
     const channel = new VncChannel(ipc, hostId, node);
     setStatus("Connexion…");
+    const onEnd = () => endRef.current?.(key);
 
     channel
       .start(vmKind, vmid)
@@ -39,14 +54,21 @@ export function VncView({ ipc, tab, active }: { ipc: IpcLike; tab: VncTab; activ
         rfb.scaleViewport = true;
         rfb.resizeSession = false;
         rfb.addEventListener("connect", () => setStatus("Connecté"));
-        rfb.addEventListener("disconnect", (e) => setStatus(e.detail.clean ? "Déconnecté" : "Connexion perdue"));
-        rfb.addEventListener("securityfailure", (e) =>
-          setStatus(`Échec d authentification${e.detail.reason ? ` : ${e.detail.reason}` : ""}`),
-        );
+        rfb.addEventListener("disconnect", (e) => {
+          if (cancelled) return;
+          if (!authFailed) setStatus(e.detail.clean ? "Déconnecté" : "Connexion perdue");
+          onEnd();
+        });
+        rfb.addEventListener("securityfailure", (e) => {
+          authFailed = true;
+          setStatus(`Échec d’authentification${e.detail.reason ? ` : ${e.detail.reason}` : ""}`);
+        });
         rfbRef.current = rfb;
       })
       .catch((e: unknown) => {
-        if (!cancelled) setStatus(errorMessage(e));
+        if (cancelled) return;
+        setStatus(errorMessage(e));
+        onEnd();
       });
 
     return () => {

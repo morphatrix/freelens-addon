@@ -1,6 +1,6 @@
 import { Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PROXMOX_ICON } from "../../common/catalog";
 import { ConsolePanel } from "../components/console-panel";
 import { HostForm } from "../components/host-form";
@@ -54,11 +54,43 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
   // A task log opened on a host does not follow the selection to another one.
   useEffect(() => setTask(null), [store.selectedHostId]);
 
-  const current = activeTab ?? tabs[tabs.length - 1]?.key ?? null;
+  // Keys of tabs whose session ended on its own: opening them again starts a new session.
+  const endedRef = useRef(new Set<string>());
+
+  // A tab whose host was deleted has nothing left to show: main ended its session already.
+  const hostIds = store.hostsLoaded ? store.hosts.map((h) => h.id).join("\n") : null;
+  useEffect(() => {
+    if (hostIds === null) return;
+    const known = new Set(hostIds.split("\n"));
+    setTabs((cur) => {
+      const kept = cur.filter((t) => known.has(t.hostId));
+      if (kept.length === cur.length) return cur;
+      for (const t of cur) if (!known.has(t.hostId)) endedRef.current.delete(t.key);
+      return kept;
+    });
+  }, [hostIds]);
+
+  const current =
+    activeTab !== null && tabs.some((t) => t.key === activeTab) ? activeTab : (tabs[tabs.length - 1]?.key ?? null);
+  const onTabEnd = (key: string) => void endedRef.current.add(key);
+
+  /** Opens the tab, or restarts it when its session ended. */
+  const openTab = (tab: ConsoleTab) => {
+    const restart = endedRef.current.delete(tab.key);
+    setTabs((cur) =>
+      cur.some((t) => t.key === tab.key)
+        ? restart
+          ? cur.map((t) => (t.key === tab.key ? { ...t, gen: t.gen + 1 } : t))
+          : cur
+        : [...cur, tab],
+    );
+    setActiveTab(tab.key);
+  };
 
   const closeTab = (key: string) => {
     const idx = tabs.findIndex((t) => t.key === key);
     const rest = tabs.filter((t) => t.key !== key);
+    endedRef.current.delete(key);
     setTabs(rest);
     if (current === key) setActiveTab((rest[idx] ?? rest[idx - 1])?.key ?? null);
   };
@@ -66,12 +98,7 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
   const openShell = (r: PveResource) => {
     if (!host) return;
     const key = `term:${host.id}:${r.node}`;
-    setTabs((cur) =>
-      cur.some((t) => t.key === key)
-        ? cur
-        : [...cur, { key, hostId: host.id, node: r.node, title: `Shell ${r.node} (${host.name})`, kind: "term" }],
-    );
-    setActiveTab(key);
+    openTab({ key, hostId: host.id, node: r.node, title: `Shell ${r.node} (${host.name})`, kind: "term", gen: 0 });
   };
 
   const openConsole = (r: PveResource) => {
@@ -79,12 +106,7 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
     const vmid = r.vmid;
     const vmKind = r.type;
     const key = `vnc:${host.id}:${r.node}:${vmKind}:${vmid}`;
-    setTabs((cur) =>
-      cur.some((t) => t.key === key)
-        ? cur
-        : [...cur, { key, hostId: host.id, node: r.node, title: `${r.name} (${vmid})`, kind: "vnc", vmKind, vmid }],
-    );
-    setActiveTab(key);
+    openTab({ key, hostId: host.id, node: r.node, title: `${r.name} (${vmid})`, kind: "vnc", vmKind, vmid, gen: 0 });
   };
 
   const openHostForm = (host?: HostConfig) => setHostForm({ key: Date.now(), ...(host ? { host } : {}) });
@@ -184,7 +206,8 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
           activeKey={current}
           onSelect={setActiveTab}
           onClose={closeTab}
-          renderVnc={(t, active) => <VncView ipc={ipc} tab={t} active={active} />}
+          onEnd={onTabEnd}
+          renderVnc={(t, active) => <VncView ipc={ipc} tab={t} active={active} onEnd={onTabEnd} />}
         />
       </div>
       <ResourceDetails

@@ -15,11 +15,23 @@ export class VncChannel {
   protocol = "binary";
   readyState: VncReadyState = "connecting";
   onopen: ((e?: unknown) => void) | null = null;
-  onmessage: ((e: { data: ArrayBuffer }) => void) | null = null;
   onclose: ((e: { code: number; reason: string; wasClean: boolean }) => void) | null = null;
   onerror: ((e?: unknown) => void) | null = null;
 
   private readonly session: ConsoleSession;
+  private handler: ((e: { data: ArrayBuffer }) => void) | null = null;
+  /** Frames that arrived before the channel was open or before a consumer was attached, in order. */
+  private queue: ArrayBuffer[] = [];
+
+  get onmessage(): ((e: { data: ArrayBuffer }) => void) | null {
+    return this.handler;
+  }
+
+  /** noVNC attaches after start resolved, so the queue is flushed once its constructor has returned. */
+  set onmessage(fn: ((e: { data: ArrayBuffer }) => void) | null) {
+    this.handler = fn;
+    if (fn && this.queue.length > 0) queueMicrotask(() => this.flush());
+  }
 
   constructor(ipc: IpcLike, hostId: string, node: string) {
     this.session = new ConsoleSession(
@@ -28,11 +40,12 @@ export class VncChannel {
       node,
       () => undefined,
       (data) => {
-        if (this.readyState !== "open") return;
+        if (this.readyState === "closed" || this.readyState === "closing") return;
         // Copy into a plain ArrayBuffer: the view may sit on a larger or shared buffer.
         const copy = new Uint8Array(data.byteLength);
         copy.set(data);
-        this.onmessage?.({ data: copy.buffer });
+        this.queue.push(copy.buffer);
+        this.flush();
       },
       (error) => {
         if (this.readyState === "closed") return;
@@ -48,6 +61,7 @@ export class VncChannel {
     if (this.readyState === "connecting") {
       this.readyState = "open";
       this.onopen?.();
+      this.flush();
     }
     return password;
   }
@@ -64,8 +78,16 @@ export class VncChannel {
     this.finish(1000, "", true);
   }
 
+  /** Delivers queued frames in order, only while open and with a consumer attached. */
+  private flush(): void {
+    while (this.readyState === "open" && this.handler && this.queue.length > 0) {
+      this.handler({ data: this.queue.shift()! });
+    }
+  }
+
   private finish(code: number, reason: string, wasClean: boolean): void {
     this.readyState = "closed";
+    this.queue = [];
     this.onclose?.({ code, reason, wasClean });
   }
 }

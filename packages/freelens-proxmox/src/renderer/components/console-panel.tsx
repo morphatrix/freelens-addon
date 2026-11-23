@@ -11,7 +11,8 @@ const { Icon } = Renderer.Component;
 
 const MIN_HEIGHT = 120;
 
-export type ConsoleTab = { key: string; hostId: string; node: string; title: string } & (
+/** gen changes when an ended tab is restarted: it remounts the view and so opens a new session. */
+export type ConsoleTab = { key: string; hostId: string; node: string; title: string; gen: number } & (
   | { kind: "term" }
   | { kind: "vnc"; vmKind: VncKind; vmid: number }
 );
@@ -26,6 +27,7 @@ export function ConsolePanel({
   activeKey,
   onSelect,
   onClose,
+  onEnd,
   renderVnc,
 }: {
   ipc: IpcLike;
@@ -33,6 +35,7 @@ export function ConsolePanel({
   activeKey: string | null;
   onSelect: (key: string) => void;
   onClose: (key: string) => void;
+  onEnd?: (key: string) => void;
   renderVnc?: (tab: ConsoleTab & { kind: "vnc" }, active: boolean) => ReactNode;
 }) {
   const [height, setHeight] = useState(320);
@@ -105,12 +108,13 @@ export function ConsolePanel({
       </div>
       {tabs.map((t) =>
         t.kind === "vnc" ? (
-          <div key={t.key} style={{ display: "contents" }}>
+          <div key={`${t.key}#${t.gen}`} style={{ display: "contents" }}>
             {renderVnc?.(t, t.key === activeKey)}
           </div>
         ) : (
           <NodeTerminal
-            key={t.key}
+            key={`${t.key}#${t.gen}`}
+            onEnd={onEnd}
             ipc={ipc}
             hostId={t.hostId}
             node={t.node}

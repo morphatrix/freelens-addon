@@ -6,6 +6,7 @@ import {
   formatPercent,
   formatTaskType,
   formatUptime,
+  splitUtf8,
   stateLabel,
 } from "./format";
 
@@ -79,5 +80,46 @@ describe("format", () => {
   it("errorMessage strips the electron prefix", () => {
     expect(errorMessage(new Error("Error invoking remote method 'x': Error: boom"))).toBe("boom");
     expect(errorMessage("plain")).toBe("plain");
+  });
+});
+
+describe("splitUtf8", () => {
+  const bytes = (s: string) => Buffer.byteLength(s, "utf8");
+
+  it("keeps short text whole and empty text empty", () => {
+    expect(splitUtf8("abc", 8)).toEqual(["abc"]);
+    expect(splitUtf8("", 8)).toEqual([]);
+  });
+
+  it("splits ASCII at the limit and rejoins to the original", () => {
+    const parts = splitUtf8("abcdefghij", 4);
+    expect(parts).toEqual(["abcd", "efgh", "ij"]);
+  });
+
+  it("never cuts an accented character at a chunk boundary", () => {
+    const text = "aéaéaé";
+    const parts = splitUtf8(text, 4);
+    expect(parts.join("")).toBe(text);
+    for (const p of parts) expect(bytes(p)).toBeLessThanOrEqual(4);
+    expect(parts).toEqual(["aéa", "éa", "é"]);
+  });
+
+  it("never cuts an emoji, even a surrogate pair at a boundary", () => {
+    const text = "a😀b😀😀";
+    const parts = splitUtf8(text, 5);
+    expect(parts.join("")).toBe(text);
+    for (const p of parts) {
+      expect(bytes(p)).toBeLessThanOrEqual(5);
+      expect(p).not.toMatch(/[\ud800-\udbff]$/);
+    }
+    expect(parts).toEqual(["a😀", "b😀", "😀"]);
+  });
+
+  it("splits a paste larger than the main limit into ordered chunks that fit", () => {
+    const text = "é😀x".repeat(40000);
+    const parts = splitUtf8(text, 64 * 1024);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.join("")).toBe(text);
+    for (const p of parts) expect(bytes(p)).toBeLessThanOrEqual(64 * 1024);
   });
 });

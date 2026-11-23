@@ -2,7 +2,9 @@ import { Renderer } from "@freelensapp/extensions";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { useEffect, useRef } from "react";
+import { MAX_INPUT_BYTES } from "../../common/validate";
 import { ConsoleSession } from "../console-session";
+import { splitUtf8 } from "../format";
 import { currentTerminalTheme } from "./terminal-theme";
 import "@xterm/xterm/css/xterm.css";
 
@@ -18,6 +20,8 @@ export interface NodeTerminalProps {
   node: string;
   tabKey: string;
   active: boolean;
+  /** Called when the session ended on its own (remote close, error, host removed), not on unmount. */
+  onEnd?: (tabKey: string) => void;
 }
 
 /**
@@ -25,9 +29,11 @@ export interface NodeTerminalProps {
  * An end without error leaves a message in the terminal; an error is written in red and
  * notified. Either way the tab stays open until the user closes it.
  */
-export function NodeTerminal({ ipc, hostId, node, tabKey, active }: NodeTerminalProps) {
+export function NodeTerminal({ ipc, hostId, node, tabKey, active, onEnd }: NodeTerminalProps) {
   const host = useRef<HTMLDivElement>(null);
   const fitRef = useRef<FitAddon | null>(null);
+  const endRef = useRef(onEnd);
+  endRef.current = onEnd;
 
   useEffect(() => {
     const el = host.current;
@@ -61,9 +67,13 @@ export function NodeTerminal({ ipc, hostId, node, tabKey, active }: NodeTerminal
         } else {
           term.write("\r\n[session terminée]\r\n");
         }
+        endRef.current?.(tabKey);
       },
     );
-    const input = term.onData((d) => session.input(d));
+    // A paste can exceed what main accepts in one call: send it in order, in pieces that fit.
+    const input = term.onData((d) => {
+      for (const chunk of splitUtf8(d, MAX_INPUT_BYTES)) session.input(chunk);
+    });
 
     let timer: ReturnType<typeof setTimeout> | undefined;
     const resize = term.onResize(({ cols, rows }) => {
@@ -108,7 +118,7 @@ export function NodeTerminal({ ipc, hostId, node, tabKey, active }: NodeTerminal
     <div style={{ display: active ? "flex" : "none", flex: 1, minHeight: 0, flexDirection: "column" }}>
       <div ref={host} style={{ flex: 1, minHeight: 0, padding: 4 }} />
       <div style={{ flexShrink: 0, padding: "2px 10px", fontSize: 12, color: "var(--textColorTertiary)" }}>
-        Identifiez-vous avec un compte du nœud (root@pam).
+        Au prompt login:, tapez root puis son mot de passe.
       </div>
     </div>
   );
