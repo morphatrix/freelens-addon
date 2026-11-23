@@ -1,6 +1,6 @@
 import { StringDecoder } from "node:string_decoder";
 import { IPC } from "../common/types";
-import { isNodeName, isPort, isVmid } from "../common/validate";
+import { isNodeName, isPort, isVmid, MAX_FRAME_BYTES, MAX_INPUT_BYTES } from "../common/validate";
 import { PveError } from "./pve/client";
 import { encodeInput, encodeResize, TERM_PING, TermproxyHandshake } from "./pve/termproxy";
 
@@ -15,11 +15,18 @@ export interface ConsoleManagerDeps {
   pingMs?: number;
 }
 
-export const MAX_INPUT_BYTES = 64 * 1024;
-export const MAX_FRAME_BYTES = 1024 * 1024;
+/** The part of an Electron webContents the manager listens to; anything with on and removeListener fits. */
+export interface ConsoleOwner {
+  on(event: string, listener: (...args: any[]) => void): unknown;
+  removeListener(event: string, listener: (...args: any[]) => void): unknown;
+}
 
 export const SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const AUTH_REFUSED = "authentification refusee par le proxy";
+const PROXY_INTERRUPTED = "connexion au proxy interrompue";
+const HOST_GONE = "hôte supprimé ou modifié";
+/** Close codes of a proxy that hung up on purpose: normal closure, or no status at all. */
+const CLEAN_CLOSE = new Set([1000, 1005]);
 const WS_OPEN = 1;
 
 interface Session {
@@ -37,6 +44,13 @@ interface Session {
 interface Pending {
   hostId: string;
   cancelled: boolean;
+  /** Set when main, not the renderer, cancelled the start: the view is still there and must be told. */
+  notify: boolean;
+}
+
+interface OwnerEntry {
+  ids: Set<string>;
+  listeners: [string, (...args: any[]) => void][];
 }
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -64,17 +78,27 @@ export class ConsoleManager {
   private readonly sessions = new Map<string, Session>();
   /** Starts in flight; a stop that arrives meanwhile marks them cancelled. */
   private readonly pending = new Map<string, Pending>();
+  /** One set of listeners per webContents, not per session. */
+  private readonly owners = new Map<ConsoleOwner, OwnerEntry>();
+  private readonly ownerOf = new Map<string, ConsoleOwner>();
 
   constructor(private readonly deps: ConsoleManagerDeps) {}
 
-  async startTerm(id: string, hostId: string, node: string, cols: number, rows: number): Promise<void> {
-    const p = this.reserve(id, hostId);
+  async startTerm(
+    id: string,
+    hostId: string,
+    node: string,
+    cols: number,
+    rows: number,
+    owner?: ConsoleOwner,
+  ): Promise<void> {
+    const p = this.reserve(id, hostId, owner);
     try {
       if (!isNodeName(node)) throw new Error("noeud invalide");
       const t = await this.deps.transport(hostId);
-      if (p.cancelled) return;
+      if (p.cancelled) return this.cancelledTerm(id, p);
       const r = await t.request<Record<string, unknown> | null>("POST", `/nodes/${node}/termproxy`);
-      if (p.cancelled) return;
+      if (p.cancelled) return this.cancelledTerm(id, p);
       const user = str(r?.user);
       const ticket = str(r?.ticket);
       const port = proxyPort(r?.port);
@@ -95,23 +119,30 @@ export class ConsoleManager {
       this.attach(id, s, (buf) => this.onTermData(id, s, buf));
       if (p.cancelled) {
         this.finish(s);
-        return;
+        return this.cancelledTerm(id, p);
       }
       this.sessions.set(id, s);
       ws.send(handshake.hello());
     } finally {
-      this.pending.delete(id);
+      this.settle(id);
     }
   }
 
-  async startVnc(id: string, hostId: string, node: string, kind: VncKind, vmid: number): Promise<VncStart> {
-    const p = this.reserve(id, hostId);
+  async startVnc(
+    id: string,
+    hostId: string,
+    node: string,
+    kind: VncKind,
+    vmid: number,
+    owner?: ConsoleOwner,
+  ): Promise<VncStart> {
+    const p = this.reserve(id, hostId, owner);
     try {
       if (!isNodeName(node)) throw new Error("noeud invalide");
       if (kind !== "qemu" && kind !== "lxc") throw new Error("type invalide");
       if (!isVmid(vmid)) throw new Error("vmid invalide");
       const t = await this.deps.transport(hostId);
-      if (p.cancelled) throw new Error("session arretee");
+      if (p.cancelled) throw this.cancelledVnc(p);
       const params: Record<string, number> =
         kind === "qemu" ? { websocket: 1, "generate-password": 1 } : { websocket: 1 };
       const r = await t.request<Record<string, unknown> | null>(
@@ -119,7 +150,7 @@ export class ConsoleManager {
         `/nodes/${node}/${kind}/${vmid}/vncproxy`,
         params,
       );
-      if (p.cancelled) throw new Error("session arretee");
+      if (p.cancelled) throw this.cancelledVnc(p);
       const ticket = str(r?.ticket);
       const port = proxyPort(r?.port);
       const password = kind === "qemu" ? str(r?.password) : ticket;
@@ -133,12 +164,12 @@ export class ConsoleManager {
       });
       if (p.cancelled) {
         this.finish(s);
-        throw new Error("session arretee");
+        throw this.cancelledVnc(p);
       }
       this.sessions.set(id, s);
       return { password };
     } finally {
-      this.pending.delete(id);
+      this.settle(id);
     }
   }
 
@@ -171,9 +202,22 @@ export class ConsoleManager {
     this.drop(id);
   }
 
+  /** The host was deleted or edited: its views are still open, so each one is told the session ended. */
   stopHost(hostId: string): void {
-    for (const p of this.pending.values()) if (p.hostId === hostId) p.cancelled = true;
-    for (const [id, s] of [...this.sessions]) if (s.hostId === hostId) this.drop(id);
+    for (const p of this.pending.values()) {
+      if (p.hostId === hostId) {
+        p.cancelled = true;
+        p.notify = true;
+      }
+    }
+    for (const [id, s] of [...this.sessions]) if (s.hostId === hostId) this.end(id, HOST_GONE);
+  }
+
+  /** The renderer behind these sessions is gone or reloaded: nobody is left to tell. */
+  stopOwner(owner: ConsoleOwner): void {
+    const entry = this.owners.get(owner);
+    if (!entry) return;
+    for (const id of [...entry.ids]) this.stop(id);
   }
 
   stopAll(): void {
@@ -181,12 +225,66 @@ export class ConsoleManager {
     for (const id of [...this.sessions.keys()]) this.drop(id);
   }
 
-  private reserve(id: string, hostId: string): Pending {
+  private reserve(id: string, hostId: string, owner?: ConsoleOwner): Pending {
     if (typeof id !== "string" || !SESSION_ID_RE.test(id)) throw new Error("identifiant de session invalide");
     if (this.sessions.has(id) || this.pending.has(id)) throw new Error("identifiant de session deja utilise");
-    const p = { hostId, cancelled: false };
+    const p = { hostId, cancelled: false, notify: false };
     this.pending.set(id, p);
+    if (owner) this.bind(id, owner);
     return p;
+  }
+
+  private bind(id: string, owner: ConsoleOwner): void {
+    let entry = this.owners.get(owner);
+    if (!entry) {
+      const stopAll = () => this.stopOwner(owner);
+      // A main-frame navigation (reload included) drops the page and its React cleanups without running them.
+      const onNavigate = (...args: any[]) => {
+        const first = args[0];
+        const details = typeof first === "object" && first !== null && "isMainFrame" in first ? first : undefined;
+        const isMainFrame = details ? details.isMainFrame : args[3];
+        const sameDocument = details ? details.isSameDocument : args[2];
+        if (isMainFrame !== false && !sameDocument) stopAll();
+      };
+      entry = {
+        ids: new Set(),
+        listeners: [
+          ["destroyed", stopAll],
+          ["render-process-gone", stopAll],
+          ["did-start-navigation", onNavigate],
+        ],
+      };
+      for (const [ev, fn] of entry.listeners) owner.on(ev, fn);
+      this.owners.set(owner, entry);
+    }
+    entry.ids.add(id);
+    this.ownerOf.set(id, owner);
+  }
+
+  /** The id left the manager: its webContents loses its listeners once no session of it remains. */
+  private unbind(id: string): void {
+    const owner = this.ownerOf.get(id);
+    if (!owner) return;
+    this.ownerOf.delete(id);
+    const entry = this.owners.get(owner);
+    if (!entry) return;
+    entry.ids.delete(id);
+    if (entry.ids.size > 0) return;
+    this.owners.delete(owner);
+    for (const [ev, fn] of entry.listeners) owner.removeListener(ev, fn);
+  }
+
+  private settle(id: string): void {
+    this.pending.delete(id);
+    if (!this.sessions.has(id)) this.unbind(id);
+  }
+
+  private cancelledTerm(id: string, p: Pending): void {
+    if (p.notify) this.deps.emit(IPC.evConsoleEnd, id, HOST_GONE);
+  }
+
+  private cancelledVnc(p: Pending): Error {
+    return new Error(p.notify ? HOST_GONE : "session arretee");
   }
 
   private write(s: Session, data: string | Uint8Array): void {
@@ -201,10 +299,16 @@ export class ConsoleManager {
       if (current()) onData(toBuffer(data));
     });
     s.ws.on("error", (e: Error) => {
-      if (current()) this.end(id, messageOf(e));
+      if (!current()) return;
+      this.end(id, s.kind === "term" && !s.ready ? PROXY_INTERRUPTED : messageOf(e));
     });
-    s.ws.on("close", () => {
-      if (current()) this.end(id, s.kind === "term" && !s.ready ? AUTH_REFUSED : undefined);
+    s.ws.on("close", (code?: number) => {
+      if (!current()) return;
+      if (s.kind === "term" && !s.ready) {
+        this.end(id, code === undefined || CLEAN_CLOSE.has(code) ? AUTH_REFUSED : PROXY_INTERRUPTED);
+      } else {
+        this.end(id);
+      }
     });
   }
 
@@ -215,8 +319,8 @@ export class ConsoleManager {
         const r = s.handshake!.feed(buf);
         if (!r.ready) return;
         rest = r.rest;
-      } catch (e) {
-        this.end(id, messageOf(e));
+      } catch {
+        this.end(id, AUTH_REFUSED);
         return;
       }
       s.ready = true;
@@ -243,6 +347,7 @@ export class ConsoleManager {
     const s = this.sessions.get(id);
     if (!s) return;
     this.sessions.delete(id);
+    this.unbind(id);
     this.finish(s);
   }
 
@@ -250,6 +355,7 @@ export class ConsoleManager {
     const s = this.sessions.get(id);
     if (!s) return;
     this.sessions.delete(id);
+    this.unbind(id);
     this.finish(s);
     const tail = s.decoder?.end();
     if (tail) this.deps.emit(IPC.evConsoleData, id, tail);

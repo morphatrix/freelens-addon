@@ -59,11 +59,27 @@ describe("term", () => {
     expect(s.ws.sent[1]).toBe("1:100:30:");
   });
 
-  it("ends with an auth error when closed before OK", async () => {
+  it("ends with an auth error when closed normally before OK", async () => {
+    for (const code of [1000, 1005]) {
+      const s = setup();
+      await s.mgr.startTerm(A, "h", "n1", 80, 24);
+      s.ws.emit("close", code);
+      expect(s.emit).toHaveBeenCalledWith(IPC.evConsoleEnd, A, "authentification refusee par le proxy");
+    }
+  });
+
+  it("reports an interrupted connection on an abnormal close or a socket error before OK", async () => {
     const s = setup();
     await s.mgr.startTerm(A, "h", "n1", 80, 24);
-    s.ws.emit("close");
-    expect(s.emit).toHaveBeenCalledWith(IPC.evConsoleEnd, A, "authentification refusee par le proxy");
+    s.ws.emit("close", 1006);
+    expect(s.emit).toHaveBeenCalledWith(IPC.evConsoleEnd, A, "connexion au proxy interrompue");
+    const e = setup();
+    await e.mgr.startTerm(A, "h", "n1", 80, 24);
+    e.ws.emit("error", new Error("ECONNRESET"));
+    e.ws.emit("close", 1006);
+    expect(e.emit.mock.calls.filter((c) => c[0] === IPC.evConsoleEnd)).toEqual([
+      [IPC.evConsoleEnd, A, "connexion au proxy interrompue"],
+    ]);
   });
 
   it("ends with an auth error on a refusal", async () => {
@@ -206,7 +222,7 @@ describe("stop and close", () => {
     expect(s.emit).not.toHaveBeenCalled();
   });
 
-  it("stopHost only touches that host and silences the stopped one", async () => {
+  it("stopHost only touches that host and tells its views once", async () => {
     const s = setup();
     await ready(s);
     const other = new FakeWs();
@@ -228,24 +244,61 @@ describe("stop and close", () => {
     s.ws.emit("close");
     other.emit("message", Buffer.from("OKlate"));
     other.emit("close");
-    expect(emit2).not.toHaveBeenCalled();
+    expect(emit2.mock.calls).toEqual([
+      [IPC.evConsoleEnd, B, "hôte supprimé ou modifié"],
+      [IPC.evConsoleEnd, A, "hôte supprimé ou modifié"],
+    ]);
   });
 
-  it("stopHost and stopAll are silent afterwards", async () => {
-    for (const stop of [(m: ConsoleManager) => m.stopHost("h"), (m: ConsoleManager) => m.stopAll()]) {
-      const s = setup();
-      await ready(s);
-      s.emit.mockClear();
-      stop(s.mgr);
-      expect(s.ws.closed).toBe(1);
-      s.ws.emit("message", Buffer.from("late"));
-      s.ws.emit("close");
-      expect(s.emit).not.toHaveBeenCalled();
-    }
+  it("stopAll is silent afterwards", async () => {
+    const s = setup();
+    await ready(s);
+    s.emit.mockClear();
+    s.mgr.stopAll();
+    expect(s.ws.closed).toBe(1);
+    s.ws.emit("message", Buffer.from("late"));
+    s.ws.emit("close");
+    expect(s.emit).not.toHaveBeenCalled();
   });
 
-  it("stopHost and stopAll cancel a pending start", async () => {
-    for (const stop of [(m: ConsoleManager) => m.stopHost("h"), (m: ConsoleManager) => m.stopAll()]) {
+  it("stopHost tells the view once, then stays silent", async () => {
+    const s = setup();
+    await ready(s);
+    s.emit.mockClear();
+    s.mgr.stopHost("h");
+    expect(s.ws.closed).toBe(1);
+    expect(s.emit).toHaveBeenCalledTimes(1);
+    expect(s.emit).toHaveBeenCalledWith(IPC.evConsoleEnd, A, "hôte supprimé ou modifié");
+    s.ws.emit("message", Buffer.from("late"));
+    s.ws.emit("close");
+    expect(s.emit).toHaveBeenCalledTimes(1);
+  });
+
+  it("stopHost on a pending start reports the end (term) or rejects with the message (vnc)", async () => {
+    let resolve!: (w: FakeWs) => void;
+    const s = setup({ open: new Promise<FakeWs>((r) => (resolve = r)) });
+    const started = s.mgr.startTerm(A, "h", "n1", 80, 24);
+    await vi.waitFor(() => expect(s.opened).toHaveLength(1));
+    s.mgr.stopHost("h");
+    resolve(s.ws);
+    await started;
+    expect(s.emit).toHaveBeenCalledWith(IPC.evConsoleEnd, A, "hôte supprimé ou modifié");
+
+    let resolve2!: (w: FakeWs) => void;
+    const v = setup({
+      open: new Promise<FakeWs>((r) => (resolve2 = r)),
+      response: { ticket: "t", port: 5900, password: "p" },
+    });
+    const vnc = v.mgr.startVnc(B, "h", "n1", "qemu", 101);
+    const settled = expect(vnc).rejects.toThrow("hôte supprimé ou modifié");
+    await vi.waitFor(() => expect(v.opened).toHaveLength(1));
+    v.mgr.stopHost("h");
+    resolve2(v.ws);
+    await settled;
+  });
+
+  it("stopAll cancels a pending start silently", async () => {
+    for (const stop of [(m: ConsoleManager) => m.stopAll()]) {
       let resolve!: (w: FakeWs) => void;
       const s = setup({ open: new Promise<FakeWs>((r) => (resolve = r)) });
       const started = s.mgr.startTerm(A, "h", "n1", 80, 24);
@@ -289,5 +342,87 @@ describe("stop and close", () => {
     await expect(s.mgr.startTerm(A, "h", "n1", 80, 24)).rejects.toThrow();
     await expect(s.mgr.startTerm("nope", "h", "n1", 80, 24)).rejects.toThrow();
     await expect(s.mgr.startVnc(A.toUpperCase(), "h", "n1", "qemu", 1)).rejects.toThrow();
+  });
+});
+
+class FakeSender extends EventEmitter {}
+
+describe("owner", () => {
+  const setupTwo = () => {
+    const s = setup();
+    const ws2 = new FakeWs();
+    let n = 0;
+    const transport = {
+      request: async () => ({ user: "root@pam", ticket: "t", port: 5900 }),
+      openWebSocket: async () => (n++ === 0 ? s.ws : ws2),
+    } as unknown as PveTransport;
+    const emit = vi.fn();
+    const mgr = new ConsoleManager({ transport: async () => transport, emit });
+    return { mgr, ws1: s.ws, ws2, emit };
+  };
+  const total = (e: FakeSender) => e.eventNames().reduce((n, ev) => n + e.listenerCount(ev), 0);
+
+  it("registers one listener set per sender and removes it with the last session", async () => {
+    const o = setupTwo();
+    const sender = new FakeSender();
+    await o.mgr.startTerm(A, "h", "n1", 80, 24, sender);
+    const after1 = total(sender);
+    await o.mgr.startTerm(B, "h", "n1", 80, 24, sender);
+    expect(total(sender)).toBe(after1);
+    o.mgr.stop(A);
+    expect(total(sender)).toBe(after1);
+    o.mgr.stop(B);
+    expect(total(sender)).toBe(0);
+  });
+
+  it("destroyed and a main-frame navigation stop every session of that sender only", async () => {
+    for (const trigger of [
+      (e: FakeSender) => e.emit("destroyed"),
+      (e: FakeSender) => e.emit("render-process-gone"),
+      (e: FakeSender) => e.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false }),
+      (e: FakeSender) => e.emit("did-start-navigation", {}, "http://x", false, true),
+    ]) {
+      const o = setupTwo();
+      const a = new FakeSender();
+      const b = new FakeSender();
+      await o.mgr.startTerm(A, "h", "n1", 80, 24, a);
+      await o.mgr.startTerm(B, "h", "n1", 80, 24, b);
+      trigger(a);
+      expect(o.ws1.closed).toBe(1);
+      expect(o.ws2.closed).toBe(0);
+      expect(total(a)).toBe(0);
+      expect(o.emit).not.toHaveBeenCalled();
+    }
+  });
+
+  it("ignores sub-frame and same-document navigations", async () => {
+    const o = setupTwo();
+    const a = new FakeSender();
+    await o.mgr.startTerm(A, "h", "n1", 80, 24, a);
+    a.emit("did-start-navigation", { isMainFrame: false, isSameDocument: false });
+    a.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true });
+    a.emit("did-start-navigation", {}, "http://x", true, true);
+    expect(o.ws1.closed).toBe(0);
+  });
+
+  it("a sender destroyed while a start is pending cancels it", async () => {
+    let resolve!: (w: FakeWs) => void;
+    const s = setup({ open: new Promise<FakeWs>((r) => (resolve = r)) });
+    const a = new FakeSender();
+    const started = s.mgr.startTerm(A, "h", "n1", 80, 24, a);
+    await vi.waitFor(() => expect(s.opened).toHaveLength(1));
+    a.emit("destroyed");
+    resolve(s.ws);
+    await started;
+    expect(s.ws.closed).toBe(1);
+    expect(total(a)).toBe(0);
+  });
+
+  it("a remote end releases the sender listeners", async () => {
+    const o = setupTwo();
+    const a = new FakeSender();
+    await o.mgr.startTerm(A, "h", "n1", 80, 24, a);
+    o.ws1.emit("close", 1006);
+    expect(total(a)).toBe(0);
   });
 });

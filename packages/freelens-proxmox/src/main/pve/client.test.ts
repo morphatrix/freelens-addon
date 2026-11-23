@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { WebSocketServer } from "ws";
+import { MAX_FRAME_BYTES } from "../../common/validate";
 import { createHttpsTransport, PveError } from "./client";
 import { probeTls } from "./tls";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -308,6 +309,13 @@ describe("openWebSocket", () => {
       { url: "/api2/json/nodes/n1/vncwebsocket?port=5900&vncticket=x", auth: "PVEAPIToken=a@pve!x=s3cret" },
     ]);
     ws.close();
+  });
+
+  it("closes the socket when a frame exceeds the frame limit", async () => {
+    const ws = await createHttpsTransport(base()).openWebSocket(wsPath);
+    const failed = new Promise<Error>((r) => ws.on("error", r));
+    for (const c of wss.clients) if (c.readyState === 1) c.send(Buffer.alloc(MAX_FRAME_BYTES + 1));
+    expect((await failed).message).toMatch(/max payload/i);
   });
 
   it("passes subprotocols", async () => {

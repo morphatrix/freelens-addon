@@ -1,6 +1,7 @@
 import https from "node:https";
 import tls from "node:tls";
 import WebSocket from "ws";
+import { MAX_FRAME_BYTES } from "../../common/validate";
 import { defaultCa, normalizeFingerprint, serverName } from "./tls";
 import type { ClientRequest } from "node:http";
 import type { Duplex } from "node:stream";
@@ -81,6 +82,7 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
         const ws = new WebSocket(`wss://${opts.address}:${opts.port}/api2/json${path}`, protocols, {
           headers: { Authorization: authorization },
           handshakeTimeout: timeoutMs,
+          maxPayload: MAX_FRAME_BYTES,
           ...tlsOptions(),
         });
         const fail = (e: unknown) => {

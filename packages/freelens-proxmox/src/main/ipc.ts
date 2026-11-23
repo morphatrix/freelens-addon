@@ -1,7 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { IPC } from "../common/types";
-import { actionsFor, isGuestAction, isNodeName, isPort, isTokenId, isUpid, isVmid } from "../common/validate";
-import { MAX_FRAME_BYTES, MAX_INPUT_BYTES, SESSION_ID_RE } from "./consoles";
+import {
+  actionsFor,
+  isGuestAction,
+  isNodeName,
+  isPort,
+  isTokenId,
+  isUpid,
+  isVmid,
+  MAX_FRAME_BYTES,
+  MAX_INPUT_BYTES,
+} from "../common/validate";
+import { SESSION_ID_RE } from "./consoles";
 import { createHttpsTransport } from "./pve/client";
 import { normalizeFingerprint, probeTls } from "./pve/tls";
 
@@ -15,7 +25,7 @@ import type {
   TaskStatus,
   VncStart,
 } from "../common/types";
-import type { ConsoleManager } from "./consoles";
+import type { ConsoleManager, ConsoleOwner } from "./consoles";
 import type { HostRegistry } from "./hosts/registry";
 import type { HostSecrets } from "./hosts/secrets";
 import type { HttpsTransportOptions, PveTransport } from "./pve/client";
@@ -111,6 +121,20 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
         return await fn(...a);
       } catch (e) {
         throw new Error(messageOf(e));
+      }
+    });
+  /** Same as on, with the webContents that sent the call as first argument (undefined if absent). */
+  const onFrom = (ch: string, fn: (owner: ConsoleOwner | undefined, ...a: any[]) => unknown) =>
+    ipc.handle(ch, async (e, ...a) => {
+      try {
+        const sender = (e as { sender?: unknown } | undefined)?.sender;
+        const owner =
+          typeof sender === "object" && sender !== null && typeof (sender as ConsoleOwner).on === "function"
+            ? (sender as ConsoleOwner)
+            : undefined;
+        return await fn(owner, ...a);
+      } catch (err) {
+        throw new Error(messageOf(err));
       }
     });
   const knownHost = (id: unknown): string => {
@@ -263,26 +287,40 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     return out;
   });
 
-  on(
+  onFrom(
     IPC.consoleTermStart,
-    async (id: string, hostId: string, node: string, cols: number, rows: number): Promise<void> => {
+    async (
+      owner: ConsoleOwner | undefined,
+      id: string,
+      hostId: string,
+      node: string,
+      cols: number,
+      rows: number,
+    ): Promise<void> => {
       sessionId(id);
       knownHost(hostId);
       if (!isNodeName(node)) throw new Error("noeud invalide");
       checkSize(cols, rows);
-      await consoles.startTerm(id, hostId, node, cols, rows);
+      await consoles.startTerm(id, hostId, node, cols, rows, owner);
     },
   );
 
-  on(
+  onFrom(
     IPC.consoleVncStart,
-    async (id: string, hostId: string, node: string, kind: string, vmid: number): Promise<VncStart> => {
+    async (
+      owner: ConsoleOwner | undefined,
+      id: string,
+      hostId: string,
+      node: string,
+      kind: string,
+      vmid: number,
+    ): Promise<VncStart> => {
       sessionId(id);
       knownHost(hostId);
       if (!isNodeName(node)) throw new Error("noeud invalide");
       if (kind !== "qemu" && kind !== "lxc") throw new Error("type invalide");
       if (!isVmid(vmid)) throw new Error("vmid invalide");
-      return consoles.startVnc(id, hostId, node, kind, vmid);
+      return consoles.startVnc(id, hostId, node, kind, vmid, owner);
     },
   );
 

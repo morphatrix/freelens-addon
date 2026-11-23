@@ -1,5 +1,10 @@
 import type { GuestAction, PveResource, ResourceType } from "./types";
 
+/** Largest terminal input accepted by main in one call, in UTF-8 bytes. */
+export const MAX_INPUT_BYTES = 64 * 1024;
+/** Largest binary frame exchanged with a console websocket, either way. */
+export const MAX_FRAME_BYTES = 1024 * 1024;
+
 const TOKEN_ID = /^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+![A-Za-z][A-Za-z0-9._-]*$/;
 const NODE_NAME = /^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/;
 const UPID = /^UPID:[A-Za-z0-9.-]+:[0-9A-F]{8}:[0-9A-F]{8,}:[0-9A-F]{8}:[a-z0-9]+:[^:]*:[^:]+:$/;

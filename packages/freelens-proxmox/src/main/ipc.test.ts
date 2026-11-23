@@ -79,7 +79,8 @@ function harness(opts: { probe?: TlsProbe | Error; request?: (m: string, p: stri
   };
   registerHandlers({ handle: (ch, fn) => void handlers.set(ch, fn) }, deps);
   const call = (ch: string, ...a: unknown[]) => handlers.get(ch)!(undefined, ...a);
-  return { call, hosts, secrets, requests, created, watcher, consoles };
+  const callFrom = (e: unknown, ch: string, ...a: unknown[]) => handlers.get(ch)!(e, ...a);
+  return { call, callFrom, hosts, secrets, requests, created, watcher, consoles };
 }
 
 const draft = (over: Partial<HostDraft> = {}): HostDraft => ({
@@ -187,10 +188,19 @@ describe("consoles", () => {
     return h;
   };
 
+  it("hands the sender webContents of the start call to the manager", async () => {
+    const h = await setup();
+    const sender = { on: vi.fn(), removeListener: vi.fn() };
+    await h.callFrom({ sender }, IPC.consoleTermStart, ID, "gen-id", "pve1", 80, 24);
+    expect(h.consoles.startTerm).toHaveBeenCalledWith(ID, "gen-id", "pve1", 80, 24, sender);
+    await h.callFrom({ sender }, IPC.consoleVncStart, ID, "gen-id", "pve1", "qemu", 101);
+    expect(h.consoles.startVnc).toHaveBeenCalledWith(ID, "gen-id", "pve1", "qemu", 101, sender);
+  });
+
   it("starts a terminal with validated parameters", async () => {
     const h = await setup();
     await h.call(IPC.consoleTermStart, ID, "gen-id", "pve1", 80, 24);
-    expect(h.consoles.startTerm).toHaveBeenCalledWith(ID, "gen-id", "pve1", 80, 24);
+    expect(h.consoles.startTerm).toHaveBeenCalledWith(ID, "gen-id", "pve1", 80, 24, undefined);
     await expect(h.call(IPC.consoleTermStart, ID, "nope", "pve1", 80, 24)).rejects.toThrow("hote inconnu");
     await expect(h.call(IPC.consoleTermStart, "bad", "gen-id", "pve1", 80, 24)).rejects.toThrow("session");
     await expect(h.call(IPC.consoleTermStart, ID, "gen-id", "a/b", 80, 24)).rejects.toThrow("noeud");
