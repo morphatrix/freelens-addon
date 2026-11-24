@@ -4,7 +4,9 @@ import {
   availableActions,
   isGuestAction,
   isNodeName,
+  isNoteText,
   isPort,
+  isSnapshotName,
   isTokenId,
   isUpid,
   isVmid,
@@ -141,5 +143,28 @@ describe("parseResources", () => {
   it("non tableau", () => {
     expect(parseResources(null)).toEqual([]);
     expect(parseResources({})).toEqual([]);
+  });
+});
+
+describe("isSnapshotName", () => {
+  it.each(["avant-maj", "s1", "A_b-2"])("accepte %s", (n) => expect(isSnapshotName(n)).toBe(true));
+  it.each(["current", "1abc", "a", "a b", "a/b", "a;b", "../x", "a".repeat(41), "a\n", 5, null])("refuse %s", (n) =>
+    expect(isSnapshotName(n)).toBe(false),
+  );
+  it("accepte 40 caracteres", () => expect(isSnapshotName("a".repeat(40))).toBe(true));
+});
+
+describe("isNoteText", () => {
+  it("accepte vide, retour ligne et 8192 octets", () => {
+    expect(isNoteText("")).toBe(true);
+    expect(isNoteText("ligne\nligne")).toBe(true);
+    expect(isNoteText("a".repeat(8192))).toBe(true);
+  });
+  it("refuse 8193 octets, controle et non chaine", () => {
+    expect(isNoteText("a".repeat(8193))).toBe(false);
+    expect(isNoteText("\u00e9".repeat(4097))).toBe(false);
+    expect(isNoteText("a\u0000")).toBe(false);
+    expect(isNoteText("a\r")).toBe(false);
+    expect(isNoteText(5)).toBe(false);
   });
 });

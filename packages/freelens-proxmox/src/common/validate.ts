@@ -9,6 +9,11 @@ const TOKEN_ID = /^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+![A-Za-z][A-Za-z0-9._-]*$/;
 const NODE_NAME = /^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/;
 const UPID = /^UPID:[A-Za-z0-9.-]+:[0-9A-F]{8}:[0-9A-F]{8,}:[0-9A-F]{8}:[a-z0-9]+:[^:]*:[^:]+:$/;
 
+const SNAPSHOT_NAME = /^[A-Za-z][A-Za-z0-9_-]{1,39}$/;
+const NOTE_MAX_BYTES = 8192;
+// Control characters other than newline.
+const CONTROL = /[\u0000-\u0009\u000B-\u001F\u007F]/;
+
 const GUEST_ACTIONS: readonly GuestAction[] = ["start", "shutdown", "stop", "reboot", "suspend", "resume"];
 
 export const isTokenId = (s: unknown): s is string => typeof s === "string" && TOKEN_ID.test(s);
@@ -17,6 +22,10 @@ export const isVmid = (n: unknown): n is number =>
   Number.isInteger(n) && (n as number) >= 100 && (n as number) <= 999999999;
 export const isPort = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 65535;
 export const isUpid = (s: unknown): s is string => typeof s === "string" && UPID.test(s);
+export const isSnapshotName = (s: unknown): s is string =>
+  typeof s === "string" && s !== "current" && SNAPSHOT_NAME.test(s);
+export const isNoteText = (s: unknown): s is string =>
+  typeof s === "string" && !CONTROL.test(s) && new TextEncoder().encode(s).length <= NOTE_MAX_BYTES;
 export const isGuestAction = (s: unknown): s is GuestAction =>
   typeof s === "string" && (GUEST_ACTIONS as readonly string[]).includes(s);
 

@@ -94,6 +94,15 @@ export interface VncStart {
   password: string;
 }
 
+export interface Snapshot {
+  name: string;
+  description: string;
+  snaptime?: number;
+  parent?: string;
+  vmstate: boolean;
+  current: boolean;
+}
+
 export const IPC = {
   hostsList: "hosts:list",
   hostsStates: "hosts:states",
@@ -103,6 +112,10 @@ export const IPC = {
   watchSelect: "watch:select",
   watchRefresh: "watch:refresh",
   guestAction: "guest:action",
+  snapshotList: "snapshot:list",
+  snapshotCreate: "snapshot:create",
+  snapshotRollback: "snapshot:rollback",
+  snapshotDelete: "snapshot:delete",
   taskStatus: "task:status",
   taskLog: "task:log",
   consoleTermStart: "console:term-start",

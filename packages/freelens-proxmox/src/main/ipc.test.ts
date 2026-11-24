@@ -360,6 +360,95 @@ describe("guestAction", () => {
   });
 });
 
+describe("snapshots", () => {
+  const setup = async (answer: unknown = UPID) => {
+    const h = harness({ request: () => answer });
+    await h.call(IPC.hostsSave, draft());
+    h.requests.length = 0;
+    return h;
+  };
+  const base = ["gen-id", "pve1", "qemu", 100] as const;
+  const calls: [string, string, unknown[]][] = [
+    ["list", IPC.snapshotList, []],
+    ["create", IPC.snapshotCreate, ["snap1", "", false]],
+    ["rollback", IPC.snapshotRollback, ["snap1"]],
+    ["delete", IPC.snapshotDelete, ["snap1"]],
+  ];
+
+  describe.each(calls)("%s", (_n, ch, extra) => {
+    const nameAt = ch === IPC.snapshotList ? -1 : 0;
+    it.each([
+      ["unknown host", ["nope", "pve1", "qemu", 100]],
+      ["node ../x", ["gen-id", "../x", "qemu", 100]],
+      ["type foo", ["gen-id", "pve1", "foo", 100]],
+      ["vmid 99", ["gen-id", "pve1", "qemu", 99]],
+    ])("refuses %s without any request", async (_m, head) => {
+      const h = await setup();
+      await expect(h.call(ch, ...head, ...extra)).rejects.toThrow();
+      expect(h.requests).toHaveLength(0);
+    });
+
+    it.skipIf(nameAt < 0).each(["current", "1abc", "a/b", "a;b", "../x", "a\nb"])(
+      "refuses name %j without any request",
+      async (bad) => {
+        const h = await setup();
+        await expect(h.call(ch, ...base, bad, ...extra.slice(1))).rejects.toThrow();
+        expect(h.requests).toHaveLength(0);
+      },
+    );
+  });
+
+  it("lists with the exact path", async () => {
+    const h = await setup([{ name: "current" }, { name: "s1", snaptime: 1 }]);
+    const r = (await h.call(IPC.snapshotList, ...base)) as { name: string }[];
+    expect(r.map((s) => s.name)).toEqual(["s1"]);
+    expect(h.requests[0]).toMatchObject({ m: "GET", p: "/nodes/pve1/qemu/100/snapshot" });
+  });
+
+  it("creates on qemu with vmstate 1 and a description", async () => {
+    const h = await setup();
+    expect(await h.call(IPC.snapshotCreate, ...base, "snap1", "avant maj", true)).toBe(UPID);
+    expect(h.requests[0]).toMatchObject({
+      m: "POST",
+      p: "/nodes/pve1/qemu/100/snapshot",
+      q: { snapname: "snap1", description: "avant maj", vmstate: 1 },
+    });
+  });
+
+  it("does not send vmstate for lxc nor an empty description", async () => {
+    const h = await setup();
+    await h.call(IPC.snapshotCreate, "gen-id", "pve1", "lxc", 100, "snap1", "", true);
+    expect(h.requests[0]?.q).toEqual({ snapname: "snap1" });
+    await h.call(IPC.snapshotCreate, ...base, "snap1", "", false);
+    expect(h.requests[1]?.q).toEqual({ snapname: "snap1" });
+  });
+
+  it("refuses a bad description or vmstate type without any request", async () => {
+    const h = await setup();
+    await expect(h.call(IPC.snapshotCreate, ...base, "snap1", "a\u0000", false)).rejects.toThrow();
+    await expect(h.call(IPC.snapshotCreate, ...base, "snap1", 5, false)).rejects.toThrow();
+    await expect(h.call(IPC.snapshotCreate, ...base, "snap1", "", "yes")).rejects.toThrow();
+    expect(h.requests).toHaveLength(0);
+  });
+
+  it("rolls back and deletes with the exact paths", async () => {
+    const h = await setup();
+    expect(await h.call(IPC.snapshotRollback, "gen-id", "pve1", "lxc", 101, "snap1")).toBe(UPID);
+    expect(h.requests[0]).toMatchObject({ m: "POST", p: "/nodes/pve1/lxc/101/snapshot/snap1/rollback" });
+    expect(await h.call(IPC.snapshotDelete, ...base, "snap1")).toBe(UPID);
+    expect(h.requests[1]).toMatchObject({ m: "DELETE", p: "/nodes/pve1/qemu/100/snapshot/snap1" });
+  });
+
+  it.each([IPC.snapshotCreate, IPC.snapshotRollback, IPC.snapshotDelete])(
+    "%s rejects a non-UPID answer",
+    async (ch) => {
+      const h = await setup("whatever");
+      const extra = ch === IPC.snapshotCreate ? ["snap1", "", false] : ["snap1"];
+      await expect(h.call(ch, ...base, ...extra)).rejects.toThrow("reponse inattendue de Proxmox");
+    },
+  );
+});
+
 describe("tasks", () => {
   it("reads the status of a validated UPID with the UPID encoded", async () => {
     const h = harness({ request: () => ({ status: "stopped", exitstatus: "OK", extra: 1 }) });
