@@ -1,5 +1,5 @@
 import { Renderer } from "@freelensapp/extensions";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NodeTerminal } from "./node-terminal";
 
 import type { ReactNode } from "react";
@@ -56,7 +56,7 @@ export function ConsolePanel({
   const hasTabs = tabs.length > 0;
 
   // Main zone = parent column; reserved = siblings other than the first (the list) and this panel.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const parent = root.current?.parentElement;
     if (!hasTabs || !parent) return;
     const measure = () => {
@@ -69,6 +69,7 @@ export function ConsolePanel({
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(parent);
+    for (const c of Array.from(parent.children)) if (c !== root.current) ro.observe(c);
     return () => ro.disconnect();
   }, [hasTabs]);
 
