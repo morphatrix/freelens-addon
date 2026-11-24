@@ -107,7 +107,9 @@ export function VncView({
         <Button label="Plein écran" onClick={() => void wrapper.current?.requestFullscreen().catch(() => undefined)} />
         <span style={{ fontSize: 12, color: "var(--textColorTertiary)" }}>{status}</span>
       </div>
-      <div ref={screen} style={{ flex: 1, minHeight: 0, overflow: "hidden" }} />
+      <div style={{ flex: 1, minHeight: 0, position: "relative", overflow: "hidden" }}>
+        <div ref={screen} style={{ position: "absolute", inset: 0 }} />
+      </div>
     </div>
   );
 }

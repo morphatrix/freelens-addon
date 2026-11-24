@@ -10,6 +10,17 @@ import type { IpcLike } from "../store";
 const { Icon } = Renderer.Component;
 
 const MIN_HEIGHT = 120;
+const MAX_RATIO = 0.6;
+const MIN_LIST_HEIGHT = 160;
+
+/**
+ * Height of the bottom panel: at most 60 % of the main zone, and always leaving 160 px (plus what
+ * the other fixed panels take, reserved) to the resources list. MIN_HEIGHT wins on a tiny window.
+ */
+export function clampPanelHeight(requested: number, available: number, reserved = 0): number {
+  const max = Math.min(Math.floor(available * MAX_RATIO), available - reserved - MIN_LIST_HEIGHT);
+  return Math.max(MIN_HEIGHT, Math.min(max, requested));
+}
 
 /** gen changes when an ended tab is restarted: it remounts the view and so opens a new session. */
 export type ConsoleTab = { key: string; hostId: string; node: string; title: string; gen: number } & (
@@ -39,20 +50,41 @@ export function ConsolePanel({
   renderVnc?: (tab: ConsoleTab & { kind: "vnc" }, active: boolean) => ReactNode;
 }) {
   const [height, setHeight] = useState(320);
+  const [zone, setZone] = useState<{ available: number; reserved: number } | null>(null);
+  const root = useRef<HTMLDivElement>(null);
   const stopDrag = useRef<(() => void) | null>(null);
+  const hasTabs = tabs.length > 0;
+
+  // Main zone = parent column; reserved = siblings other than the first (the list) and this panel.
+  useEffect(() => {
+    const parent = root.current?.parentElement;
+    if (!hasTabs || !parent) return;
+    const measure = () => {
+      let reserved = 0;
+      Array.from(parent.children).forEach((c, i) => {
+        if (i > 0 && c !== root.current) reserved += (c as HTMLElement).offsetHeight;
+      });
+      setZone({ available: parent.clientHeight, reserved });
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(parent);
+    return () => ro.disconnect();
+  }, [hasTabs]);
 
   // A drag in progress when the panel unmounts must not leave document listeners behind.
   useEffect(() => () => stopDrag.current?.(), []);
 
-  if (tabs.length === 0) return null;
+  if (!hasTabs) return null;
+
+  const clamp = (h: number) => (zone ? clampPanelHeight(h, zone.available, zone.reserved) : h);
 
   const startDrag = (e: React.MouseEvent) => {
     e.preventDefault();
     const startY = e.clientY;
     const startH = height;
     const move = (m: MouseEvent) => {
-      const max = Math.round(window.innerHeight * 0.8);
-      setHeight(Math.max(MIN_HEIGHT, Math.min(max, startH + startY - m.clientY)));
+      setHeight(clamp(startH + startY - m.clientY));
     };
     const up = () => {
       document.removeEventListener("mousemove", move);
@@ -66,8 +98,9 @@ export function ConsolePanel({
 
   return (
     <div
+      ref={root}
       style={{
-        height,
+        height: clamp(height),
         flexShrink: 0,
         display: "flex",
         flexDirection: "column",
