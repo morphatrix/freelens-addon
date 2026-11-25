@@ -10,6 +10,16 @@ Extension Freelens (API v2, Freelens 2.1.0) pour hotes Proxmox VE.
 - Taches et journal.
 - Consoles : shell du noeud et VNC des VM et des CT.
 
+## Snapshots et sauvegardes
+
+- Snapshots d une VM ou d un CT : liste, creation (nom, description, RAM pour une VM en marche), retour au snapshot et suppression, chacun avec confirmation. La liste se rafraichit a la fin de la tache.
+- « Sauvegarder maintenant » sur un invite : stockage, mode (snapshot, suspension, arret), compression et notes.
+- Detail d un stockage avec contenu `backup` : section « Sauvegardes » (date, invite, taille, notes, protegee). La section « Sauvegardes » d un invite liste ses sauvegardes sur tous les stockages de sauvegarde.
+- Suppression d une sauvegarde : confirmation obligatoire ; une sauvegarde protegee n a pas de bouton « Supprimer ».
+- Restauration : bouton « Restaurer » par sauvegarde. Le type (VM ou CT) vient du nom de l archive. L identifiant cible est le prochain libre par defaut (celui de l invite depuis sa propre fiche). Si l identifiant cible existe deja, la boite avertit que son contenu sera remplace et exige de retaper cet identifiant ; seul ce cas envoie `force`. Un resume demande ensuite une derniere confirmation.
+- « Sauvegardes planifiees » dans l en-tete : jobs du cluster (actif, planification, stockage, selection, mode, retention, prochaine execution), ajout, modification et suppression (confirmation). Un job ciblant un pool est liste mais non modifiable. Exemples de planification : `sun 01:00`, `*/6:00`, `mon..fri 22:30`.
+- Toute operation ouvre le journal de sa tache ; une tache en echec affiche le message de Proxmox.
+
 ## Consoles
 
 - Shell du noeud : bouton « Shell » sur un noeud en ligne, terminal xterm via termproxy. Au prompt `login:`, taper `root` (compte Linux du noeud) puis son mot de passe, directement dans le terminal.
@@ -51,7 +61,7 @@ pveum user delete freelens@pve
 ## Feuille de route
 
 - 0.2 : consoles (fait)
-- 0.3 : snapshots et sauvegardes
+- 0.3 : snapshots et sauvegardes (fait)
 - 0.4 : creation et edition
 - 0.5 : stockage et reseau
 - 0.6 : administration
