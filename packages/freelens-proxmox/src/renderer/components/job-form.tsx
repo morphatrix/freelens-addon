@@ -1,7 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import { useState } from "react";
 import { IPC } from "../../common/types";
-import { isNoteText, isSchedule, isStorageName, isVmid, parseRetention, RETENTION_KEYS } from "../../common/validate";
+import { isJobComment, isSchedule, isStorageName, isVmid, parseRetention, RETENTION_KEYS } from "../../common/validate";
 import { errorMessage } from "../format";
 
 import type { BackupCompress, BackupJob, BackupJobDraft, BackupMode, PveResource, Retention } from "../../common/types";
@@ -63,9 +63,19 @@ export function retentionFromFields(fields: Record<string, string>): Retention |
   return parseRetention(raw);
 }
 
+/** First storage of the host that accepts backups, or empty. */
+function defaultStorage(resources: PveResource[]): string {
+  return (
+    resources
+      .filter((r) => r.type === "storage" && r.storage && r.content?.split(",").includes("backup"))
+      .map((r) => r.storage as string)
+      .sort()[0] ?? ""
+  );
+}
+
 export function JobForm({ ipc, hostId, job, resources, onClose, onSaved }: JobFormProps) {
   const [schedule, setSchedule] = useState(job?.schedule ?? "");
-  const [storage, setStorage] = useState(job?.storage ?? "");
+  const [storage, setStorage] = useState(job?.storage ?? defaultStorage(resources));
   const [all, setAll] = useState(job?.all ?? true);
   const [vmids, setVmids] = useState<number[]>(job?.vmids ?? []);
   const [mode, setMode] = useState<BackupMode>(job?.mode ?? "snapshot");
@@ -78,6 +88,7 @@ export function JobForm({ ipc, hostId, job, resources, onClose, onSaved }: JobFo
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const mayInterrupt = mode !== "snapshot";
   const storageNames = [
     ...new Set([
       ...resources
@@ -97,13 +108,15 @@ export function JobForm({ ipc, hostId, job, resources, onClose, onSaved }: JobFo
   const hint = !isSchedule(schedule)
     ? "Planification invalide : lettres, chiffres et : * , . / ~ - uniquement, 64 caractères maximum."
     : !isStorageName(storage)
-      ? "Choisissez un stockage."
+      ? storageNames.length === 0
+        ? "Aucun stockage de sauvegarde sur cet hôte."
+        : "Choisissez un stockage."
       : !all && (vmids.length === 0 || !vmids.every(isVmid))
         ? "Sélectionnez au moins un invité."
         : retention === null
           ? "Rétention invalide : entiers de 0 à 1000."
-          : !isNoteText(comment)
-            ? "Commentaire invalide : 8 Kio maximum, sans caractère de contrôle."
+          : !isJobComment(comment)
+            ? "Commentaire invalide : une ligne, 8 Kio maximum, sans caractère de contrôle."
             : null;
   const canSave = hint === null && retention !== null && !running;
 
@@ -187,6 +200,12 @@ export function JobForm({ ipc, hostId, job, resources, onClose, onSaved }: JobFo
               <Field label="Mode">
                 <Select value={mode} options={MODES} onChange={(o) => o && setMode(o.value)} />
               </Field>
+              {mayInterrupt && (
+                <div style={{ color: "var(--textColorSecondary)" }}>
+                  En mode {mode === "stop" ? "Arrêt" : "Suspension"}, les invités en marche sont{" "}
+                  {mode === "stop" ? "arrêtés" : "suspendus"} pendant la sauvegarde.
+                </div>
+              )}
               <Field label="Compression">
                 <Select value={compress} options={COMPRESSIONS} onChange={(o) => o && setCompress(o.value)} />
               </Field>

@@ -1,7 +1,8 @@
 import { Renderer } from "@freelensapp/extensions";
 import { useEffect, useState } from "react";
+import { modeWarning } from "../../common/backups";
 import { IPC } from "../../common/types";
-import { isNoteText } from "../../common/validate";
+import { notesTemplate } from "../../common/validate";
 import { errorMessage, formatBytes } from "../format";
 
 import type { BackupCompress, BackupMode, BackupNowOptions, BackupStorage, PveResource } from "../../common/types";
@@ -48,7 +49,8 @@ export function BackupNowDialog({ ipc, hostId, resource: r, storages, onClose, o
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const notesOk = isNoteText(notes);
+  const notesOk = notesTemplate(notes) !== null;
+  const warning = modeWarning(mode, r.name, r.status === "running");
   const canRun = storage !== "" && notesOk && !running && r.vmid !== undefined;
 
   const start = async () => {
@@ -104,6 +106,7 @@ export function BackupNowDialog({ ipc, hostId, resource: r, storages, onClose, o
               <Field label="Mode">
                 <Select value={mode} options={MODES} onChange={(o) => o && setMode(o.value)} />
               </Field>
+              {warning !== null && <div style={{ color: "var(--colorWarning)" }}>{warning}</div>}
               <Field label="Compression">
                 <Select value={compress} options={COMPRESSIONS} onChange={(o) => o && setCompress(o.value)} />
               </Field>
@@ -112,7 +115,8 @@ export function BackupNowDialog({ ipc, hostId, resource: r, storages, onClose, o
               </Field>
               {!notesOk && (
                 <div style={{ color: "var(--colorError)" }}>
-                  Notes invalides : 8 Kio maximum, sans caractère de contrôle.
+                  Notes invalides : 1024 caractères maximum (retours ligne et barres obliques inverses comptés doubles),
+                  sans caractère de contrôle.
                 </div>
               )}
               {error !== null && <div style={{ color: "var(--colorError)" }}>{error}</div>}

@@ -29,9 +29,22 @@ const formatTime = (s: number | undefined) => (s === undefined ? "-" : new Date(
 
 const isPoolJob = (j: BackupJob) => !j.all && j.vmids.length === 0;
 
-const selectionLabel = (j: BackupJob) => (j.all ? "Toutes" : j.vmids.length > 0 ? j.vmids.join(", ") : "Autre (pool)");
+const editBlock = (j: BackupJob): string | undefined =>
+  j.unsupported ?? (isPoolJob(j) ? "Modification non prise en charge" : undefined);
 
-function retentionLabel(r: Retention): string {
+const selectionLabel = (j: BackupJob) =>
+  j.all
+    ? j.exclude
+      ? `Toutes sauf ${j.exclude.join(", ")}`
+      : "Toutes"
+    : j.vmids.length > 0
+      ? j.vmids.join(", ")
+      : "Autre (pool)";
+
+const COMPRESSION_LABELS: Record<string, string> = { zstd: "zstd", lzo: "lzo", gzip: "gzip", "0": "Aucune" };
+
+function retentionLabel(r: Retention, keepAll: boolean | undefined): string {
+  if (keepAll) return "Tout garder";
   const parts = RETENTION_KEYS.filter((k) => r[k] !== undefined).map((k) => `${RETENTION_LABELS[k]} : ${r[k]}`);
   return parts.length > 0 ? parts.join(", ") : "-";
 }
@@ -104,6 +117,7 @@ function JobsContent({ ipc, hostId, resources }: { ipc: IpcLike; hostId: string;
                 <th style={cell}>Stockage</th>
                 <th style={cell}>Sélection</th>
                 <th style={cell}>Mode</th>
+                <th style={cell}>Compression</th>
                 <th style={cell}>Rétention</th>
                 <th style={cell}>Prochaine exécution</th>
                 <th style={cell} />
@@ -117,13 +131,16 @@ function JobsContent({ ipc, hostId, resources }: { ipc: IpcLike; hostId: string;
                   <td style={cell}>{j.storage}</td>
                   <td style={{ ...cell, wordBreak: "break-word" }}>{selectionLabel(j)}</td>
                   <td style={cell}>{MODES.find((m) => m.value === j.mode)?.label ?? j.mode}</td>
-                  <td style={{ ...cell, wordBreak: "break-word" }}>{retentionLabel(j.retention)}</td>
+                  <td style={cell}>
+                    {j.compress === undefined ? "-" : (COMPRESSION_LABELS[j.compress] ?? j.compress)}
+                  </td>
+                  <td style={{ ...cell, wordBreak: "break-word" }}>{retentionLabel(j.retention, j.keepAll)}</td>
                   <td style={cell}>{formatTime(j.nextRun)}</td>
                   <td style={{ ...cell, whiteSpace: "nowrap" }}>
                     <Button
                       label="Modifier"
-                      disabled={!idle || isPoolJob(j)}
-                      tooltip={isPoolJob(j) ? "Modification non prise en charge" : undefined}
+                      disabled={!idle || editBlock(j) !== undefined}
+                      tooltip={editBlock(j)}
                       onClick={() => setForm({ key: Date.now(), job: j })}
                     />{" "}
                     <Button label="Supprimer" disabled={!idle} onClick={() => remove(j)} />

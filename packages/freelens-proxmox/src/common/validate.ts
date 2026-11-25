@@ -15,7 +15,7 @@ const NOTE_MAX_BYTES = 8192;
 const CONTROL = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/;
 
 const STORAGE_NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,99}$/;
-const BACKUP_VOLID = /^[A-Za-z][A-Za-z0-9_.-]*:backup\/vzdump-(qemu|lxc)-\d+-[A-Za-z0-9_.-]+$/;
+const BACKUP_VOLID = /^[A-Za-z][A-Za-z0-9_.-]{0,99}:backup\/vzdump-(qemu|lxc)-\d+-[A-Za-z0-9_.-]+$/;
 const JOB_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const SCHEDULE = /^[A-Za-z0-9 :*,./~-]{1,64}$/;
 const BACKUP_MODES: readonly string[] = ["snapshot", "suspend", "stop"];
@@ -41,6 +41,16 @@ export const isSnapshotName = (s: unknown): s is string =>
   typeof s === "string" && s !== "current" && SNAPSHOT_NAME.test(s);
 export const isNoteText = (s: unknown): s is string =>
   typeof s === "string" && !CONTROL.test(s) && new TextEncoder().encode(s).length <= NOTE_MAX_BYTES;
+/** Single-line job comment: a note without newline. */
+export const isJobComment = (s: unknown): s is string => isNoteText(s) && !s.includes("\n");
+/** Largest notes-template accepted by vzdump, in characters once escaped. */
+const NOTES_TEMPLATE_MAX = 1024;
+/** notes-template for vzdump: backslash and newline escaped, or null when invalid or over 1024 characters. */
+export function notesTemplate(notes: unknown): string | null {
+  if (!isNoteText(notes)) return null;
+  const tpl = notes.replace(/\\/g, "\\\\").replace(/\n/g, "\\n");
+  return tpl.length > NOTES_TEMPLATE_MAX ? null : tpl;
+}
 export const isStorageName = (s: unknown): s is string => typeof s === "string" && STORAGE_NAME.test(s);
 export const isBackupVolid = (s: unknown): s is string => typeof s === "string" && BACKUP_VOLID.test(s);
 export const isBackupMode = (s: unknown): s is BackupMode => typeof s === "string" && BACKUP_MODES.includes(s);

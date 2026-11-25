@@ -684,6 +684,7 @@ describe("backups", () => {
     ["vmids not array", { ...jd, vmids: "100" }],
     ["vmid", { ...jd, vmids: [100, 5] }],
     ["comment", { ...jd, comment: "a\u0000" }],
+    ["comment multiligne", { ...jd, comment: "a\nb" }],
     ["retention", { ...jd, retention: { "keep-foo": 1 } }],
     ["retention null", { ...jd, retention: null }],
     ["enabled", { ...jd, enabled: 1 }],

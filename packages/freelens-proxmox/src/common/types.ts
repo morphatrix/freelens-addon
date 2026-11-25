@@ -149,13 +149,23 @@ export interface BackupJob {
   all: boolean;
   vmids: number[];
   mode: BackupMode;
-  compress: BackupCompress;
+  /** Absent when PVE reports none or a value this extension does not know: the job is then not editable. */
+  compress?: BackupCompress;
   comment?: string;
   retention: Retention;
+  /** Retention keep-all=1 (keep every backup). */
+  keepAll?: boolean;
+  /** Guests excluded from an all-guests job. */
+  exclude?: number[];
+  /** Why the job cannot be edited without losing information (keep-all, unknown retention key, compression). */
+  unsupported?: string;
   nextRun?: number;
 }
 
-export type BackupJobDraft = Omit<BackupJob, "id" | "nextRun"> & { id?: string };
+export type BackupJobDraft = Omit<BackupJob, "id" | "nextRun" | "compress" | "keepAll" | "exclude" | "unsupported"> & {
+  id?: string;
+  compress: BackupCompress;
+};
 
 export const IPC = {
   hostsList: "hosts:list",

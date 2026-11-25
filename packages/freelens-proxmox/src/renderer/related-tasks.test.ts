@@ -47,4 +47,9 @@ describe("relatedTaskKey", () => {
     );
     expect(k).toBe("a,b");
   });
+
+  it("refreshes snapshots after a restore of the guest", () => {
+    expect(relatedTaskKey([task("a", { type: "qmrestore" })], 101, SNAPSHOT_TASK_TYPES)).toBe("a");
+    expect(relatedTaskKey([task("b", { type: "vzrestore" })], 101, SNAPSHOT_TASK_TYPES)).toBe("b");
+  });
 });

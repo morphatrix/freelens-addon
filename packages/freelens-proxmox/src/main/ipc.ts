@@ -8,6 +8,7 @@ import {
   isBackupMode,
   isBackupVolid,
   isGuestAction,
+  isJobComment,
   isJobId,
   isNodeName,
   isNoteText,
@@ -20,6 +21,7 @@ import {
   isVmid,
   MAX_FRAME_BYTES,
   MAX_INPUT_BYTES,
+  notesTemplate,
   parseRetention,
 } from "../common/validate";
 import { SESSION_ID_RE } from "./consoles";
@@ -396,8 +398,8 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     const params: Record<string, string | number> = { vmid, storage, mode: opts.mode, compress: opts.compress };
     if (opts.notes) {
       // PVE wants a single line with backslash and newline escaped, 1024 characters at most.
-      const tpl = opts.notes.replace(/\\/g, "\\\\").replace(/\n/g, "\\n");
-      if (tpl.length > 1024) throw new Error("notes trop longues");
+      const tpl = notesTemplate(opts.notes);
+      if (tpl === null) throw new Error("notes trop longues");
       params["notes-template"] = tpl;
     }
     return expectUpid(await (await transport(r.hostId)).request<unknown>("POST", `${r.base}/vzdump`, params));
@@ -406,7 +408,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
   on(IPC.backupDelete, async (hostId: string, node: string, volid: string): Promise<string | null> => {
     const r = nodeRef(hostId, node);
     const v = volidOf(volid);
-    const storage = v.slice(0, v.indexOf(":"));
+    const storage = storageName(v.slice(0, v.indexOf(":")));
     const res = await (await transport(r.hostId)).request<unknown>(
       "DELETE",
       `${r.base}/storage/${encodeURIComponent(storage)}/content/${encodeURIComponent(v)}`,
@@ -457,7 +459,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     if (!isBackupCompress(d.compress)) throw new Error("compression invalide");
     if (!Array.isArray(d.vmids) || !d.vmids.every(isVmid)) throw new Error("vmid invalide");
     if (!d.all && d.vmids.length === 0) throw new Error("aucun invite selectionne");
-    if (d.comment !== undefined && !isNoteText(d.comment)) throw new Error("commentaire invalide");
+    if (d.comment !== undefined && !isJobComment(d.comment)) throw new Error("commentaire invalide");
     const retention = parseRetention(d.retention);
     if (!retention) throw new Error("retention invalide");
     const params = jobParams({

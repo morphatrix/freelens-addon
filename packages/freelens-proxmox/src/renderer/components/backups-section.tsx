@@ -1,6 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import { useEffect, useState } from "react";
 import { IPC } from "../../common/types";
+import { isBackupVolid } from "../../common/validate";
 import { errorMessage, formatBytes } from "../format";
 import { BACKUP_TASK_TYPES, relatedTaskKey } from "../related-tasks";
 import { confirmBackupDelete } from "./confirm";
@@ -141,17 +142,20 @@ export function BackupsSection({ ipc, hostId, resource: r, resources, tasks, onT
                   <td style={{ ...cell, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{b.notes ?? ""}</td>
                   <td style={cell}>{b.protected ? "Oui" : "Non"}</td>
                   <td style={{ ...cell, whiteSpace: "nowrap" }}>
-                    <RestoreButton
-                      ipc={ipc}
-                      hostId={hostId}
-                      node={node}
-                      entry={b}
-                      resources={resources}
-                      disabled={!idle}
-                      onTask={onTask}
-                      {...(guest && vmid !== undefined ? { defaultVmid: vmid } : {})}
-                    />
-                    {!b.protected && (
+                    {!isBackupVolid(b.volid) && <span>Format non pris en charge</span>}
+                    {isBackupVolid(b.volid) && (
+                      <RestoreButton
+                        ipc={ipc}
+                        hostId={hostId}
+                        node={node}
+                        entry={b}
+                        resources={resources}
+                        disabled={!idle}
+                        onTask={onTask}
+                        {...(guest && vmid !== undefined ? { defaultVmid: vmid } : {})}
+                      />
+                    )}
+                    {!b.protected && isBackupVolid(b.volid) && (
                       <>
                         {" "}
                         <Button label="Supprimer" disabled={!idle} onClick={() => remove(b)} />

@@ -6,6 +6,7 @@ import {
   isBackupMode,
   isBackupVolid,
   isGuestAction,
+  isJobComment,
   isJobId,
   isNodeName,
   isNoteText,
@@ -16,6 +17,7 @@ import {
   isTokenId,
   isUpid,
   isVmid,
+  notesTemplate,
   parseResources,
   parseRetention,
 } from "./validate";
@@ -178,6 +180,31 @@ describe("isNoteText", () => {
   });
 });
 
+describe("isJobComment", () => {
+  it("accepte une ligne", () => expect(isJobComment("nuit")).toBe(true));
+  it("refuse retour ligne, controle, non chaine", () => {
+    expect(isJobComment("a\nb")).toBe(false);
+    expect(isJobComment("a\u0000")).toBe(false);
+    expect(isJobComment(3)).toBe(false);
+  });
+});
+
+describe("notesTemplate", () => {
+  it("echappe barre oblique inverse et retour ligne", () => {
+    expect(notesTemplate("a\\b\nc")).toBe("a\\\\b\\nc");
+  });
+  it("borne a 1024 caracteres une fois echappe", () => {
+    expect(notesTemplate("a".repeat(1024))).toHaveLength(1024);
+    expect(notesTemplate("a".repeat(1025))).toBeNull();
+    expect(notesTemplate("\n".repeat(513))).toBeNull();
+    expect(notesTemplate("\n".repeat(512))).toHaveLength(1024);
+  });
+  it("refuse controle et non chaine", () => {
+    expect(notesTemplate("a\u0000")).toBeNull();
+    expect(notesTemplate(1)).toBeNull();
+  });
+});
+
 describe("isStorageName", () => {
   it.each(["local", "local-lvm", "nas.1_x"])("accepte %s", (n) => expect(isStorageName(n)).toBe(true));
   it.each(["", "1a", "a/b", "a:b", "a b", "a".repeat(101), 5, null])("refuse %s", (n) =>
@@ -196,6 +223,7 @@ describe("isBackupVolid", () => {
     "local:backup/vzdump-qemu-101-a;b",
     "x",
     "local:backup/vzdump-qemu-101-a\n",
+    `${"a".repeat(101)}:backup/vzdump-qemu-101-x`,
     5,
   ])("refuse %s", (v) => expect(isBackupVolid(v)).toBe(false));
 });

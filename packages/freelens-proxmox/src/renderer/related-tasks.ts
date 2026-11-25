@@ -7,6 +7,9 @@ export const SNAPSHOT_TASK_TYPES = [
   "vzsnapshot",
   "vzrollback",
   "vzdelsnapshot",
+  // A restore with force replaces the configuration and drops the snapshots of the guest.
+  "qmrestore",
+  "vzrestore",
 ] as const;
 
 export const BACKUP_TASK_TYPES = ["vzdump", "qmrestore", "vzrestore", "imgdel"] as const;
