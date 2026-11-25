@@ -4,6 +4,7 @@ import fs from "node:fs";
 import https from "node:https";
 import os from "node:os";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { WebSocketServer } from "ws";
 import { MAX_FRAME_BYTES } from "../../common/validate";
@@ -21,6 +22,7 @@ let server: https.Server;
 let port: number;
 let calls = 0;
 let handler: Handler;
+let rawBody: Buffer = Buffer.alloc(0);
 
 const json = (res: ServerResponse, status: number, obj: unknown) => {
   res.writeHead(status, { "content-type": "application/json" });
@@ -60,7 +62,10 @@ beforeAll(async () => {
     calls++;
     const chunks: Buffer[] = [];
     req.on("data", (d) => chunks.push(d));
-    req.on("end", () => handler(req, res, Buffer.concat(chunks).toString()));
+    req.on("end", () => {
+      rawBody = Buffer.concat(chunks);
+      handler(req, res, rawBody.toString());
+    });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   port = (server.address() as AddressInfo).port;
@@ -393,5 +398,131 @@ describe("openWebSocket", () => {
         (e: Error) => e,
       );
     expect(err.message).not.toContain("s3cret");
+  });
+});
+
+describe("requestRaw, gzip and upload", () => {
+  it("requestRaw returns root keys next to data in extra", async () => {
+    handler = (_req, res) => json(res, 200, { data: [1], changes: "diff" });
+    const r = await createHttpsTransport(base()).requestRaw<number[]>("GET", "/nodes/n/network");
+    expect(r.data).toEqual([1]);
+    expect(r.extra).toEqual({ changes: "diff" });
+  });
+
+  it("request decodes a gzip body", async () => {
+    handler = (_req, res) => {
+      res.writeHead(200, { "content-type": "application/json", "content-encoding": "gzip" });
+      res.end(gzipSync(JSON.stringify({ data: { ok: true } })));
+    };
+    expect(await createHttpsTransport(base()).request("GET", "/nodes/n/journal")).toEqual({ ok: true });
+  });
+
+  it("rejects a gzip body that decodes past the limit", async () => {
+    handler = (_req, res) => {
+      res.writeHead(200, { "content-encoding": "gzip" });
+      res.end(gzipSync(JSON.stringify({ data: "x".repeat(5000) })));
+    };
+    await expect(createHttpsTransport({ ...base(), maxBodyBytes: 1000 }).request("GET", "/x")).rejects.toBeInstanceOf(
+      PveError,
+    );
+  });
+
+  const mkFile = (bytes: Buffer) => {
+    const f = path.join(dir, `up-${Math.random().toString(36).slice(2)}.iso`);
+    fs.writeFileSync(f, bytes);
+    return f;
+  };
+
+  it("upload streams multipart with fields before the file", async () => {
+    const bytes = Buffer.concat([Buffer.from([0, 255, 13, 10, 1, 2]), Buffer.alloc(200000, 7)]);
+    const f = mkFile(bytes);
+    let ct = "";
+    let cl = "";
+    let auth = "";
+    handler = (req, res) => {
+      ct = String(req.headers["content-type"]);
+      cl = String(req.headers["content-length"]);
+      auth = String(req.headers.authorization);
+      json(res, 200, { data: "UPID:x" });
+    };
+    const sent: number[] = [];
+    const r = await createHttpsTransport(base()).upload(
+      "/nodes/n/storage/s/upload",
+      { content: "iso" },
+      { path: f, name: "x.iso", size: bytes.length },
+      (n) => sent.push(n),
+      new AbortController().signal,
+    );
+    expect(r).toBe("UPID:x");
+    expect(auth).toBe("PVEAPIToken=a@pve!x=s3cret");
+    const boundary = /boundary=(.+)$/.exec(ct)?.[1] ?? "";
+    expect(boundary.length).toBeGreaterThan(10);
+    expect(Number(cl)).toBe(rawBody.length);
+    const text = rawBody.toString("latin1");
+    expect(text.indexOf('name="content"')).toBeGreaterThan(-1);
+    expect(text.indexOf('name="content"')).toBeLessThan(text.indexOf('name="filename"'));
+    expect(text).toContain('name="filename"; filename="x.iso"');
+    expect(text).toContain("iso");
+    expect(rawBody.includes(bytes)).toBe(true);
+    expect(text.endsWith(`--${boundary}--\r\n`)).toBe(true);
+    expect(sent.at(-1)).toBe(bytes.length);
+    expect(sent).toEqual([...sent].sort((a, b) => a - b));
+  });
+
+  it("upload escapes quotes and CRLF in the filename", async () => {
+    const f = mkFile(Buffer.from("abc"));
+    handler = (_req, res) => json(res, 200, { data: null });
+    await createHttpsTransport(base()).upload(
+      "/u",
+      {},
+      { path: f, name: 'a"b\r\nc.iso', size: 3 },
+      () => {},
+      new AbortController().signal,
+    );
+    const text = rawBody.toString("latin1");
+    expect(text).toContain('filename="a%22b%0D%0Ac.iso"');
+    expect(text.split("\r\n").some((l) => l.startsWith("c.iso"))).toBe(false);
+  });
+
+  it("upload rejects and stops when aborted", async () => {
+    const f = mkFile(Buffer.alloc(8 * 1024 * 1024, 1));
+    handler = (_req, res) => json(res, 200, { data: null });
+    const ac = new AbortController();
+    const p = createHttpsTransport({ ...base(), timeoutMs: 20000 }).upload(
+      "/u",
+      {},
+      { path: f, name: "big.iso", size: 8 * 1024 * 1024 },
+      (n) => {
+        if (n > 0) ac.abort();
+      },
+      ac.signal,
+    );
+    p.catch(() => {});
+    await expect(p).rejects.toBeInstanceOf(PveError);
+  });
+
+  it("upload rejects at once when already aborted", async () => {
+    const f = mkFile(Buffer.from("abc"));
+    const ac = new AbortController();
+    ac.abort();
+    const before = calls;
+    await expect(
+      createHttpsTransport(base()).upload("/u", {}, { path: f, name: "a", size: 3 }, () => {}, ac.signal),
+    ).rejects.toBeInstanceOf(PveError);
+    expect(calls).toBe(before);
+  });
+
+  it("upload surfaces an HTTP error message", async () => {
+    const f = mkFile(Buffer.from("abc"));
+    handler = (_req, res) => json(res, 400, { message: "bad iso" });
+    await expect(
+      createHttpsTransport(base()).upload(
+        "/u",
+        {},
+        { path: f, name: "a", size: 3 },
+        () => {},
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ message: "bad iso", status: 400 });
   });
 });

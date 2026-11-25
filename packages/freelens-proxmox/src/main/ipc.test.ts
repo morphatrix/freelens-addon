@@ -57,6 +57,8 @@ function harness(opts: { probe?: TlsProbe | Error; request?: (m: string, p: stri
     created.push({ secret: o.secret, fp: o.tlsFingerprint });
     const t: PveTransport = {
       openWebSocket: () => Promise.reject(new Error("not implemented")),
+      requestRaw: () => Promise.reject(new Error("not implemented")),
+      upload: () => Promise.reject(new Error("not implemented")),
       async request<T>(m: string, p: string, q?: unknown) {
         requests.push({ m, p, q, secret: o.secret });
         return (opts.request ? opts.request(m, p, q) : { version: "8.2" }) as T;
