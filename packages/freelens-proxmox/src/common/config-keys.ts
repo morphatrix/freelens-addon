@@ -1,5 +1,4 @@
-import { parsePropertyString } from "./config";
-import { isNoteText } from "./validate";
+import { isNoteText, isStorageName } from "./validate";
 
 type GuestType = "qemu" | "lxc";
 
@@ -40,7 +39,6 @@ const OSTYPES = "other wxp w2k w2k3 w2k8 wvista win7 win8 win10 win11 l24 l26 so
 const SCSIHW = "lsi lsi53c810 virtio-scsi-pci virtio-scsi-single megasas pvscsi".split(" ");
 
 const VOLUME = /^[A-Za-z0-9_./-]+$/;
-const STORAGE = /^[A-Za-z][A-Za-z0-9_.-]{0,99}$/;
 const SIZE = /^[1-9]\d*[KMGT]?$/;
 const MAC = /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/;
 const IFNAME = /^[A-Za-z0-9_-]{1,15}$/;
@@ -51,14 +49,37 @@ const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
 const IPV6 = /^[0-9A-Fa-f:.]+$/;
 const MP_PATH = /^\/[A-Za-z0-9_./-]*$/;
 
-/** Parsed value of a property string, refused when it carries a newline, a stray "=" or a comma inside a value. */
+const PROP_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+/**
+ * Strict tokenizer for a property string: the structure validated is exactly the one forwarded.
+ * Null on an empty element, a duplicate key, a bare element after the first, an empty or odd key,
+ * a value holding "=" or a newline.
+ */
 function props(v: string): Record<string, string> | null {
-  if (v === "" || v.includes("\n") || v.includes("\r")) return null;
-  const p = parsePropertyString(v);
-  for (const [k, val] of Object.entries(p)) {
-    if (k.includes("=") || val.includes("=") || val.includes(",")) return null;
+  if (v === "" || /[\r\n]/.test(v)) return null;
+  const out: Record<string, string> = Object.create(null);
+  const parts = v.split(",");
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i] as string;
+    if (part === "") return null;
+    const eq = part.indexOf("=");
+    let key: string;
+    let val: string;
+    if (eq < 0) {
+      if (i !== 0) return null;
+      key = "";
+      val = part;
+    } else {
+      key = part.slice(0, eq);
+      val = part.slice(eq + 1);
+      if (!PROP_KEY.test(key) || FORBIDDEN_KEYS.has(key) || val.includes("=")) return null;
+    }
+    if (Object.hasOwn(out, key)) return null;
+    out[key] = val;
   }
-  return p;
+  return out;
 }
 
 /** A property string whose keys all belong to a closed list, each with its own check. */
@@ -81,7 +102,7 @@ const isVolRef = (s: string): boolean => {
   if (i < 0) return false;
   const storage = s.slice(0, i);
   const vol = s.slice(i + 1);
-  if (!STORAGE.test(storage) || vol === "") return false;
+  if (!isStorageName(storage) || vol === "") return false;
   if (/^\d+$/.test(vol)) return isNewSize(vol);
   return VOLUME.test(vol) && !vol.includes("..");
 };
@@ -99,7 +120,14 @@ const qemuDisk: Check = propString(
     media: oneOf("disk", "cdrom"),
     aio: oneOf("native", "threads", "io_uring"),
   },
-  (p) => p[""] !== undefined,
+  (p) => {
+    const first = p[""];
+    if (first === undefined) return false;
+    const cdromForm = first === "none" || /^[^:]+:iso\//.test(first);
+    if (cdromForm) return p.media === "cdrom";
+    if (p.media === "cdrom") return /^[^:]+:vm-\d+-cloudinit$/.test(first);
+    return true;
+  },
 );
 
 const QEMU_MODELS = ["virtio", "e1000", "e1000e", "rtl8139", "vmxnet3"];
