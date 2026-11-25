@@ -541,6 +541,21 @@ describe("backups", () => {
     expect(h.requests[1]?.q).not.toHaveProperty("notes-template");
   });
 
+  it("backupNow escapes backslash and newline in notes", async () => {
+    const h = await setup();
+    await h.call(IPC.backupNow, "gen-id", "pve1", 100, { ...nopts, notes: "a\\b\nc" });
+    expect(h.requests[0]?.q).toMatchObject({ "notes-template": "a\\\\b\\nc" });
+  });
+
+  it("backupNow refuses notes over 1024 characters once escaped", async () => {
+    const h = await setup();
+    await h.call(IPC.backupNow, "gen-id", "pve1", 100, { ...nopts, notes: "a".repeat(1024) });
+    await expect(
+      h.call(IPC.backupNow, "gen-id", "pve1", 100, { ...nopts, notes: `${"a".repeat(1023)}\n` }),
+    ).rejects.toThrow("notes trop longues");
+    expect(h.requests).toHaveLength(1);
+  });
+
   it.each([
     ["vmid", [99, nopts]],
     ["opts null", [100, null]],
@@ -678,6 +693,29 @@ describe("backups", () => {
     const h = await setup(null);
     await expect(h.call(IPC.jobSave, "gen-id", d)).rejects.toThrow();
     expect(h.requests).toHaveLength(0);
+  });
+
+  it("jobSave PUT clears absent optional keys, POST never sends delete", async () => {
+    const h = await setup(null);
+    await h.call(IPC.jobSave, "gen-id", { ...jd, retention: {} });
+    expect(h.requests[0]?.q).not.toHaveProperty("delete");
+    await h.call(IPC.jobSave, "gen-id", { ...jd, id: "j1", retention: {} });
+    expect(h.requests[1]?.q).toMatchObject({ delete: "prune-backups,comment,all" });
+    await h.call(IPC.jobSave, "gen-id", { ...jd, id: "j1", all: true, vmids: [], comment: "x" });
+    expect(h.requests[2]?.q).toMatchObject({ delete: "vmid" });
+    await h.call(IPC.jobSave, "gen-id", { ...jd, id: "j1", comment: "x" });
+    expect(h.requests[3]?.q).toMatchObject({ delete: "all" });
+    await h.call(IPC.jobSave, "gen-id", {
+      ...jd,
+      id: "j1",
+      comment: "x",
+      all: true,
+      vmids: [],
+      retention: { "keep-last": 1 },
+    });
+    expect(h.requests[4]?.q).toMatchObject({ delete: "vmid" });
+    await h.call(IPC.jobSave, "gen-id", { ...jd, id: "j1", comment: "x" });
+    expect(h.requests[5]?.q).toMatchObject({ delete: "all" });
   });
 
   it("jobSave accepts all true with empty vmids", async () => {

@@ -394,7 +394,12 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     if (!isBackupCompress(opts.compress)) throw new Error("compression invalide");
     if (opts.notes !== undefined && !isNoteText(opts.notes)) throw new Error("notes invalides");
     const params: Record<string, string | number> = { vmid, storage, mode: opts.mode, compress: opts.compress };
-    if (opts.notes) params["notes-template"] = opts.notes;
+    if (opts.notes) {
+      // PVE wants a single line with backslash and newline escaped, 1024 characters at most.
+      const tpl = opts.notes.replace(/\\/g, "\\\\").replace(/\n/g, "\\n");
+      if (tpl.length > 1024) throw new Error("notes trop longues");
+      params["notes-template"] = tpl;
+    }
     return expectUpid(await (await transport(r.hostId)).request<unknown>("POST", `${r.base}/vzdump`, params));
   });
 
@@ -468,7 +473,12 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     });
     const t = await transport(hostId);
     if (id === undefined) await t.request<unknown>("POST", "/cluster/backup", params);
-    else await t.request<unknown>("PUT", `/cluster/backup/${encodeURIComponent(id)}`, params);
+    else {
+      // PUT keeps what it is not told about: name the optional keys to clear.
+      const cleared = ["prune-backups", "comment", "vmid", "all"].filter((k) => !(k in params));
+      if (cleared.length > 0) params.delete = cleared.join(",");
+      await t.request<unknown>("PUT", `/cluster/backup/${encodeURIComponent(id)}`, params);
+    }
   });
 
   on(IPC.jobDelete, async (hostId: string, id: string): Promise<void> => {
