@@ -1,17 +1,20 @@
 import { Renderer } from "@freelensapp/extensions";
 import { useState } from "react";
-import { DESTRUCTIVE_ACTIONS } from "../../common/types";
+import { effective } from "../../common/config";
+import { DESTRUCTIVE_ACTIONS, IPC } from "../../common/types";
 import { availableActions } from "../../common/validate";
 import { actionLabel, errorMessage, formatBytes, formatPercent, formatUptime, stateColor, stateLabel } from "../format";
+import { destroyBlocker } from "../guest-forms";
 import { BackupNowButton } from "./backup-now-dialog";
 import { BackupsSection } from "./backups-section";
+import { CloneDialog, DestroyDialog, MigrateDialog } from "./clone-dialog";
 import { type EditCtx, useGuestConfig } from "./config-dialogs";
-import { confirmAction } from "./confirm";
+import { confirmAction, confirmTemplate } from "./confirm";
 import { HardwareSection } from "./hardware-section";
 import { OptionsSection } from "./options-section";
 import { SnapshotsSection } from "./snapshots-section";
 
-import type { GuestAction, PveResource, PveTask } from "../../common/types";
+import type { GuestAction, NodeCaps, PveResource, PveTask } from "../../common/types";
 import type { IpcLike } from "../store";
 
 const { Button, Drawer, DrawerItem, Notifications, Spinner } = Renderer.Component;
@@ -41,21 +44,132 @@ interface GuestConfigSectionsProps {
   onTask: (upid: string, node: string) => void;
 }
 
+interface LifecycleProps {
+  ipc: IpcLike;
+  hostId: string;
+  resource: PveResource;
+  caps: NodeCaps | null;
+  /** Null while the configuration is unavailable: deletion stays disabled then. */
+  protection: boolean | null;
+  onTask: (upid: string, node: string) => void;
+}
+
+type LifecycleDialog = "clone" | "migrate" | "destroy";
+
+/** Clone, template conversion, migration and deletion of a guest. */
+function GuestLifecycle({ ipc, hostId, resource: r, caps, protection, onTask }: LifecycleProps) {
+  const [dialog, setDialog] = useState<LifecycleDialog | null>(null);
+  const [busy, setBusy] = useState(false);
+  const close = () => setDialog(null);
+  const blocker = protection === null ? "Configuration indisponible." : destroyBlocker(r, protection);
+  const others = (caps?.clusterNodes ?? []).filter((n) => n !== r.node);
+  const canMigrate = (caps?.clusterNodes.length ?? 0) > 1 && others.length > 0;
+
+  const toTemplate = () => {
+    if (r.vmid === undefined) return;
+    const vmid = r.vmid;
+    setBusy(true);
+    confirmTemplate(
+      r,
+      async () => {
+        try {
+          const upid: string | null = await ipc.invoke(IPC.guestTemplate, hostId, r.node, r.type, vmid);
+          if (upid !== null) onTask(upid, r.node);
+        } catch (e) {
+          Notifications.error(`${r.name} : ${errorMessage(e)}`);
+        } finally {
+          setBusy(false);
+        }
+      },
+      () => setBusy(false),
+    );
+  };
+
+  return (
+    <div style={{ marginTop: 16 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        <Button label="Cloner" disabled={busy} onClick={() => setDialog("clone")} />
+        {r.status === "stopped" && r.template !== true && (
+          <Button label="Convertir en modèle" disabled={busy} onClick={toTemplate} />
+        )}
+        {canMigrate && <Button label="Migrer" disabled={busy} onClick={() => setDialog("migrate")} />}
+        <Button accent label="Supprimer" disabled={busy || blocker !== null} onClick={() => setDialog("destroy")} />
+      </div>
+      {blocker !== null && (
+        <div style={{ color: "var(--textColorSecondary)", marginTop: 4 }}>Suppression : {blocker}</div>
+      )}
+      {dialog === "clone" && (
+        <CloneDialog
+          key={`clone-dialog:${hostId}/${r.id}`}
+          ipc={ipc}
+          hostId={hostId}
+          resource={r}
+          caps={caps}
+          onClose={close}
+          onTask={onTask}
+        />
+      )}
+      {dialog === "migrate" && (
+        <MigrateDialog
+          key={`migrate-dialog:${hostId}/${r.id}`}
+          ipc={ipc}
+          hostId={hostId}
+          resource={r}
+          nodes={others}
+          onClose={close}
+          onTask={onTask}
+        />
+      )}
+      {dialog === "destroy" && (
+        <DestroyDialog
+          key={`destroy-dialog:${hostId}/${r.id}`}
+          ipc={ipc}
+          hostId={hostId}
+          resource={r}
+          onClose={close}
+          onTask={onTask}
+        />
+      )}
+    </div>
+  );
+}
+
 /** Hardware and options share one configuration load; a template is read-only. */
 function GuestConfigSections({ ipc, hostId, resource: r, tasks, onTask }: GuestConfigSectionsProps) {
   const { load, caps, reload } = useGuestConfig(ipc, hostId, r, tasks);
+  const protection = load.status === "ok" ? effective(load.config, "protection") === "1" : null;
+  const lifecycle = (
+    <GuestLifecycle
+      key={`lifecycle:${hostId}/${r.id}`}
+      ipc={ipc}
+      hostId={hostId}
+      resource={r}
+      caps={caps}
+      protection={protection}
+      onTask={onTask}
+    />
+  );
   if (load.status === "loading")
     return (
-      <div style={{ marginTop: 16 }}>
-        <Spinner /> Chargement de la configuration...
-      </div>
+      <>
+        {lifecycle}
+        <div style={{ marginTop: 16 }}>
+          <Spinner /> Chargement de la configuration...
+        </div>
+      </>
     );
   if (load.status === "error")
-    return <div style={{ marginTop: 16, color: "var(--colorError)" }}>Configuration indisponible : {load.message}</div>;
+    return (
+      <>
+        {lifecycle}
+        <div style={{ marginTop: 16, color: "var(--colorError)" }}>Configuration indisponible : {load.message}</div>
+      </>
+    );
   const ctx: EditCtx = { ipc, hostId, resource: r, config: load.config, caps, onTask, reload };
   const readOnly = r.template === true;
   return (
     <>
+      {lifecycle}
       <HardwareSection key={`hardware:${hostId}/${r.id}`} ctx={ctx} readOnly={readOnly} />
       <OptionsSection key={`options:${hostId}/${r.id}`} ctx={ctx} readOnly={readOnly} />
     </>

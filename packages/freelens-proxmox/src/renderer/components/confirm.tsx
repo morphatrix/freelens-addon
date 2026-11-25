@@ -145,3 +145,42 @@ export function confirmDeleteUnused(
     cancel: onDismiss,
   });
 }
+
+/** The question asked before converting a guest to a template. */
+export function templateMessage(r: PveResource): string {
+  return `Convertir ${guestLabel(r)} en modèle ? Cette opération est irréversible.`;
+}
+
+export function confirmTemplate(r: PveResource, run: () => void | Promise<void>, onDismiss?: () => void): void {
+  Renderer.Component.ConfirmDialog.open({
+    message: templateMessage(r),
+    labelOk: "Convertir",
+    ok: run,
+    cancel: onDismiss,
+  });
+}
+
+/** The question asked before migrating a guest to another node. */
+export function migrateMessage(r: PveResource, target: string, online: boolean): string {
+  const how = online ? (r.type === "lxc" ? " avec redémarrage" : " à chaud") : "";
+  return `Migrer ${guestLabel(r)} de ${r.node} vers ${target}${how} ?`;
+}
+
+export function confirmMigrate(
+  r: PveResource,
+  target: string,
+  online: boolean,
+  run: () => void | Promise<void>,
+  onDismiss?: () => void,
+): void {
+  Renderer.Component.ConfirmDialog.open({
+    message: migrateMessage(r, target, online),
+    labelOk: "Migrer",
+    ok: run,
+    cancel: onDismiss,
+  });
+}
+
+/** True once the typed text is the vmid of the guest to destroy, spaces ignored. */
+export const destroyTyped = (vmid: number | undefined, typed: string): boolean =>
+  vmid !== undefined && typed.trim() === String(vmid);

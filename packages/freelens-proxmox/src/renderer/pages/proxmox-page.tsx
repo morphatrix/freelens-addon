@@ -3,6 +3,8 @@ import { observer } from "mobx-react";
 import { useEffect, useRef, useState } from "react";
 import { PROXMOX_ICON } from "../../common/catalog";
 import { ConsolePanel } from "../components/console-panel";
+import { CreateCtWizard } from "../components/create-ct-wizard";
+import { CreateVmWizard } from "../components/create-vm-wizard";
 import { HostForm } from "../components/host-form";
 import { HostList } from "../components/host-list";
 import { JobsPanel } from "../components/jobs-panel";
@@ -44,6 +46,7 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
   const [tabs, setTabs] = useState<ConsoleTab[]>([]);
   const [activeTab, setActiveTab] = useState<string | null>(null);
   const [jobsOpen, setJobsOpen] = useState(false);
+  const [creating, setCreating] = useState<"vm" | "ct" | null>(null);
 
   useEffect(() => {
     const dispose = store.attach(ipc);
@@ -57,6 +60,7 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
   useEffect(() => setTask(null), [store.selectedHostId]);
   // Same for the scheduled jobs panel.
   useEffect(() => setJobsOpen(false), [store.selectedHostId]);
+  useEffect(() => setCreating(null), [store.selectedHostId]);
 
   // Keys of tabs whose session ended on its own: opening them again starts a new session.
   const endedRef = useRef(new Set<string>());
@@ -169,6 +173,23 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
 
   const host = store.selectedHost;
   const state = host ? store.states.get(host.id) : undefined;
+  // Creation node: the node of the selected resource, else the only node, else asked in the wizard.
+  const nodes = store.resources.filter((r) => r.type === "node" && r.status === "online").map((r) => r.node);
+  const selectedNode = store.selectedResource?.node;
+  const createNode =
+    selectedNode !== undefined && nodes.includes(selectedNode)
+      ? selectedNode
+      : nodes.length === 1
+        ? nodes[0]
+        : undefined;
+  const createProps = host && {
+    ipc,
+    hostId: host.id,
+    nodes,
+    defaultNode: createNode,
+    onClose: () => setCreating(null),
+    onTask: (upid: string, node: string) => setTask({ hostId: host.id, node, upid }),
+  };
 
   return (
     <div style={root}>
@@ -199,6 +220,8 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
             {TYPE_FILTERS.map(([t, label]) => (
               <Button key={t} primary={store.typeFilter === t} label={label} onClick={() => store.setTypeFilter(t)} />
             ))}
+            <Button label="Créer une VM" disabled={!host || nodes.length === 0} onClick={() => setCreating("vm")} />
+            <Button label="Créer un CT" disabled={!host || nodes.length === 0} onClick={() => setCreating("ct")} />
             <Button label="Sauvegardes planifiées" disabled={!host} onClick={() => setJobsOpen(true)} />
             <div style={{ flex: "0 1 220px", minWidth: 120 }}>
               <SearchInput value={store.filter} onChange={(v) => store.setFilter(v)} placeholder="Filtrer" />
@@ -258,6 +281,8 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
         resources={store.resources}
         onClose={() => setJobsOpen(false)}
       />
+      {createProps && creating === "vm" && <CreateVmWizard key={`create-vm:${host.id}`} {...createProps} />}
+      {createProps && creating === "ct" && <CreateCtWizard key={`create-ct:${host.id}`} {...createProps} />}
       {hostFormDialog}
     </div>
   );

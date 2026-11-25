@@ -5,10 +5,13 @@ vi.mock("@freelensapp/extensions", () => ({ Renderer: { Component: { ConfirmDial
 import {
   backupDeleteMessage,
   deleteUnusedMessage,
+  destroyTyped,
   detachMessage,
   jobDeleteMessage,
+  migrateMessage,
   restoreConfirmMessage,
   snapshotConfirmMessage,
+  templateMessage,
 } from "./confirm";
 
 import type { PveResource } from "../../common/types";
@@ -65,5 +68,27 @@ describe("disk confirmations", () => {
   });
   it("says that a deleted unused volume is destroyed", () => {
     expect(deleteUnusedMessage(vm, "unused0", "local-lvm:vm-101-disk-1")).toContain("Volume détruit");
+  });
+});
+
+describe("templateMessage", () => {
+  it("warns that the conversion is irreversible", () => {
+    expect(templateMessage(vm)).toBe("Convertir qemu 101 (web) en modèle ? Cette opération est irréversible.");
+  });
+});
+
+describe("migrateMessage", () => {
+  it("names the nodes and the live mode", () => {
+    expect(migrateMessage(vm, "pve2", false)).toBe("Migrer qemu 101 (web) de pve vers pve2 ?");
+    expect(migrateMessage(vm, "pve2", true)).toContain("à chaud");
+    expect(migrateMessage({ ...vm, type: "lxc" }, "pve2", true)).toContain("avec redémarrage");
+  });
+});
+
+describe("destroyTyped", () => {
+  it("requires the vmid", () => {
+    expect(destroyTyped(101, " 101 ")).toBe(true);
+    expect(destroyTyped(101, "10")).toBe(false);
+    expect(destroyTyped(undefined, "")).toBe(false);
   });
 });
