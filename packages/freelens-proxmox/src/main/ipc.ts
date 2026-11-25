@@ -260,11 +260,11 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     if (!isNodeName(node)) throw new Error("noeud invalide");
     if (type !== "qemu" && type !== "lxc") throw new Error("type invalide");
     if (!isVmid(vmid)) throw new Error("vmid invalide");
-    return { hostId: hostId as string, base: `/nodes/${node}/${type}/${vmid}/snapshot`, type };
+    return { hostId: hostId as string, base: `/nodes/${node}/${type}/${vmid}`, type };
   };
   const snapName = (name: unknown): string => {
     if (!isSnapshotName(name)) throw new Error("nom de snapshot invalide");
-    return encodeURIComponent(name);
+    return name;
   };
   const expectUpid = (upid: unknown): string => {
     if (!isUpid(upid)) throw new Error("reponse inattendue de Proxmox");
@@ -273,7 +273,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
 
   on(IPC.snapshotList, async (hostId: string, node: string, type: string, vmid: number): Promise<Snapshot[]> => {
     const r = guestRef(hostId, node, type, vmid);
-    return parseSnapshots(await (await transport(r.hostId)).request<unknown>("GET", r.base));
+    return parseSnapshots(await (await transport(r.hostId)).request<unknown>("GET", `${r.base}/snapshot`));
   });
 
   on(
@@ -288,13 +288,13 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
       vmstate: boolean,
     ): Promise<string> => {
       const r = guestRef(hostId, node, type, vmid);
-      if (!isSnapshotName(name)) throw new Error("nom de snapshot invalide");
+      const n = snapName(name);
       if (!isNoteText(description)) throw new Error("description invalide");
       if (typeof vmstate !== "boolean") throw new Error("option vmstate invalide");
-      const params: Record<string, string | number> = { snapname: name };
+      const params: Record<string, string | number> = { snapname: n };
       if (description) params.description = description;
       if (r.type === "qemu" && vmstate) params.vmstate = 1;
-      return expectUpid(await (await transport(r.hostId)).request<unknown>("POST", r.base, params));
+      return expectUpid(await (await transport(r.hostId)).request<unknown>("POST", `${r.base}/snapshot`, params));
     },
   );
 
@@ -303,7 +303,12 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     async (hostId: string, node: string, type: string, vmid: number, name: string): Promise<string> => {
       const r = guestRef(hostId, node, type, vmid);
       const n = snapName(name);
-      return expectUpid(await (await transport(r.hostId)).request<unknown>("POST", `${r.base}/${n}/rollback`));
+      return expectUpid(
+        await (await transport(r.hostId)).request<unknown>(
+          "POST",
+          `${r.base}/snapshot/${encodeURIComponent(n)}/rollback`,
+        ),
+      );
     },
   );
 
@@ -312,7 +317,9 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     async (hostId: string, node: string, type: string, vmid: number, name: string): Promise<string> => {
       const r = guestRef(hostId, node, type, vmid);
       const n = snapName(name);
-      return expectUpid(await (await transport(r.hostId)).request<unknown>("DELETE", `${r.base}/${n}`));
+      return expectUpid(
+        await (await transport(r.hostId)).request<unknown>("DELETE", `${r.base}/snapshot/${encodeURIComponent(n)}`),
+      );
     },
   );
 

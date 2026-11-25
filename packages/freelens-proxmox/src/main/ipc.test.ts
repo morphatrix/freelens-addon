@@ -368,34 +368,34 @@ describe("snapshots", () => {
     return h;
   };
   const base = ["gen-id", "pve1", "qemu", 100] as const;
-  const calls: [string, string, unknown[]][] = [
-    ["list", IPC.snapshotList, []],
-    ["create", IPC.snapshotCreate, ["snap1", "", false]],
-    ["rollback", IPC.snapshotRollback, ["snap1"]],
-    ["delete", IPC.snapshotDelete, ["snap1"]],
+  const head: [string, unknown[]][] = [
+    ["unknown host", ["nope", "pve1", "qemu", 100]],
+    ["node ../x", ["gen-id", "../x", "qemu", 100]],
+    ["type foo", ["gen-id", "pve1", "foo", 100]],
+    ["vmid 99", ["gen-id", "pve1", "qemu", 99]],
   ];
+  const withName: [string, string, unknown[]][] = [
+    ["create", IPC.snapshotCreate, ["", false]],
+    ["rollback", IPC.snapshotRollback, []],
+    ["delete", IPC.snapshotDelete, []],
+  ];
+  const badNames = ["current", "1abc", "a/b", "a;b", "../x", "a\nb"];
 
-  describe.each(calls)("%s", (_n, ch, extra) => {
-    const nameAt = ch === IPC.snapshotList ? -1 : 0;
-    it.each([
-      ["unknown host", ["nope", "pve1", "qemu", 100]],
-      ["node ../x", ["gen-id", "../x", "qemu", 100]],
-      ["type foo", ["gen-id", "pve1", "foo", 100]],
-      ["vmid 99", ["gen-id", "pve1", "qemu", 99]],
-    ])("refuses %s without any request", async (_m, head) => {
+  describe.each([["list", IPC.snapshotList, []] as [string, string, unknown[]], ...withName])("%s", (_n, ch, tail) => {
+    const extra = ch === IPC.snapshotList ? [] : ["snap1", ...tail];
+    it.each(head)("refuses %s without any request", async (_m, h0) => {
       const h = await setup();
-      await expect(h.call(ch, ...head, ...extra)).rejects.toThrow();
+      await expect(h.call(ch, ...h0, ...extra)).rejects.toThrow();
       expect(h.requests).toHaveLength(0);
     });
+  });
 
-    it.skipIf(nameAt < 0).each(["current", "1abc", "a/b", "a;b", "../x", "a\nb"])(
-      "refuses name %j without any request",
-      async (bad) => {
-        const h = await setup();
-        await expect(h.call(ch, ...base, bad, ...extra.slice(1))).rejects.toThrow();
-        expect(h.requests).toHaveLength(0);
-      },
-    );
+  describe.each(withName)("%s name", (_n, ch, tail) => {
+    it.each(badNames)("refuses name %j without any request", async (bad) => {
+      const h = await setup();
+      await expect(h.call(ch, ...base, bad, ...tail)).rejects.toThrow();
+      expect(h.requests).toHaveLength(0);
+    });
   });
 
   it("lists with the exact path", async () => {

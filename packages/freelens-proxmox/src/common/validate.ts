@@ -12,7 +12,7 @@ const UPID = /^UPID:[A-Za-z0-9.-]+:[0-9A-F]{8}:[0-9A-F]{8,}:[0-9A-F]{8}:[a-z0-9]
 const SNAPSHOT_NAME = /^[A-Za-z][A-Za-z0-9_-]{1,39}$/;
 const NOTE_MAX_BYTES = 8192;
 // Control characters other than newline.
-const CONTROL = /[\u0000-\u0009\u000B-\u001F\u007F]/;
+const CONTROL = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/;
 
 const GUEST_ACTIONS: readonly GuestAction[] = ["start", "shutdown", "stop", "reboot", "suspend", "resume"];
 

@@ -165,6 +165,8 @@ describe("isNoteText", () => {
     expect(isNoteText("\u00e9".repeat(4097))).toBe(false);
     expect(isNoteText("a\u0000")).toBe(false);
     expect(isNoteText("a\r")).toBe(false);
+    expect(isNoteText("a\u0085")).toBe(false);
+    expect(isNoteText("a\u007F")).toBe(false);
     expect(isNoteText(5)).toBe(false);
   });
 });
