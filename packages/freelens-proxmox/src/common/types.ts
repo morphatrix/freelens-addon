@@ -209,6 +209,55 @@ export interface NodeCaps {
   clusterNodes: string[];
 }
 
+export interface VmDraft {
+  vmid: number;
+  name: string;
+  ostype: string;
+  iso?: string;
+  disk: { storage: string; gib: number };
+  cores: number;
+  sockets: number;
+  cpu: string;
+  memory: number;
+  balloon?: number;
+  bridge: string;
+  vlan?: number;
+  machine?: string;
+  bios?: string;
+  scsihw: string;
+  agent: boolean;
+  start: boolean;
+}
+
+export interface CtDraft {
+  vmid: number;
+  hostname: string;
+  template: string;
+  rootfs: { storage: string; gib: number };
+  cores: number;
+  memory: number;
+  swap: number;
+  bridge: string;
+  vlan?: number;
+  /** "dhcp" or an IPv4 CIDR. */
+  ip: "dhcp" | string;
+  gw?: string;
+  unprivileged: boolean;
+  nesting: boolean;
+  /** Root password: sent once to PVE, never stored, logged or returned. */
+  password?: string;
+  sshKeys?: string;
+  start: boolean;
+}
+
+export interface CloneDraft {
+  newid: number;
+  name: string;
+  full: boolean;
+  storage?: string;
+  target?: string;
+}
+
 export const IPC = {
   hostsList: "hosts:list",
   hostsStates: "hosts:states",
@@ -232,6 +281,12 @@ export const IPC = {
   backupDelete: "backup:delete",
   backupRestore: "backup:restore",
   nextVmid: "cluster:nextid",
+  vmCreate: "vm:create",
+  ctCreate: "ct:create",
+  guestClone: "guest:clone",
+  guestTemplate: "guest:template",
+  guestDestroy: "guest:destroy",
+  guestMigrate: "guest:migrate",
   jobsList: "jobs:list",
   jobSave: "jobs:save",
   jobDelete: "jobs:delete",

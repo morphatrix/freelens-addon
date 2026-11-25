@@ -134,3 +134,36 @@ export function parseResources(raw: unknown): PveResource[] {
   }
   return out;
 }
+
+const ISO_VOLID = /^[A-Za-z][A-Za-z0-9_.-]{0,99}:iso\/[A-Za-z0-9_.+-]+\.(iso|img)$/;
+const TEMPLATE_VOLID = /^[A-Za-z][A-Za-z0-9_.-]{0,99}:vztmpl\/[A-Za-z0-9_.+-]+\.tar\.(gz|xz|zst)$/;
+const SSH_KEY_LINE =
+  /^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)|sk-[a-z0-9-]+@openssh\.com) [A-Za-z0-9+/=]+( .*)?$/;
+const SSH_KEYS_MAX_BYTES = 16 * 1024;
+
+const octets = (s: string): boolean => s.split(".").every((o) => /^(0|[1-9]\d{0,2})$/.test(o) && Number(o) <= 255);
+
+export const isIsoVolid = (s: unknown): s is string => typeof s === "string" && ISO_VOLID.test(s);
+export const isTemplateVolid = (s: unknown): s is string => typeof s === "string" && TEMPLATE_VOLID.test(s);
+export const isIpv4 = (s: unknown): s is string =>
+  typeof s === "string" && /^\d{1,3}(\.\d{1,3}){3}$/.test(s) && octets(s);
+/** IPv4 address with a prefix length 0-32. */
+export const isIpCidr = (s: unknown): s is string => {
+  if (typeof s !== "string") return false;
+  const [ip, len, ...rest] = s.split("/");
+  return rest.length === 0 && isIpv4(ip) && /^(0|[1-9]\d?)$/.test(len ?? "") && Number(len) <= 32;
+};
+/** One public key per line, 16 KiB at most; one trailing newline tolerated. */
+export const isSshPublicKeys = (s: unknown): s is string => {
+  if (typeof s !== "string" || s === "" || new TextEncoder().encode(s).length > SSH_KEYS_MAX_BYTES) return false;
+  return s
+    .replace(/\n$/, "")
+    .split("\n")
+    .every((l) => SSH_KEY_LINE.test(l));
+};
+/** Root password of a new container: 5-64 characters, no control character. */
+export const isCtPassword = (s: unknown): s is string =>
+  typeof s === "string" && s.length >= 5 && s.length <= 64 && !/[\u0000-\u001F\u007F-\u009F]/.test(s);
+/** Id of a new guest (creation, clone). */
+export const isNewVmid = (n: unknown): n is number =>
+  Number.isInteger(n) && (n as number) >= 100 && (n as number) <= 999999999;

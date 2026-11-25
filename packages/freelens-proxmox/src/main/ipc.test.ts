@@ -1,3 +1,4 @@
+import { Common } from "@freelensapp/extensions";
 import { describe, expect, it, vi } from "vitest";
 import { IPC } from "../common/types";
 import { createTransports, registerHandlers } from "./ipc";
@@ -913,5 +914,276 @@ describe("guestConfigSet and diskResize", () => {
       p: "/nodes/pve1/lxc/102/resize",
       q: { disk: "rootfs", size: "+2G" },
     });
+  });
+});
+
+describe("create, clone, template, destroy, migrate", () => {
+  const setup = async (answer: unknown = UPID) => {
+    const h = harness({ request: () => answer });
+    await h.call(IPC.hostsSave, draft());
+    h.requests.length = 0;
+    return h;
+  };
+  const vm = {
+    vmid: 150,
+    name: "test-vm",
+    ostype: "l26",
+    iso: "local:iso/x.iso",
+    disk: { storage: "local-lvm", gib: 32 },
+    cores: 2,
+    sockets: 1,
+    cpu: "x86-64-v2-AES",
+    memory: 2048,
+    bridge: "vmbr0",
+    scsihw: "virtio-scsi-single",
+    agent: true,
+    start: false,
+  };
+  const ct = {
+    vmid: 200,
+    hostname: "test-ct",
+    template: "local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst",
+    rootfs: { storage: "local-lvm", gib: 8 },
+    cores: 1,
+    memory: 512,
+    swap: 512,
+    bridge: "vmbr0",
+    ip: "dhcp",
+    unprivileged: true,
+    nesting: false,
+    start: false,
+  };
+
+  it("vmCreate with an iso sends the exact body", async () => {
+    const h = await setup();
+    expect(await h.call(IPC.vmCreate, "gen-id", "pve1", vm)).toBe(UPID);
+    expect(h.requests[0]).toMatchObject({ m: "POST", p: "/nodes/pve1/qemu" });
+    expect(h.requests[0]?.q).toEqual({
+      vmid: 150,
+      name: "test-vm",
+      ostype: "l26",
+      cores: 2,
+      sockets: 1,
+      cpu: "x86-64-v2-AES",
+      memory: 2048,
+      scsihw: "virtio-scsi-single",
+      scsi0: "local-lvm:32,discard=on,ssd=1,iothread=1",
+      ide2: "local:iso/x.iso,media=cdrom",
+      net0: "virtio,bridge=vmbr0",
+      boot: "order=scsi0;ide2;net0",
+      agent: 1,
+    });
+  });
+
+  it("vmCreate without iso, with options and start", async () => {
+    const h = await setup();
+    const { iso: _i, ...noIso } = vm;
+    await h.call(IPC.vmCreate, "gen-id", "pve1", {
+      ...noIso,
+      scsihw: "lsi",
+      vlan: 20,
+      balloon: 512,
+      machine: "q35",
+      bios: "ovmf",
+      agent: false,
+      start: true,
+    });
+    const q = h.requests[0]?.q as Record<string, unknown>;
+    expect(q.scsi0).toBe("local-lvm:32");
+    expect(q).not.toHaveProperty("ide2");
+    expect(q).not.toHaveProperty("agent");
+    expect(q.boot).toBe("order=scsi0;net0");
+    expect(q.net0).toBe("virtio,bridge=vmbr0,tag=20");
+    expect(q).toMatchObject({ balloon: 512, machine: "q35", bios: "ovmf", start: 1 });
+  });
+
+  it.each([
+    ["vmid 99", { vmid: 99 }],
+    ["name", { name: "bad name" }],
+    ["ostype", { ostype: "linux" }],
+    ["scsihw", { scsihw: "x" }],
+    ["cpu", { cpu: "a,b" }],
+    ["machine", { machine: "pc;x" }],
+    ["bios", { bios: "efi" }],
+    ["iso", { iso: "local:iso/../x.iso" }],
+    ["disk gib", { disk: { storage: "local-lvm", gib: 0 } }],
+    ["disk storage", { disk: { storage: "a/b", gib: 8 } }],
+    ["cores", { cores: 129 }],
+    ["sockets", { sockets: 5 }],
+    ["memory", { memory: 8 }],
+    ["balloon", { balloon: -1 }],
+    ["bridge", { bridge: "vmbr0,x=1" }],
+    ["vlan", { vlan: 4095 }],
+    ["agent", { agent: 1 }],
+    ["start", { start: "yes" }],
+  ])("vmCreate rejects bad %s without request", async (_n, over) => {
+    const h = await setup();
+    await expect(h.call(IPC.vmCreate, "gen-id", "pve1", { ...vm, ...over })).rejects.toThrow();
+    expect(h.requests).toHaveLength(0);
+  });
+
+  it("vmCreate rejects a non-object draft and a non-UPID answer", async () => {
+    const h = await setup();
+    await expect(h.call(IPC.vmCreate, "gen-id", "pve1", null)).rejects.toThrow();
+    await expect((await setup("x")).call(IPC.vmCreate, "gen-id", "pve1", vm)).rejects.toThrow();
+  });
+
+  it("ctCreate sends the password in the body and logs nothing", async () => {
+    const spies = [Common.logger.debug, Common.logger.info, Common.logger.warn, Common.logger.error].map((f) =>
+      vi.mocked(f),
+    );
+    for (const sp of spies) sp.mockClear();
+    const con = (["log", "info", "warn", "error", "debug"] as const).map((m) =>
+      vi.spyOn(console, m).mockImplementation(() => undefined),
+    );
+    const h = await setup();
+    const res = await h.call(IPC.ctCreate, "gen-id", "pve1", {
+      ...ct,
+      ip: "10.0.0.50/24",
+      gw: "10.0.0.1",
+      vlan: 10,
+      nesting: true,
+      password: "S3cretPass!",
+      sshKeys: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIabc u@h",
+      start: true,
+    });
+    expect(res).toBe(UPID);
+    expect(h.requests[0]).toMatchObject({ m: "POST", p: "/nodes/pve1/lxc" });
+    expect(h.requests[0]?.q).toEqual({
+      vmid: 200,
+      hostname: "test-ct",
+      ostemplate: ct.template,
+      rootfs: "local-lvm:8",
+      cores: 1,
+      memory: 512,
+      swap: 512,
+      net0: "name=eth0,bridge=vmbr0,ip=10.0.0.50/24,gw=10.0.0.1,tag=10",
+      unprivileged: 1,
+      features: "nesting=1",
+      password: "S3cretPass!",
+      "ssh-public-keys": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIabc u@h",
+      start: 1,
+    });
+    expect(JSON.stringify(res)).not.toContain("S3cretPass!");
+    for (const sp of [...spies, ...con]) expect(sp).not.toHaveBeenCalled();
+    vi.restoreAllMocks();
+  });
+
+  it("ctCreate omits optional keys and an empty password", async () => {
+    const h = await setup();
+    await h.call(IPC.ctCreate, "gen-id", "pve1", { ...ct, password: "", sshKeys: "", unprivileged: false });
+    const q = h.requests[0]?.q as Record<string, unknown>;
+    expect(q).not.toHaveProperty("password");
+    expect(q).not.toHaveProperty("ssh-public-keys");
+    expect(q).not.toHaveProperty("features");
+    expect(q).not.toHaveProperty("start");
+    expect(q.unprivileged).toBe(0);
+    expect(q.net0).toBe("name=eth0,bridge=vmbr0,ip=dhcp");
+  });
+
+  it("ctCreate errors never echo the password", async () => {
+    const h = harness({
+      request: (m) => {
+        if (m === "POST") throw new PveError("HTTP 500", 500);
+        return {};
+      },
+    });
+    await h.call(IPC.hostsSave, draft());
+    const err = await Promise.resolve(h.call(IPC.ctCreate, "gen-id", "pve1", { ...ct, password: "S3cretPass!" })).catch(
+      (e: Error) => e,
+    );
+    expect(String((err as Error).message)).not.toContain("S3cretPass!");
+    const bad = await Promise.resolve(h.call(IPC.ctCreate, "gen-id", "pve1", { ...ct, password: "ab" })).catch(
+      (e: Error) => e,
+    );
+    expect((bad as Error).message).toBe("mot de passe invalide");
+  });
+
+  it.each([
+    ["vmid 99", { vmid: 99 }],
+    ["hostname", { hostname: "-bad" }],
+    ["template traversal", { template: "local:vztmpl/../x.tar.gz" }],
+    ["rootfs gib", { rootfs: { storage: "local-lvm", gib: 65537 } }],
+    ["cores", { cores: 8193 }],
+    ["memory", { memory: 15 }],
+    ["swap", { swap: -1 }],
+    ["ip", { ip: "10.0.0.5" }],
+    ["ip injection", { ip: "dhcp,gw=1.1.1.1" }],
+    ["gw with dhcp", { gw: "10.0.0.1" }],
+    ["gw ipv6", { ip: "10.0.0.5/24", gw: "fe80::1" }],
+    ["vlan", { vlan: 0 }],
+    ["password short", { password: "abcd" }],
+    ["password control", { password: "abc\ndef" }],
+    ["sshKeys", { sshKeys: "not a key" }],
+    ["unprivileged", { unprivileged: 1 }],
+    ["nesting", { nesting: "x" }],
+  ])("ctCreate rejects bad %s without request", async (_n, over) => {
+    const h = await setup();
+    await expect(h.call(IPC.ctCreate, "gen-id", "pve1", { ...ct, ...over })).rejects.toThrow();
+    expect(h.requests).toHaveLength(0);
+  });
+
+  const cd = { newid: 160, name: "copy", full: true };
+
+  it("guestClone qemu sends name, full, storage and target", async () => {
+    const h = await setup();
+    await h.call(IPC.guestClone, "gen-id", "pve1", "qemu", 100, { ...cd, storage: "local-lvm", target: "pve2" });
+    expect(h.requests[0]).toMatchObject({ m: "POST", p: "/nodes/pve1/qemu/100/clone" });
+    expect(h.requests[0]?.q).toEqual({ newid: 160, name: "copy", full: 1, storage: "local-lvm", target: "pve2" });
+  });
+
+  it("guestClone lxc sends hostname, not name; storage only when full", async () => {
+    const h = await setup();
+    await h.call(IPC.guestClone, "gen-id", "pve1", "lxc", 200, { ...cd, full: false, storage: "local-lvm" });
+    expect(h.requests[0]?.q).toEqual({ newid: 160, hostname: "copy", full: 0 });
+  });
+
+  it.each([
+    ["newid 99", { newid: 99 }],
+    ["name", { name: "a b" }],
+    ["full", { full: 1 }],
+    ["storage", { storage: "a/b" }],
+    ["target", { target: "../x" }],
+  ])("guestClone rejects bad %s without request", async (_n, over) => {
+    const h = await setup();
+    await expect(h.call(IPC.guestClone, "gen-id", "pve1", "qemu", 100, { ...cd, ...over })).rejects.toThrow();
+    await expect(h.call(IPC.guestClone, "gen-id", "pve1", "qemu", 100, null)).rejects.toThrow();
+    expect(h.requests).toHaveLength(0);
+  });
+
+  it("guestTemplate returns the UPID or null", async () => {
+    const h = await setup();
+    expect(await h.call(IPC.guestTemplate, "gen-id", "pve1", "qemu", 100)).toBe(UPID);
+    expect(h.requests[0]).toMatchObject({ m: "POST", p: "/nodes/pve1/qemu/100/template" });
+    expect(await (await setup(null)).call(IPC.guestTemplate, "gen-id", "pve1", "lxc", 200)).toBeNull();
+    await expect((await setup("x")).call(IPC.guestTemplate, "gen-id", "pve1", "lxc", 200)).rejects.toThrow();
+    await expect(h.call(IPC.guestTemplate, "gen-id", "pve1", "foo", 100)).rejects.toThrow();
+  });
+
+  it("guestDestroy sends purge and destroy-unreferenced-disks", async () => {
+    const h = await setup();
+    expect(await h.call(IPC.guestDestroy, "gen-id", "pve1", "lxc", 200)).toBe(UPID);
+    expect(h.requests[0]).toMatchObject({
+      m: "DELETE",
+      p: "/nodes/pve1/lxc/200",
+      q: { purge: 1, "destroy-unreferenced-disks": 1 },
+    });
+    await expect(h.call(IPC.guestDestroy, "gen-id", "pve1", "lxc", 99)).rejects.toThrow();
+  });
+
+  it("guestMigrate sends online for qemu and restart for lxc", async () => {
+    const h = await setup();
+    await h.call(IPC.guestMigrate, "gen-id", "pve1", "qemu", 100, "pve2", true);
+    await h.call(IPC.guestMigrate, "gen-id", "pve1", "lxc", 200, "pve2", true);
+    await h.call(IPC.guestMigrate, "gen-id", "pve1", "qemu", 100, "pve2", false);
+    expect(h.requests.map((r) => [r.m, r.p, r.q])).toEqual([
+      ["POST", "/nodes/pve1/qemu/100/migrate", { target: "pve2", online: 1 }],
+      ["POST", "/nodes/pve1/lxc/200/migrate", { target: "pve2", restart: 1 }],
+      ["POST", "/nodes/pve1/qemu/100/migrate", { target: "pve2" }],
+    ]);
+    await expect(h.call(IPC.guestMigrate, "gen-id", "pve1", "qemu", 100, "../x", false)).rejects.toThrow();
+    await expect(h.call(IPC.guestMigrate, "gen-id", "pve1", "qemu", 100, "pve2", "yes")).rejects.toThrow();
+    await expect(h.call(IPC.guestMigrate, "gen-id", "pve1", "qemu", 100, "pve1", false)).rejects.toThrow();
+    expect(h.requests).toHaveLength(3);
   });
 });

@@ -38,11 +38,20 @@ const BOOT = /^order=[a-z0-9]+(;[a-z0-9]+)*$/;
 const OSTYPES = "other wxp w2k w2k3 w2k8 wvista win7 win8 win10 win11 l24 l26 solaris".split(" ");
 const SCSIHW = "lsi lsi53c810 virtio-scsi-pci virtio-scsi-single megasas pvscsi".split(" ");
 
+/** Closed-list and pattern checks shared with the creation wizards. */
+export const isGuestName = (s: unknown): s is string => typeof s === "string" && NAME.test(s);
+export const isOstype = (s: unknown): s is string => typeof s === "string" && OSTYPES.includes(s);
+export const isScsihw = (s: unknown): s is string => typeof s === "string" && SCSIHW.includes(s);
+export const isMachine = (s: unknown): s is string => typeof s === "string" && MACHINE.test(s);
+export const isBios = (s: unknown): s is string => s === "seabios" || s === "ovmf";
+export const isCpuModel = (s: unknown): s is string => typeof s === "string" && CPU.test(s);
+
 const VOLUME = /^[A-Za-z0-9_./-]+$/;
 const SIZE = /^[1-9]\d*[KMGT]?$/;
 const MAC = /^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$/;
 const IFNAME = /^[A-Za-z0-9_-]{1,15}$/;
 const BRIDGE = /^[A-Za-z0-9_.-]{1,40}$/;
+export const isBridgeName = (s: unknown): s is string => typeof s === "string" && BRIDGE.test(s);
 const IPV4_CIDR = /^\d{1,3}(\.\d{1,3}){3}\/\d{1,2}$/;
 const IPV6_CIDR = /^[0-9A-Fa-f:.]+\/\d{1,3}$/;
 const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;

@@ -5,15 +5,22 @@ import {
   isBackupCompress,
   isBackupMode,
   isBackupVolid,
+  isCtPassword,
   isGuestAction,
+  isIpCidr,
+  isIpv4,
+  isIsoVolid,
   isJobComment,
   isJobId,
+  isNewVmid,
   isNodeName,
   isNoteText,
   isPort,
   isSchedule,
   isSnapshotName,
+  isSshPublicKeys,
   isStorageName,
+  isTemplateVolid,
   isTokenId,
   isUpid,
   isVmid,
@@ -263,5 +270,57 @@ describe("parseRetention", () => {
     expect(parseRetention(null)).toBeNull();
     expect(parseRetention([])).toBeNull();
     expect(parseRetention("keep-last=3")).toBeNull();
+  });
+});
+
+describe("creation validators", () => {
+  it("isIsoVolid", () => {
+    expect(isIsoVolid("local:iso/debian-12.iso")).toBe(true);
+    expect(isIsoVolid("local:iso/x.img")).toBe(true);
+    for (const v of [
+      "local:iso/../x.iso",
+      "local:iso/a/b.iso",
+      "local:vztmpl/x.iso",
+      "local:iso/x.txt",
+      "1a:iso/x.iso",
+      3,
+    ])
+      expect(isIsoVolid(v)).toBe(false);
+  });
+  it("isTemplateVolid", () => {
+    expect(isTemplateVolid("local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst")).toBe(true);
+    for (const v of ["local:vztmpl/../x.tar.gz", "local:vztmpl/x.zip", "local:iso/x.tar.gz", "local:vztmpl/a/b.tar.gz"])
+      expect(isTemplateVolid(v)).toBe(false);
+  });
+  it("isIpv4 and isIpCidr", () => {
+    expect(isIpv4("10.0.0.1")).toBe(true);
+    expect(isIpv4("256.0.0.1")).toBe(false);
+    expect(isIpv4("10.0.0")).toBe(false);
+    expect(isIpCidr("10.0.0.5/24")).toBe(true);
+    expect(isIpCidr("10.0.0.5/33")).toBe(false);
+    expect(isIpCidr("10.0.0.5")).toBe(false);
+    expect(isIpCidr("10.0.0.5/24,gw=1.1.1.1")).toBe(false);
+    expect(isIpCidr("dhcp")).toBe(false);
+  });
+  it("isSshPublicKeys", () => {
+    const k = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIabc user@host";
+    expect(isSshPublicKeys(k)).toBe(true);
+    expect(isSshPublicKeys(`${k}\n${k}\n`)).toBe(true);
+    expect(isSshPublicKeys(`${k}\nrm -rf /`)).toBe(false);
+    expect(isSshPublicKeys("")).toBe(false);
+    expect(isSshPublicKeys(`${k}\n\n${k}`)).toBe(false);
+    expect(isSshPublicKeys(`ssh-ed25519 ${"A".repeat(17000)}`)).toBe(false);
+  });
+  it("isCtPassword", () => {
+    expect(isCtPassword("abcde")).toBe(true);
+    expect(isCtPassword("abcd")).toBe(false);
+    expect(isCtPassword("a".repeat(65))).toBe(false);
+    expect(isCtPassword("abc\nde")).toBe(false);
+  });
+  it("isNewVmid", () => {
+    expect(isNewVmid(100)).toBe(true);
+    expect(isNewVmid(99)).toBe(false);
+    expect(isNewVmid(1000000000)).toBe(false);
+    expect(isNewVmid(100.5)).toBe(false);
   });
 });

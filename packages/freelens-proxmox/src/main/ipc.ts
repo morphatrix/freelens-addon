@@ -1,7 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { jobParams, parseBackups, parseJobs } from "../common/backups";
 import { parseConfig } from "../common/config";
-import { checkConfigChange, isDiskKey } from "../common/config-keys";
+import {
+  checkConfigChange,
+  isBios,
+  isBridgeName,
+  isCpuModel,
+  isDiskKey,
+  isGuestName,
+  isMachine,
+  isOstype,
+  isScsihw,
+} from "../common/config-keys";
 import { parseSnapshots } from "../common/snapshots";
 import { IPC } from "../common/types";
 import {
@@ -9,15 +19,22 @@ import {
   isBackupCompress,
   isBackupMode,
   isBackupVolid,
+  isCtPassword,
   isGuestAction,
+  isIpCidr,
+  isIpv4,
+  isIsoVolid,
   isJobComment,
   isJobId,
+  isNewVmid,
   isNodeName,
   isNoteText,
   isPort,
   isSchedule,
   isSnapshotName,
+  isSshPublicKeys,
   isStorageName,
+  isTemplateVolid,
   isTokenId,
   isUpid,
   isVmid,
@@ -36,7 +53,9 @@ import type {
   BackupJobDraft,
   BackupNowOptions,
   BackupStorage,
+  CloneDraft,
   ConnectionTest,
+  CtDraft,
   GuestAction,
   GuestConfig,
   HostConfig,
@@ -47,6 +66,7 @@ import type {
   Snapshot,
   TaskLogLine,
   TaskStatus,
+  VmDraft,
   VncStart,
 } from "../common/types";
 import type { ConsoleManager, ConsoleOwner } from "./consoles";
@@ -562,6 +582,167 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     if (!isVmid(n)) throw new Error("reponse inattendue de Proxmox");
     return n;
   });
+
+  const inRange = (n: unknown, min: number, max: number): n is number =>
+    Number.isInteger(n) && (n as number) >= min && (n as number) <= max;
+  const diskSpec = (d: unknown): { storage: string; gib: number } => {
+    if (!isObject(d)) throw new Error("disque invalide");
+    if (!isStorageName(d.storage)) throw new Error("stockage invalide");
+    if (!inRange(d.gib, 1, 65536)) throw new Error("taille de disque invalide");
+    return { storage: d.storage, gib: d.gib };
+  };
+  const optVlan = (v: unknown): number | undefined => {
+    if (v === undefined) return undefined;
+    if (!inRange(v, 1, 4094)) throw new Error("vlan invalide");
+    return v;
+  };
+  const flag = (v: unknown, what: string): boolean => {
+    if (typeof v !== "boolean") throw new Error(`option ${what} invalide`);
+    return v;
+  };
+
+  on(IPC.vmCreate, async (hostId: string, node: string, d: VmDraft): Promise<string> => {
+    const r = nodeRef(hostId, node);
+    if (!isObject(d)) throw new Error("brouillon invalide");
+    if (!isNewVmid(d.vmid)) throw new Error("vmid invalide");
+    if (!isGuestName(d.name)) throw new Error("nom invalide");
+    if (!isOstype(d.ostype)) throw new Error("type de systeme invalide");
+    if (d.iso !== undefined && !isIsoVolid(d.iso)) throw new Error("image iso invalide");
+    const disk = diskSpec(d.disk);
+    if (!inRange(d.cores, 1, 128)) throw new Error("nombre de coeurs invalide");
+    if (!inRange(d.sockets, 1, 4)) throw new Error("nombre de sockets invalide");
+    if (!isCpuModel(d.cpu)) throw new Error("modele de cpu invalide");
+    if (!inRange(d.memory, 16, 4194304)) throw new Error("memoire invalide");
+    if (d.balloon !== undefined && !inRange(d.balloon, 0, 4194304)) throw new Error("ballooning invalide");
+    if (!isBridgeName(d.bridge)) throw new Error("pont invalide");
+    const vlan = optVlan(d.vlan);
+    if (d.machine !== undefined && !isMachine(d.machine)) throw new Error("machine invalide");
+    if (d.bios !== undefined && !isBios(d.bios)) throw new Error("bios invalide");
+    if (!isScsihw(d.scsihw)) throw new Error("controleur scsi invalide");
+    const agent = flag(d.agent, "agent");
+    const start = flag(d.start, "demarrage");
+    const params: Record<string, string | number> = {
+      vmid: d.vmid,
+      name: d.name,
+      ostype: d.ostype,
+      cores: d.cores,
+      sockets: d.sockets,
+      cpu: d.cpu,
+      memory: d.memory,
+      scsihw: d.scsihw,
+      scsi0:
+        d.scsihw === "virtio-scsi-single"
+          ? `${disk.storage}:${disk.gib},discard=on,ssd=1,iothread=1`
+          : `${disk.storage}:${disk.gib}`,
+      net0: `virtio,bridge=${d.bridge}${vlan === undefined ? "" : `,tag=${vlan}`}`,
+      boot: d.iso ? "order=scsi0;ide2;net0" : "order=scsi0;net0",
+    };
+    if (d.iso) params.ide2 = `${d.iso},media=cdrom`;
+    if (agent) params.agent = 1;
+    if (d.balloon !== undefined) params.balloon = d.balloon;
+    if (d.machine !== undefined) params.machine = d.machine;
+    if (d.bios !== undefined) params.bios = d.bios;
+    if (start) params.start = 1;
+    return expectUpid(await (await transport(r.hostId)).request<unknown>("POST", `${r.base}/qemu`, params));
+  });
+
+  on(IPC.ctCreate, async (hostId: string, node: string, d: CtDraft): Promise<string> => {
+    const r = nodeRef(hostId, node);
+    // Messages below never quote a field value: the password must not leak through an error.
+    if (!isObject(d)) throw new Error("brouillon invalide");
+    if (!isNewVmid(d.vmid)) throw new Error("vmid invalide");
+    if (!isGuestName(d.hostname)) throw new Error("nom d hote invalide");
+    if (!isTemplateVolid(d.template)) throw new Error("modele de conteneur invalide");
+    const rootfs = diskSpec(d.rootfs);
+    if (!inRange(d.cores, 1, 8192)) throw new Error("nombre de coeurs invalide");
+    if (!inRange(d.memory, 16, 4194304)) throw new Error("memoire invalide");
+    if (!inRange(d.swap, 0, 4194304)) throw new Error("swap invalide");
+    if (!isBridgeName(d.bridge)) throw new Error("pont invalide");
+    const vlan = optVlan(d.vlan);
+    if (d.ip !== "dhcp" && !isIpCidr(d.ip)) throw new Error("adresse ip invalide");
+    if (d.gw !== undefined && (d.ip === "dhcp" || !isIpv4(d.gw))) throw new Error("passerelle invalide");
+    const unprivileged = flag(d.unprivileged, "unprivileged");
+    const nesting = flag(d.nesting, "nesting");
+    const start = flag(d.start, "demarrage");
+    if (d.password !== undefined && d.password !== "" && !isCtPassword(d.password)) {
+      throw new Error("mot de passe invalide");
+    }
+    if (d.sshKeys !== undefined && d.sshKeys !== "" && !isSshPublicKeys(d.sshKeys)) {
+      throw new Error("cles ssh invalides");
+    }
+    const params: Record<string, string | number> = {
+      vmid: d.vmid,
+      hostname: d.hostname,
+      ostemplate: d.template,
+      rootfs: `${rootfs.storage}:${rootfs.gib}`,
+      cores: d.cores,
+      memory: d.memory,
+      swap: d.swap,
+      net0: `name=eth0,bridge=${d.bridge},ip=${d.ip}${d.gw ? `,gw=${d.gw}` : ""}${vlan === undefined ? "" : `,tag=${vlan}`}`,
+      unprivileged: unprivileged ? 1 : 0,
+    };
+    if (nesting) params.features = "nesting=1";
+    if (d.password) params.password = d.password;
+    if (d.sshKeys) params["ssh-public-keys"] = d.sshKeys;
+    if (start) params.start = 1;
+    // PveError messages come from the PVE answer or the socket, never from the request parameters.
+    return expectUpid(await (await transport(r.hostId)).request<unknown>("POST", `${r.base}/lxc`, params));
+  });
+
+  on(
+    IPC.guestClone,
+    async (hostId: string, node: string, type: string, vmid: number, d: CloneDraft): Promise<string> => {
+      const r = guestRef(hostId, node, type, vmid);
+      if (!isObject(d)) throw new Error("brouillon invalide");
+      if (!isNewVmid(d.newid)) throw new Error("vmid invalide");
+      if (!isGuestName(d.name)) throw new Error("nom invalide");
+      const full = flag(d.full, "full");
+      if (d.storage !== undefined && !isStorageName(d.storage)) throw new Error("stockage invalide");
+      if (d.target !== undefined && !isNodeName(d.target)) throw new Error("noeud cible invalide");
+      const params: Record<string, string | number> = {
+        newid: d.newid,
+        [r.type === "lxc" ? "hostname" : "name"]: d.name,
+        full: full ? 1 : 0,
+      };
+      if (full && d.storage !== undefined) params.storage = d.storage;
+      if (d.target !== undefined) params.target = d.target;
+      return expectUpid(await (await transport(r.hostId)).request<unknown>("POST", `${r.base}/clone`, params));
+    },
+  );
+
+  on(IPC.guestTemplate, async (hostId: string, node: string, type: string, vmid: number): Promise<string | null> => {
+    const r = guestRef(hostId, node, type, vmid);
+    return optionalUpid(await (await transport(r.hostId)).request<unknown>("POST", `${r.base}/template`));
+  });
+
+  on(IPC.guestDestroy, async (hostId: string, node: string, type: string, vmid: number): Promise<string> => {
+    const r = guestRef(hostId, node, type, vmid);
+    return expectUpid(
+      await (await transport(r.hostId)).request<unknown>("DELETE", r.base, {
+        purge: 1,
+        "destroy-unreferenced-disks": 1,
+      }),
+    );
+  });
+
+  on(
+    IPC.guestMigrate,
+    async (
+      hostId: string,
+      node: string,
+      type: string,
+      vmid: number,
+      target: string,
+      online: boolean,
+    ): Promise<string> => {
+      const r = guestRef(hostId, node, type, vmid);
+      if (!isNodeName(target) || target === node) throw new Error("noeud cible invalide");
+      const live = flag(online, "online");
+      const params: Record<string, string | number> = { target };
+      if (live) params[r.type === "lxc" ? "restart" : "online"] = 1;
+      return expectUpid(await (await transport(r.hostId)).request<unknown>("POST", `${r.base}/migrate`, params));
+    },
+  );
 
   on(IPC.jobsList, async (hostId: string): Promise<BackupJob[]> => {
     knownHost(hostId);
