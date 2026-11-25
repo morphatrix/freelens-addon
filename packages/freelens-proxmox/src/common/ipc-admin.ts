@@ -1,0 +1,20 @@
+/** Channels of the administration features, handled in main. */
+export const IPC_ADMIN = {
+  accessUsers: "access:users",
+  accessUserSave: "access:user-save",
+  accessUserDelete: "access:user-delete",
+  accessGroups: "access:groups",
+  accessGroupSave: "access:group-save",
+  accessGroupDelete: "access:group-delete",
+  accessRoles: "access:roles",
+  accessRoleSave: "access:role-save",
+  accessRoleDelete: "access:role-delete",
+  accessTokens: "access:tokens",
+  accessTokenCreate: "access:token-create",
+  accessTokenUpdate: "access:token-update",
+  accessTokenDelete: "access:token-delete",
+  accessAcl: "access:acl",
+  accessAclSet: "access:acl-set",
+  accessPrivileges: "access:privileges",
+  accessDomains: "access:domains",
+} as const;

@@ -44,6 +44,7 @@ import {
   parseRetention,
 } from "../common/validate";
 import { SESSION_ID_RE } from "./consoles";
+import { registerAdminHandlers } from "./ipc-admin";
 import { createHttpsTransport } from "./pve/client";
 import { normalizeFingerprint, probeTls } from "./pve/tls";
 
@@ -887,4 +888,6 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     sessionId(id);
     consoles.stop(id);
   });
+
+  registerAdminHandlers(on, { registry, transport });
 }
