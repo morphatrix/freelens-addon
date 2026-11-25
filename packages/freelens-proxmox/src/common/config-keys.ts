@@ -58,7 +58,7 @@ const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;
 const IPV6 = /^[0-9A-Fa-f:.]+$/;
 const MP_PATH = /^\/[A-Za-z0-9_./-]*$/;
 
-const PROP_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const PROP_KEY = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 /**
@@ -128,6 +128,12 @@ const qemuDisk: Check = propString(
     replicate: bool01,
     media: oneOf("disk", "cdrom"),
     aio: oneOf("native", "threads", "io_uring"),
+    format: oneOf("raw", "qcow2", "vmdk"),
+    ro: bool01,
+    snapshot: bool01,
+    detect_zeroes: bool01,
+    serial: re(/^[A-Za-z0-9_-]{1,20}$/),
+    queues: int(1, 64),
   },
   (p) => {
     const first = p[""];
@@ -138,6 +144,8 @@ const qemuDisk: Check = propString(
     return true;
   },
 );
+
+const isTrunks: Check = (v) => v.split(";").every((id) => INT.test(id) && Number(id) >= 1 && Number(id) <= 4094);
 
 const QEMU_MODELS = ["virtio", "e1000", "e1000e", "rtl8139", "vmxnet3"];
 const qemuNet: Check = (v) => {
@@ -154,6 +162,9 @@ const qemuNet: Check = (v) => {
     link_down: bool01,
     rate: decimal(0, 10_000_000),
     mtu: int(1, 65520),
+    queues: int(1, 64),
+    trunks: isTrunks,
+    macaddr: re(MAC),
   };
   for (const [k, val] of Object.entries(p)) {
     if (k === models[0]) {
@@ -173,6 +184,11 @@ const lxcMp: Check = propString(
     size: re(SIZE),
     backup: bool01,
     ro: bool01,
+    acl: bool01,
+    quota: bool01,
+    replicate: bool01,
+    shared: bool01,
+    mountoptions: re(/^(noatime|lazytime|nodev|nosuid|noexec)(;(noatime|lazytime|nodev|nosuid|noexec))*$/),
   },
   (p) => p[""] !== undefined && p.mp !== undefined,
 );
@@ -187,8 +203,11 @@ const lxcNet: Check = propString({
   gw6: re(IPV6),
   tag: int(1, 4094),
   firewall: bool01,
+  link_down: bool01,
   rate: decimal(0, 10_000_000),
   mtu: int(68, 65535),
+  trunks: isTrunks,
+  type: oneOf("veth"),
 });
 
 const startup: Check = propString({ order: int(0, 65535), up: int(0, 65535), down: int(0, 65535) });
@@ -228,7 +247,13 @@ export const CONFIG_KEYS: Record<GuestType, ConfigKeySpec[]> = {
     { pattern: /^boot$/, valid: re(BOOT) },
     {
       pattern: /^agent$/,
-      valid: propString({ "": bool01, enabled: bool01, fstrim_cloned_disks: bool01, type: oneOf("virtio", "isa") }),
+      valid: propString({
+        "": bool01,
+        enabled: bool01,
+        fstrim_cloned_disks: bool01,
+        "freeze-fs-on-backup": bool01,
+        type: oneOf("virtio", "isa"),
+      }),
     },
     { pattern: QEMU_DISK_KEY, valid: qemuDisk },
     { pattern: keyRe(`net${IDX_NET}`), valid: qemuNet },

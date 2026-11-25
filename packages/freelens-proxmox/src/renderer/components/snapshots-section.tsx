@@ -2,7 +2,7 @@ import { Renderer } from "@freelensapp/extensions";
 import { useEffect, useState } from "react";
 import { IPC } from "../../common/types";
 import { isNoteText, isSnapshotName } from "../../common/validate";
-import { errorMessage } from "../format";
+import { uiError } from "../format";
 import { relatedTaskKey, SNAPSHOT_TASK_TYPES } from "../related-tasks";
 import { confirmSnapshot } from "./confirm";
 
@@ -48,7 +48,7 @@ export function SnapshotsSection({ ipc, hostId, resource: r, tasks, onTask }: Sn
     ipc
       .invoke(IPC.snapshotList, hostId, node, type, vmid)
       .then((list: Snapshot[]) => current && setLoad({ status: "ok", list }))
-      .catch((e: unknown) => current && setLoad({ status: "error", message: errorMessage(e) }));
+      .catch((e: unknown) => current && setLoad({ status: "error", message: uiError(e) }));
     return () => {
       current = false;
     };
@@ -69,7 +69,7 @@ export function SnapshotsSection({ ipc, hostId, resource: r, tasks, onTask }: Sn
       onTask(await call(), node);
       return true;
     } catch (e) {
-      setOpError(errorMessage(e));
+      setOpError(uiError(e));
       return false;
     } finally {
       setBusy(null);

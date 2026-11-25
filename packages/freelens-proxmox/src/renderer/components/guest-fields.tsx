@@ -1,7 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import { useEffect, useState } from "react";
 import { IPC } from "../../common/types";
-import { errorMessage } from "../format";
+import { uiError } from "../format";
 
 import type { NodeCaps } from "../../common/types";
 import type { IpcLike } from "../store";
@@ -55,7 +55,7 @@ export function CreateGate({ ipc, hostId, title, nodes, defaultNode, onClose, ch
     setError(null);
     Promise.all([ipc.invoke(IPC.nodeCaps, hostId, node), ipc.invoke(IPC.nextVmid, hostId)])
       .then(([caps, vmid]: [NodeCaps, number]) => current && setData({ caps, vmid }))
-      .catch((e: unknown) => current && setError(errorMessage(e)));
+      .catch((e: unknown) => current && setError(uiError(e)));
     return () => {
       current = false;
     };

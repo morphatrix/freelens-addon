@@ -2,8 +2,8 @@ import { Renderer } from "@freelensapp/extensions";
 import { useState } from "react";
 import { diskInfos, effective, netInfos } from "../../common/config";
 import { isDiskKey } from "../../common/config-keys";
-import { displayRow, runningConfig } from "../config-edit";
-import { errorMessage } from "../format";
+import { alreadyNotified, displayRow, runningConfig } from "../config-edit";
+import { uiError } from "../format";
 import {
   applyChange,
   CdDialog,
@@ -112,7 +112,10 @@ export function HardwareSection({ ctx, readOnly }: HardwareSectionProps) {
 
   // Disabled while a confirmation is open or a write is running, so that it cannot be started twice.
   const mutate = (d: { set: Record<string, string>; del: string[] }) =>
-    applyChange(ctx, d).catch((e: unknown) => Notifications.error(errorMessage(e)));
+    applyChange(ctx, d).catch((e: unknown) => {
+      // applyChange already notified a stale digest: one Notification only.
+      if (!alreadyNotified(e)) Notifications.error(uiError(e));
+    });
   const confirmed = (
     open: (run: () => Promise<void>, dismiss: () => void) => void,
     d: { set: Record<string, string>; del: string[] },

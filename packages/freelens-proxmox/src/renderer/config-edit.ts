@@ -1,4 +1,4 @@
-import { effective, formatPropertyString } from "../common/config";
+import { effective, formatPropertyString, parsePropertyString } from "../common/config";
 import { errorMessage } from "./format";
 
 import type { ConfigEntry, GuestConfig, NetInfo } from "../common/types";
@@ -113,6 +113,21 @@ export function nextFreeKey(c: GuestConfig, prefix: keyof typeof MAX_INDEX): str
   return null;
 }
 
+/** The QEMU agent is on for "1", "enabled=1" or a bare "1" followed by sub-options. */
+export function agentIsOn(v: string | undefined): boolean {
+  if (v === undefined) return false;
+  const p = parsePropertyString(v);
+  return p[""] === "1" || p.enabled === "1";
+}
+
+/** The agent value that turns it on while keeping the sub-options (fstrim_cloned_disks, type...). */
+export function agentEnabledValue(current: string | undefined): string {
+  if (current === undefined) return "1";
+  const { "": _first, enabled: _enabled, ...rest } = parsePropertyString(current);
+  if (Object.keys(rest).length === 0) return "1";
+  return formatPropertyString({ enabled: "1", ...rest });
+}
+
 export const RESTART_LABEL = "redémarrage requis";
 
 export function pendingLabel(e: ConfigEntry): string | null {
@@ -144,6 +159,9 @@ export function runningConfig(c: GuestConfig): GuestConfig {
 }
 
 export const STALE_MESSAGE = "La configuration a changé entre-temps, elle a été rechargée.";
+
+/** True for the error applyChange throws after it showed the stale-digest Notification itself. */
+export const alreadyNotified = (e: unknown): boolean => e instanceof Error && e.message === STALE_MESSAGE;
 
 /** PVE refuses a stale digest with an error that mentions the digest or a modified file. */
 export function isStaleDigest(e: unknown): boolean {

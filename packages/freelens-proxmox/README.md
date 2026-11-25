@@ -2,7 +2,7 @@
 
 Extension Freelens (API v2, Freelens 2.1.0) pour hotes Proxmox VE.
 
-## Fonctionnalites 0.3.0
+## Fonctionnalites 0.4.0
 
 - Hotes Proxmox ajoutes par jeton API.
 - Arbre et tableau : noeuds, VM, CT, stockages, avec CPU, memoire, disque et uptime (rafraichis toutes les 5 s).
@@ -10,6 +10,8 @@ Extension Freelens (API v2, Freelens 2.1.0) pour hotes Proxmox VE.
 - Taches et journal.
 - Snapshots, sauvegardes, restauration et jobs planifies (voir ci-dessous).
 - Consoles : shell du noeud et VNC des VM et des CT.
+- Creation de VM et de CT (assistants), clonage, conversion en modele, migration et suppression (confirmations).
+- Edition de la configuration d un invite : processeur, memoire, disques, cartes reseau et options, avec controle du digest.
 
 ## Snapshots et sauvegardes
 
@@ -30,8 +32,8 @@ Extension Freelens (API v2, Freelens 2.1.0) pour hotes Proxmox VE.
 
 ## Installation
 
-1. `pnpm install && pnpm build && pnpm pack` produit `freelens-proxmox-0.3.0.tgz`.
-2. Dans Freelens, ouvrir Extensions, installer le tgz depuis le chemin `freelens-proxmox-0.3.0.tgz`.
+1. `pnpm install && pnpm build && pnpm pack` produit `freelens-proxmox-0.4.0.tgz`.
+2. Dans Freelens, ouvrir Extensions, installer le tgz depuis le chemin `freelens-proxmox-0.4.0.tgz`.
 3. Cliquer sur Enable (tarball local, sans checksum).
 
 ## Creer le jeton
@@ -63,6 +65,6 @@ pveum user delete freelens@pve
 
 - 0.2 : consoles (fait)
 - 0.3 : snapshots et sauvegardes (fait)
-- 0.4 : creation et edition
+- 0.4 : creation et edition (fait)
 - 0.5 : stockage et reseau
 - 0.6 : administration

@@ -1,7 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import { useEffect, useState } from "react";
 import { IPC } from "../../common/types";
-import { errorMessage } from "../format";
+import { uiError } from "../format";
 import { cloneDraftErrors, cloneFullForced, parseIntField } from "../guest-forms";
 import { confirmMigrate, destroyTyped } from "./confirm";
 import { column, Errors, Field, stringOptions } from "./guest-fields";
@@ -41,7 +41,7 @@ export function CloneDialog({ ipc, hostId, resource: r, caps, onClose, onTask }:
     ipc
       .invoke(IPC.nextVmid, hostId)
       .then((n: number) => current && setNewid((cur) => (cur === "" ? String(n) : cur)))
-      .catch((e: unknown) => current && setError(`Prochain vmid indisponible : ${errorMessage(e)}`));
+      .catch((e: unknown) => current && setError(`Prochain vmid indisponible : ${uiError(e)}`));
     return () => {
       current = false;
     };
@@ -70,7 +70,7 @@ export function CloneDialog({ ipc, hostId, resource: r, caps, onClose, onTask }:
       onTask(upid, r.node);
       onClose();
     } catch (e) {
-      setError(errorMessage(e));
+      setError(uiError(e));
       setRunning(false);
     }
   };
@@ -155,7 +155,7 @@ export function MigrateDialog({ ipc, hostId, resource: r, nodes, onClose, onTask
           onTask(upid, r.node);
           onClose();
         } catch (e) {
-          setError(errorMessage(e));
+          setError(uiError(e));
           setRunning(false);
         }
       },
@@ -213,7 +213,7 @@ export function DestroyDialog({ ipc, hostId, resource: r, onClose, onTask }: Bas
       onTask(upid, r.node);
       onClose();
     } catch (e) {
-      setError(errorMessage(e));
+      setError(uiError(e));
       setRunning(false);
     }
   };

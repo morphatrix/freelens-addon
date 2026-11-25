@@ -2,7 +2,7 @@ import { Renderer } from "@freelensapp/extensions";
 import { useEffect, useState } from "react";
 import { IPC } from "../../common/types";
 import { isVmid } from "../../common/validate";
-import { errorMessage } from "../format";
+import { uiError } from "../format";
 import { restoreCheck, restoreConflict } from "../restore";
 import { confirmRestore } from "./confirm";
 
@@ -61,7 +61,7 @@ export function RestoreDialog({
     ipc
       .invoke(IPC.nextVmid, hostId)
       .then((n: number) => current && setVmidText((cur) => (cur === "" ? String(n) : cur)))
-      .catch((e: unknown) => current && setError(`Prochain vmid indisponible : ${errorMessage(e)}`));
+      .catch((e: unknown) => current && setError(`Prochain vmid indisponible : ${uiError(e)}`));
     return () => {
       current = false;
     };
@@ -107,7 +107,7 @@ export function RestoreDialog({
           onClose();
         } catch (e) {
           // The dialog stays open with the error, and the button is usable again.
-          setError(errorMessage(e));
+          setError(uiError(e));
           setRunning(false);
         }
       },

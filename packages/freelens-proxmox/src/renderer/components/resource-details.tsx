@@ -3,7 +3,7 @@ import { useState } from "react";
 import { effective } from "../../common/config";
 import { DESTRUCTIVE_ACTIONS, IPC } from "../../common/types";
 import { availableActions } from "../../common/validate";
-import { actionLabel, errorMessage, formatBytes, formatPercent, formatUptime, stateColor, stateLabel } from "../format";
+import { actionLabel, formatBytes, formatPercent, formatUptime, stateColor, stateLabel, uiError } from "../format";
 import { destroyBlocker } from "../guest-forms";
 import { BackupNowButton } from "./backup-now-dialog";
 import { BackupsSection } from "./backups-section";
@@ -76,7 +76,7 @@ function GuestLifecycle({ ipc, hostId, resource: r, caps, protection, onTask }: 
           const upid: string | null = await ipc.invoke(IPC.guestTemplate, hostId, r.node, r.type, vmid);
           if (upid !== null) onTask(upid, r.node);
         } catch (e) {
-          Notifications.error(`${r.name} : ${errorMessage(e)}`);
+          Notifications.error(`${r.name} : ${uiError(e)}`);
         } finally {
           setBusy(false);
         }
@@ -195,7 +195,7 @@ export function ResourceDetails({
     try {
       onTask(await onAction(r, act), r.node);
     } catch (e) {
-      Notifications.error(`${r.name} : ${errorMessage(e)}`);
+      Notifications.error(`${r.name} : ${uiError(e)}`);
     } finally {
       setBusy(false);
     }
