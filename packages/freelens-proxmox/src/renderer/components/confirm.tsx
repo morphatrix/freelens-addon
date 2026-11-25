@@ -47,3 +47,62 @@ export function confirmSnapshot(
     cancel: onDismiss,
   });
 }
+
+/** The question asked before deleting a backup archive. */
+export function backupDeleteMessage(volid: string): string {
+  return `Supprimer la sauvegarde ${volid} ? Cette opération est irréversible.`;
+}
+
+export function confirmBackupDelete(volid: string, run: () => void | Promise<void>, onDismiss?: () => void): void {
+  Renderer.Component.ConfirmDialog.open({
+    message: backupDeleteMessage(volid),
+    labelOk: "Supprimer",
+    ok: run,
+    cancel: onDismiss,
+  });
+}
+
+export interface RestoreSummary {
+  volid: string;
+  kind: "qemu" | "lxc";
+  vmid: number;
+  /** The guest that the restore replaces, when the target exists. */
+  replaces?: { type: string; name: string } | undefined;
+  force: boolean;
+}
+
+/** The summary shown before a restore: archive, target, and what is replaced. */
+export function restoreConfirmMessage(s: RestoreSummary): string {
+  const head = `Restaurer ${s.volid} vers ${s.kind} ${s.vmid} ?`;
+  return s.force
+    ? `${head} Le contenu de ${s.replaces?.type ?? s.kind} ${s.vmid} (${s.replaces?.name ?? "?"}) sera remplacé.`
+    : head;
+}
+
+export function confirmRestore(s: RestoreSummary, run: () => void | Promise<void>, onDismiss?: () => void): void {
+  Renderer.Component.ConfirmDialog.open({
+    message: restoreConfirmMessage(s),
+    labelOk: "Restaurer",
+    ok: run,
+    cancel: onDismiss,
+  });
+}
+
+/** The question asked before deleting a scheduled backup job. */
+export function jobDeleteMessage(id: string, schedule: string): string {
+  return `Supprimer le job de sauvegarde ${id} (${schedule}) ?`;
+}
+
+export function confirmJobDelete(
+  id: string,
+  schedule: string,
+  run: () => void | Promise<void>,
+  onDismiss?: () => void,
+): void {
+  Renderer.Component.ConfirmDialog.open({
+    message: jobDeleteMessage(id, schedule),
+    labelOk: "Supprimer",
+    ok: run,
+    cancel: onDismiss,
+  });
+}

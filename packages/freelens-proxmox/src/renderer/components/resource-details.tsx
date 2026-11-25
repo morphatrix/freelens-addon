@@ -4,6 +4,7 @@ import { DESTRUCTIVE_ACTIONS } from "../../common/types";
 import { availableActions } from "../../common/validate";
 import { actionLabel, errorMessage, formatBytes, formatPercent, formatUptime, stateColor, stateLabel } from "../format";
 import { BackupNowButton } from "./backup-now-dialog";
+import { BackupsSection } from "./backups-section";
 import { confirmAction } from "./confirm";
 import { SnapshotsSection } from "./snapshots-section";
 
@@ -17,7 +18,9 @@ export interface ResourceDetailsProps {
   ipc: IpcLike;
   /** Selected host, for the snapshot and backup calls. */
   hostId: string | undefined;
-  /** Tasks of the host: finished ones refresh the snapshot list. */
+  /** Resources of the host, for the restore dialog. */
+  resources: PveResource[];
+  /** Tasks of the host: finished ones refresh the snapshot and backup lists. */
   tasks: PveTask[];
   /** Runs the action and resolves to the UPID of the task it started. */
   onAction: (r: PveResource, act: GuestAction) => Promise<string>;
@@ -31,6 +34,7 @@ export function ResourceDetails({
   resource,
   ipc,
   hostId,
+  resources,
   tasks,
   onAction,
   onTask,
@@ -118,6 +122,17 @@ export function ResourceDetails({
               ipc={ipc}
               hostId={hostId}
               resource={r}
+              tasks={tasks}
+              onTask={onTask}
+            />
+          )}
+          {hostId !== undefined && (guest || (r.type === "storage" && r.content?.split(",").includes("backup"))) && (
+            <BackupsSection
+              key={`${hostId}/${r.id}`}
+              ipc={ipc}
+              hostId={hostId}
+              resource={r}
+              resources={resources}
               tasks={tasks}
               onTask={onTask}
             />

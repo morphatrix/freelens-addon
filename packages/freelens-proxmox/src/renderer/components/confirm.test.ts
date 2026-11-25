@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@freelensapp/extensions", () => ({ Renderer: { Component: { ConfirmDialog: { open: vi.fn() } } } }));
 
-import { snapshotConfirmMessage } from "./confirm";
+import { backupDeleteMessage, jobDeleteMessage, restoreConfirmMessage, snapshotConfirmMessage } from "./confirm";
 
 import type { PveResource } from "../../common/types";
 
@@ -19,5 +19,33 @@ describe("snapshotConfirmMessage", () => {
     expect(snapshotConfirmMessage(vm, "delete", "avant-maj")).toBe(
       "Supprimer le snapshot avant-maj de qemu 101 (web) ?",
     );
+  });
+});
+
+const volid = "local:backup/vzdump-qemu-101-2026_11_24-01_00_00.vma.zst";
+
+describe("backupDeleteMessage", () => {
+  it("names the archive", () => {
+    expect(backupDeleteMessage(volid)).toBe(`Supprimer la sauvegarde ${volid} ? Cette opération est irréversible.`);
+  });
+});
+
+describe("restoreConfirmMessage", () => {
+  it("summarizes a restore to a free vmid", () => {
+    expect(restoreConfirmMessage({ volid, kind: "qemu", vmid: 200, force: false })).toBe(
+      `Restaurer ${volid} vers qemu 200 ?`,
+    );
+  });
+
+  it("warns that an existing guest is replaced", () => {
+    expect(
+      restoreConfirmMessage({ volid, kind: "qemu", vmid: 101, replaces: { type: "qemu", name: "web" }, force: true }),
+    ).toBe(`Restaurer ${volid} vers qemu 101 ? Le contenu de qemu 101 (web) sera remplacé.`);
+  });
+});
+
+describe("jobDeleteMessage", () => {
+  it("names the job and its schedule", () => {
+    expect(jobDeleteMessage("backup-abc", "sun 01:00")).toBe("Supprimer le job de sauvegarde backup-abc (sun 01:00) ?");
   });
 });

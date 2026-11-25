@@ -5,6 +5,7 @@ import { PROXMOX_ICON } from "../../common/catalog";
 import { ConsolePanel } from "../components/console-panel";
 import { HostForm } from "../components/host-form";
 import { HostList } from "../components/host-list";
+import { JobsPanel } from "../components/jobs-panel";
 import { ResourceDetails } from "../components/resource-details";
 import { ResourceTable } from "../components/resource-table";
 import { TasksPanel } from "../components/tasks-panel";
@@ -42,6 +43,7 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
   const [task, setTask] = useState<TaskTarget | null>(null);
   const [tabs, setTabs] = useState<ConsoleTab[]>([]);
   const [activeTab, setActiveTab] = useState<string | null>(null);
+  const [jobsOpen, setJobsOpen] = useState(false);
 
   useEffect(() => {
     const dispose = store.attach(ipc);
@@ -53,6 +55,8 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
 
   // A task log opened on a host does not follow the selection to another one.
   useEffect(() => setTask(null), [store.selectedHostId]);
+  // Same for the scheduled jobs panel.
+  useEffect(() => setJobsOpen(false), [store.selectedHostId]);
 
   // Keys of tabs whose session ended on its own: opening them again starts a new session.
   const endedRef = useRef(new Set<string>());
@@ -176,6 +180,7 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
             {TYPE_FILTERS.map(([t, label]) => (
               <Button key={t} primary={store.typeFilter === t} label={label} onClick={() => store.setTypeFilter(t)} />
             ))}
+            <Button label="Sauvegardes planifiées" disabled={!host} onClick={() => setJobsOpen(true)} />
             <SearchInput value={store.filter} onChange={(v) => store.setFilter(v)} placeholder="Filtrer" />
             <Icon
               material="refresh"
@@ -214,12 +219,20 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
         resource={store.selectedResource}
         ipc={ipc}
         hostId={host?.id}
+        resources={store.resources}
         tasks={store.tasks}
         onAction={(r, act) => store.guestAction(r, act)}
         onTask={(upid, node) => host && setTask({ hostId: host.id, node, upid })}
         onShell={openShell}
         onConsole={openConsole}
         onClose={() => store.selectResource(null)}
+      />
+      <JobsPanel
+        ipc={ipc}
+        hostId={host?.id}
+        open={jobsOpen}
+        resources={store.resources}
+        onClose={() => setJobsOpen(false)}
       />
       {hostFormDialog}
     </div>
