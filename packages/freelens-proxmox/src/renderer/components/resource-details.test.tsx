@@ -37,7 +37,10 @@ const vm: PveResource = { id: "qemu/101", type: "qemu", node: "pve", name: "web"
 
 describe("ResourceDetails", () => {
   it("renders one Snapshots and one Sauvegardes section, also after updates", () => {
-    const ipc = { invoke: vi.fn(async () => []), listen: vi.fn(() => () => undefined) };
+    const ipc = {
+      invoke: vi.fn(async (ch: string) => (ch === "guest:config" ? { digest: "a".repeat(40), entries: [] } : [])),
+      listen: vi.fn(() => () => undefined),
+    };
     const props = {
       ipc,
       hostId: "h1",
@@ -53,5 +56,51 @@ describe("ResourceDetails", () => {
     for (let i = 0; i < 4; i++) view.rerender(<ResourceDetails resource={{ ...vm, cpu: i }} {...props} />);
     expect(screen.getAllByText("Snapshots")).toHaveLength(1);
     expect(screen.getAllByText("Sauvegardes")).toHaveLength(1);
+  });
+
+  const props = (ipc: unknown) => ({
+    ipc: ipc as never,
+    hostId: "h1",
+    resources: [vm],
+    tasks: [],
+    onAction: async () => "",
+    onTask: () => undefined,
+    onShell: () => undefined,
+    onConsole: () => undefined,
+    onClose: () => undefined,
+  });
+  const config = {
+    digest: "a".repeat(40),
+    entries: [
+      { key: "cores", value: "2", pending: "4", delete: false },
+      { key: "memory", value: "2048", delete: false },
+    ],
+  };
+  const ipcWith = () => ({
+    invoke: vi.fn(async (ch: string) => (ch === "guest:config" ? config : ch === "node:caps" ? null : [])),
+    listen: vi.fn(() => () => undefined),
+  });
+
+  it("renders one Matériel and one Options section, also after updates", async () => {
+    const p = props(ipcWith());
+    const view = render(<ResourceDetails resource={vm} {...p} />);
+    for (let i = 0; i < 4; i++) view.rerender(<ResourceDetails resource={{ ...vm, cpu: i }} {...p} />);
+    expect(await screen.findAllByText("Matériel")).toHaveLength(1);
+    expect(screen.getAllByText("Options")).toHaveLength(1);
+    expect(screen.getAllByText(/redémarrage requis/).length).toBeGreaterThan(0);
+  });
+
+  it("shows no edit button for a template", async () => {
+    render(<ResourceDetails resource={{ ...vm, status: "stopped", template: true }} {...props(ipcWith())} />);
+    expect(await screen.findByText("Matériel")).toBeTruthy();
+    expect(screen.queryAllByText("Modifier")).toHaveLength(0);
+    expect(screen.queryByText("Ajouter un disque")).toBeNull();
+  });
+
+  it("offers edit buttons for a VM", async () => {
+    render(<ResourceDetails resource={vm} {...props(ipcWith())} />);
+    await screen.findByText("Matériel");
+    expect(screen.getAllByText("Modifier").length).toBeGreaterThan(0);
+    expect(screen.getByText("Ajouter un disque")).toBeTruthy();
   });
 });

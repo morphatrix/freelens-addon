@@ -25,3 +25,28 @@ export function relatedTaskKey(tasks: PveTask[], vmid: number | undefined, types
     .sort()
     .join(",");
 }
+
+/** Tasks that change the configuration of a guest or apply its pending changes. */
+export const CONFIG_TASK_TYPES = [
+  "qmconfig",
+  "resize",
+  "qmstart",
+  "qmstop",
+  "qmshutdown",
+  "qmreboot",
+  "qmreset",
+  "qmsuspend",
+  "qmresume",
+  "vzstart",
+  "vzstop",
+  "vzshutdown",
+  "vzreboot",
+  "qmmove",
+  "qmclone",
+  "qmtemplate",
+  "vztemplate",
+  "qmrollback",
+  "vzrollback",
+  "qmrestore",
+  "vzrestore",
+] as const;

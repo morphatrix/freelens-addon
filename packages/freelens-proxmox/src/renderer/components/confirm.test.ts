@@ -2,7 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@freelensapp/extensions", () => ({ Renderer: { Component: { ConfirmDialog: { open: vi.fn() } } } }));
 
-import { backupDeleteMessage, jobDeleteMessage, restoreConfirmMessage, snapshotConfirmMessage } from "./confirm";
+import {
+  backupDeleteMessage,
+  deleteUnusedMessage,
+  detachMessage,
+  jobDeleteMessage,
+  restoreConfirmMessage,
+  snapshotConfirmMessage,
+} from "./confirm";
 
 import type { PveResource } from "../../common/types";
 
@@ -47,5 +54,16 @@ describe("restoreConfirmMessage", () => {
 describe("jobDeleteMessage", () => {
   it("names the job and its schedule", () => {
     expect(jobDeleteMessage("backup-abc", "sun 01:00")).toBe("Supprimer le job de sauvegarde backup-abc (sun 01:00) ?");
+  });
+});
+
+describe("disk confirmations", () => {
+  it("says that a detached volume is kept", () => {
+    expect(detachMessage(vm, "scsi1")).toBe(
+      "Détacher scsi1 de qemu 101 (web) ? Le volume reste conservé comme disque non utilisé.",
+    );
+  });
+  it("says that a deleted unused volume is destroyed", () => {
+    expect(deleteUnusedMessage(vm, "unused0", "local-lvm:vm-101-disk-1")).toContain("Volume détruit");
   });
 });

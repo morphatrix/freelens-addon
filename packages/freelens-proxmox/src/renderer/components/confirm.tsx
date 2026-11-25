@@ -106,3 +106,42 @@ export function confirmJobDelete(
     cancel: onDismiss,
   });
 }
+
+/** The question asked before detaching a disk: the volume stays, as an unused disk. */
+export function detachMessage(r: PveResource, key: string): string {
+  return `Détacher ${key} de ${guestLabel(r)} ? Le volume reste conservé comme disque non utilisé.`;
+}
+
+export function confirmDetach(
+  r: PveResource,
+  key: string,
+  run: () => void | Promise<void>,
+  onDismiss?: () => void,
+): void {
+  Renderer.Component.ConfirmDialog.open({
+    message: detachMessage(r, key),
+    labelOk: "Détacher",
+    ok: run,
+    cancel: onDismiss,
+  });
+}
+
+/** The question asked before deleting an unused disk: the volume is destroyed. */
+export function deleteUnusedMessage(r: PveResource, key: string, volume: string): string {
+  return `Supprimer ${key} (${volume}) de ${guestLabel(r)} ? Volume détruit : cette opération est irréversible.`;
+}
+
+export function confirmDeleteUnused(
+  r: PveResource,
+  key: string,
+  volume: string,
+  run: () => void | Promise<void>,
+  onDismiss?: () => void,
+): void {
+  Renderer.Component.ConfirmDialog.open({
+    message: deleteUnusedMessage(r, key, volume),
+    labelOk: "Supprimer",
+    ok: run,
+    cancel: onDismiss,
+  });
+}

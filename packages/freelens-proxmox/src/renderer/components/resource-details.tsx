@@ -5,13 +5,16 @@ import { availableActions } from "../../common/validate";
 import { actionLabel, errorMessage, formatBytes, formatPercent, formatUptime, stateColor, stateLabel } from "../format";
 import { BackupNowButton } from "./backup-now-dialog";
 import { BackupsSection } from "./backups-section";
+import { type EditCtx, useGuestConfig } from "./config-dialogs";
 import { confirmAction } from "./confirm";
+import { HardwareSection } from "./hardware-section";
+import { OptionsSection } from "./options-section";
 import { SnapshotsSection } from "./snapshots-section";
 
 import type { GuestAction, PveResource, PveTask } from "../../common/types";
 import type { IpcLike } from "../store";
 
-const { Button, Drawer, DrawerItem, Notifications } = Renderer.Component;
+const { Button, Drawer, DrawerItem, Notifications, Spinner } = Renderer.Component;
 
 export interface ResourceDetailsProps {
   resource: PveResource | undefined;
@@ -28,6 +31,35 @@ export interface ResourceDetailsProps {
   onShell: (r: PveResource) => void;
   onConsole: (r: PveResource) => void;
   onClose: () => void;
+}
+
+interface GuestConfigSectionsProps {
+  ipc: IpcLike;
+  hostId: string;
+  resource: PveResource;
+  tasks: PveTask[];
+  onTask: (upid: string, node: string) => void;
+}
+
+/** Hardware and options share one configuration load; a template is read-only. */
+function GuestConfigSections({ ipc, hostId, resource: r, tasks, onTask }: GuestConfigSectionsProps) {
+  const { load, caps, reload } = useGuestConfig(ipc, hostId, r, tasks);
+  if (load.status === "loading")
+    return (
+      <div style={{ marginTop: 16 }}>
+        <Spinner /> Chargement de la configuration...
+      </div>
+    );
+  if (load.status === "error")
+    return <div style={{ marginTop: 16, color: "var(--colorError)" }}>Configuration indisponible : {load.message}</div>;
+  const ctx: EditCtx = { ipc, hostId, resource: r, config: load.config, caps, onTask, reload };
+  const readOnly = r.template === true;
+  return (
+    <>
+      <HardwareSection key={`hardware:${hostId}/${r.id}`} ctx={ctx} readOnly={readOnly} />
+      <OptionsSection key={`options:${hostId}/${r.id}`} ctx={ctx} readOnly={readOnly} />
+    </>
+  );
 }
 
 export function ResourceDetails({
@@ -70,7 +102,8 @@ export function ResourceDetails({
 
   const r = resource;
   // Templates get neither snapshots nor backup.
-  const guest = r !== undefined && (r.type === "qemu" || r.type === "lxc") && !r.template && r.vmid !== undefined;
+  const anyGuest = r !== undefined && (r.type === "qemu" || r.type === "lxc") && r.vmid !== undefined;
+  const guest = anyGuest && !r.template;
   return (
     <Drawer open={r !== undefined} title={r?.name ?? ""} onClose={onClose} size="520px">
       {r && (
@@ -125,6 +158,16 @@ export function ResourceDetails({
           {guest && hostId !== undefined && (
             <SnapshotsSection
               key={`snapshots:${hostId}/${r.id}`}
+              ipc={ipc}
+              hostId={hostId}
+              resource={r}
+              tasks={tasks}
+              onTask={onTask}
+            />
+          )}
+          {anyGuest && hostId !== undefined && (
+            <GuestConfigSections
+              key={`config:${hostId}/${r.id}`}
               ipc={ipc}
               hostId={hostId}
               resource={r}
