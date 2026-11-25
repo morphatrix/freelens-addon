@@ -22,7 +22,10 @@ export interface BackupsSectionProps {
   onTask: (upid: string, node: string) => void;
 }
 
-type Load = { status: "loading" } | { status: "error"; message: string } | { status: "ok"; list: BackupEntry[] };
+type Load =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "ok"; list: BackupEntry[]; failed: string[] };
 
 const cell = { padding: "4px 8px", textAlign: "left", verticalAlign: "top" } as const;
 const errorStyle = { color: "var(--colorError)" } as const;
@@ -36,16 +39,25 @@ async function fetchBackups(
   type: PveResource["type"],
   vmid: number | undefined,
   storage: string,
-): Promise<BackupEntry[]> {
-  if (type === "storage") return await ipc.invoke(IPC.backupList, hostId, node, storage);
+): Promise<{ list: BackupEntry[]; failed: string[] }> {
+  if (type === "storage") return { list: await ipc.invoke(IPC.backupList, hostId, node, storage), failed: [] };
   const storages: BackupStorage[] = await ipc.invoke(IPC.backupStorages, hostId, node);
-  const lists: BackupEntry[][] = await Promise.all(
-    storages.map((s) => ipc.invoke(IPC.backupList, hostId, node, s.storage)),
+  // One unavailable storage must not hide the archives of the others.
+  const settled = await Promise.allSettled(
+    storages.map((s) => ipc.invoke(IPC.backupList, hostId, node, s.storage) as Promise<BackupEntry[]>),
   );
-  return lists
-    .flat()
-    .filter((b) => b.vmid === vmid && (b.kind === undefined || b.kind === type))
-    .sort((a, b) => (b.ctime ?? 0) - (a.ctime ?? 0));
+  const failed: string[] = [];
+  const list: BackupEntry[] = [];
+  settled.forEach((res, i) => {
+    if (res.status === "fulfilled") list.push(...res.value);
+    else failed.push(`${storages[i]?.storage ?? "?"} (${errorMessage(res.reason)})`);
+  });
+  return {
+    list: list
+      .filter((b) => b.vmid === vmid && (b.kind === undefined || b.kind === type))
+      .sort((a, b) => (b.ctime ?? 0) - (a.ctime ?? 0)),
+    failed,
+  };
 }
 
 export function BackupsSection({ ipc, hostId, resource: r, resources, tasks, onTask }: BackupsSectionProps) {
@@ -65,7 +77,7 @@ export function BackupsSection({ ipc, hostId, resource: r, resources, tasks, onT
     let current = true;
     setLoad((cur) => (cur.status === "ok" ? cur : { status: "loading" }));
     fetchBackups(ipc, hostId, node, type, vmid, storage)
-      .then((list) => current && setLoad({ status: "ok", list }))
+      .then((res) => current && setLoad({ status: "ok", ...res }))
       .catch((e: unknown) => current && setLoad({ status: "error", message: errorMessage(e) }));
     return () => {
       current = false;
@@ -151,6 +163,9 @@ export function BackupsSection({ ipc, hostId, resource: r, resources, tasks, onT
             </tbody>
           </table>
         ))}
+      {load.status === "ok" && load.failed.length > 0 && (
+        <div style={errorStyle}>Stockages indisponibles : {load.failed.join(", ")}</div>
+      )}
       {opError !== null && <div style={errorStyle}>{opError}</div>}
     </div>
   );

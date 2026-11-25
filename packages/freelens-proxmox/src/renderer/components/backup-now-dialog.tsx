@@ -19,7 +19,7 @@ export interface BackupNowDialogProps {
   onTask: (upid: string, node: string) => void;
 }
 
-const MODES: { value: BackupMode; label: string }[] = [
+export const MODES: { value: BackupMode; label: string }[] = [
   { value: "snapshot", label: "Snapshot" },
   { value: "suspend", label: "Suspension" },
   { value: "stop", label: "Arrêt" },

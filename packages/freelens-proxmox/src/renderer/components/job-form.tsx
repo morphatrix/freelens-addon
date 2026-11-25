@@ -31,7 +31,7 @@ const COMPRESSIONS: { value: BackupCompress; label: string }[] = [
   { value: "gzip", label: "gzip" },
   { value: "0", label: "Aucune" },
 ];
-const RETENTION_LABELS: Record<(typeof RETENTION_KEYS)[number], string> = {
+export const RETENTION_LABELS: Record<(typeof RETENTION_KEYS)[number], string> = {
   "keep-last": "Dernières",
   "keep-hourly": "Par heure",
   "keep-daily": "Par jour",

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { IPC } from "../../common/types";
 import { isVmid } from "../../common/validate";
 import { errorMessage } from "../format";
-import { restoreCheck } from "../restore";
+import { restoreCheck, restoreConflict } from "../restore";
 import { confirmRestore } from "./confirm";
 
 import type { BackupEntry, PveResource, RestoreOptions } from "../../common/types";
@@ -76,9 +76,11 @@ export function RestoreDialog({
 
   const target = /^\d+$/.test(vmidText.trim()) ? Number(vmidText.trim()) : Number.NaN;
   const vmidOk = isVmid(target);
-  const check = vmidOk ? restoreCheck({ target, existing, typed }) : { force: false, ok: false };
+  const conflict = vmidOk && kind !== undefined ? restoreConflict({ target, kind, node, guests }) : null;
+  // A conflicting target is never restored onto, so force is never computed for it.
+  const check = vmidOk && conflict === null ? restoreCheck({ target, existing, typed }) : { force: false, ok: false };
   const replaced = vmidOk && check.force ? guests.find((r) => r.vmid === target) : undefined;
-  const canRun = kind !== undefined && vmidOk && check.ok && !running;
+  const canRun = kind !== undefined && vmidOk && conflict === null && check.ok && !running;
 
   const submit = () => {
     if (!canRun || kind === undefined) return;
@@ -150,8 +152,18 @@ export function RestoreDialog({
                 />
               </Field>
               <Checkbox label="Démarrer après restauration" value={start} onChange={setStart} />
+              {conflict !== null && (
+                <div style={{ color: "var(--colorError)" }}>
+                  Le vmid {target} est un {conflict.type} sur {conflict.node} : choisissez un autre numéro.
+                </div>
+              )}
               {check.force && (
                 <>
+                  {replaced?.status === "running" && (
+                    <div style={{ color: "var(--colorWarning)" }}>
+                      {replaced.name} est en cours d'exécution : Proxmox exige de l'arrêter avant la restauration.
+                    </div>
+                  )}
                   <div style={{ color: "var(--colorWarning)" }}>
                     Le contenu de {replaced?.type ?? kind} {target} ({replaced?.name ?? "?"}) sera remplacé.
                   </div>

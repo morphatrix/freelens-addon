@@ -3,8 +3,9 @@ import { useEffect, useState } from "react";
 import { IPC } from "../../common/types";
 import { RETENTION_KEYS } from "../../common/validate";
 import { errorMessage } from "../format";
+import { MODES } from "./backup-now-dialog";
 import { confirmJobDelete } from "./confirm";
-import { JobForm } from "./job-form";
+import { JobForm, RETENTION_LABELS } from "./job-form";
 
 import type { BackupJob, PveResource, Retention } from "../../common/types";
 import type { IpcLike } from "../store";
@@ -31,7 +32,7 @@ const isPoolJob = (j: BackupJob) => !j.all && j.vmids.length === 0;
 const selectionLabel = (j: BackupJob) => (j.all ? "Toutes" : j.vmids.length > 0 ? j.vmids.join(", ") : "Autre (pool)");
 
 function retentionLabel(r: Retention): string {
-  const parts = RETENTION_KEYS.filter((k) => r[k] !== undefined).map((k) => `${k}=${r[k]}`);
+  const parts = RETENTION_KEYS.filter((k) => r[k] !== undefined).map((k) => `${RETENTION_LABELS[k]} : ${r[k]}`);
   return parts.length > 0 ? parts.join(", ") : "-";
 }
 
@@ -115,7 +116,7 @@ function JobsContent({ ipc, hostId, resources }: { ipc: IpcLike; hostId: string;
                   <td style={cell}>{j.schedule}</td>
                   <td style={cell}>{j.storage}</td>
                   <td style={{ ...cell, wordBreak: "break-word" }}>{selectionLabel(j)}</td>
-                  <td style={cell}>{j.mode}</td>
+                  <td style={cell}>{MODES.find((m) => m.value === j.mode)?.label ?? j.mode}</td>
                   <td style={{ ...cell, wordBreak: "break-word" }}>{retentionLabel(j.retention)}</td>
                   <td style={cell}>{formatTime(j.nextRun)}</td>
                   <td style={{ ...cell, whiteSpace: "nowrap" }}>
