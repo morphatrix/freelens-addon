@@ -122,3 +122,6 @@ export function destroyBlocker(r: PveResource, protection: boolean): string | nu
   if (protection) return "Protection activée.";
   return null;
 }
+
+/** A linked clone exists only from a template: any other guest is cloned in full. */
+export const cloneFullForced = (r: PveResource): boolean => r.template !== true;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   cloneDraftErrors,
+  cloneFullForced,
   ctDraftErrors,
   defaultCtDraft,
   defaultVmDraft,
@@ -130,5 +131,13 @@ describe("destroyBlocker", () => {
   });
   it("allows a stopped unprotected guest", () => {
     expect(destroyBlocker(guest(), false)).toBeNull();
+  });
+});
+
+describe("cloneFullForced", () => {
+  it("forces a full clone unless the guest is a template", () => {
+    expect(cloneFullForced(guest())).toBe(true);
+    expect(cloneFullForced(guest({ template: false }))).toBe(true);
+    expect(cloneFullForced(guest({ template: true }))).toBe(false);
   });
 });

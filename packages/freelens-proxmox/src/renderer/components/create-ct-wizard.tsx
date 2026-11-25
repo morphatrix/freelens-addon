@@ -81,7 +81,7 @@ function CtForm({ ipc, hostId, node, caps, vmid, onClose, onTask }: CtFormProps)
     nesting: base.nesting,
     start: base.start,
   });
-  // The root password lives here only: cleared after submit, gone with the component on close.
+  // The root password lives here only: kept across a failed submit so that a retry sends the same one; cleared on success, gone with the component on close.
   const [password, setPassword] = useState("");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -93,11 +93,11 @@ function CtForm({ ipc, hostId, node, caps, vmid, onClose, onTask }: CtFormProps)
   const submit = async () => {
     if (errors.length > 0 || running) return;
     const draft = toDraft(f, password);
-    setPassword("");
     setRunning(true);
     setError(null);
     try {
       const upid: string = await ipc.invoke(IPC.ctCreate, hostId, node, draft);
+      setPassword("");
       onTask(upid, node);
       onClose();
     } catch (e) {
@@ -203,6 +203,11 @@ function CtForm({ ipc, hostId, node, caps, vmid, onClose, onTask }: CtFormProps)
               <Checkbox label="Non privilégié" value={f.unprivileged} onChange={(v) => set("unprivileged", v)} />
               <Checkbox label="Nesting" value={f.nesting} onChange={(v) => set("nesting", v)} />
               <Checkbox label="Démarrer après création" value={f.start} onChange={(v) => set("start", v)} />
+              {password === "" && f.sshKeys.trim() === "" && (
+                <div style={{ color: "var(--colorWarning)" }}>
+                  Aucun mot de passe ni clé SSH : connexion root impossible sauf par la console
+                </div>
+              )}
               <Errors list={errors} />
               {error !== null && <div style={{ color: "var(--colorError)" }}>{error}</div>}
             </div>

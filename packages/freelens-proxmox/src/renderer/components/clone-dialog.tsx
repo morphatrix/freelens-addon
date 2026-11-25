@@ -2,7 +2,7 @@ import { Renderer } from "@freelensapp/extensions";
 import { useEffect, useState } from "react";
 import { IPC } from "../../common/types";
 import { errorMessage } from "../format";
-import { cloneDraftErrors, parseIntField } from "../guest-forms";
+import { cloneDraftErrors, cloneFullForced, parseIntField } from "../guest-forms";
 import { confirmMigrate, destroyTyped } from "./confirm";
 import { column, Errors, Field, stringOptions } from "./guest-fields";
 
@@ -30,7 +30,7 @@ export function CloneDialog({ ipc, hostId, resource: r, caps, onClose, onTask }:
   const [newid, setNewid] = useState("");
   const [name, setName] = useState(`${r.name}-clone`);
   // A linked clone exists only from a template.
-  const [full, setFull] = useState(r.template !== true);
+  const [full, setFull] = useState(cloneFullForced(r));
   const [storage, setStorage] = useState(SAME);
   const [target, setTarget] = useState(SAME);
   const [running, setRunning] = useState(false);
@@ -47,13 +47,14 @@ export function CloneDialog({ ipc, hostId, resource: r, caps, onClose, onTask }:
     };
   }, [ipc, hostId]);
 
+  const forced = cloneFullForced(r);
   const content = r.type === "lxc" ? "rootdir" : "images";
   const storages = (caps?.storages ?? []).filter((s) => s.content.includes(content)).map((s) => s.storage);
   const nodes = (caps?.clusterNodes ?? []).filter((n) => n !== r.node);
   const draft: CloneDraft = {
     newid: parseIntField(newid),
     name,
-    full,
+    full: forced || full,
     ...(full && storage !== SAME ? { storage } : {}),
     ...(target !== SAME ? { target } : {}),
   };
@@ -96,13 +97,10 @@ export function CloneDialog({ ipc, hostId, resource: r, caps, onClose, onTask }:
               <Field label={r.type === "lxc" ? "Nom d’hôte" : "Nom"}>
                 <Input value={name} onChange={setName} />
               </Field>
-              <Checkbox label="Clone complet" value={full} onChange={setFull} />
-              {r.template !== true && (
-                <div style={{ color: "var(--textColorSecondary)" }}>
-                  Le clone lié n’est possible que depuis un modèle.
-                </div>
+              <Checkbox label="Clone complet" value={full} disabled={forced} onChange={setFull} />
+              {forced && (
+                <div style={{ color: "var(--textColorSecondary)" }}>Clone lié possible seulement depuis un modèle</div>
               )}
-              {r.template === true && <Checkbox label="Clone lié" value={!full} onChange={(v) => setFull(!v)} />}
               {full && storages.length > 0 && (
                 <Field label="Stockage cible">
                   <Select
