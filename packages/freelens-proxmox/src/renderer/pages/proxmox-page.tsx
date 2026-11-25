@@ -174,16 +174,38 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
     <div style={root}>
       <HostList store={store} onAdd={() => openHostForm()} onEdit={(h) => openHostForm(h)} />
       <div style={{ flex: 1, minWidth: 0, height: "100%", display: "flex", flexDirection: "column" }}>
-        <div style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "var(--padding) calc(var(--padding) * 2)" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 16 }}>
-            <h2 style={{ margin: 0, flex: 1 }}>{host?.name ?? ""}</h2>
+        <div
+          style={{
+            flex: 1,
+            minHeight: 0,
+            overflowX: "hidden",
+            overflowY: "auto",
+            padding: "var(--padding) calc(var(--padding) * 2)",
+          }}
+        >
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12, marginBottom: 16 }}>
+            <h2
+              style={{
+                margin: 0,
+                flex: "1 1 160px",
+                minWidth: 0,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {host?.name ?? ""}
+            </h2>
             {TYPE_FILTERS.map(([t, label]) => (
               <Button key={t} primary={store.typeFilter === t} label={label} onClick={() => store.setTypeFilter(t)} />
             ))}
             <Button label="Sauvegardes planifiées" disabled={!host} onClick={() => setJobsOpen(true)} />
-            <SearchInput value={store.filter} onChange={(v) => store.setFilter(v)} placeholder="Filtrer" />
+            <div style={{ flex: "0 1 220px", minWidth: 120 }}>
+              <SearchInput value={store.filter} onChange={(v) => store.setFilter(v)} placeholder="Filtrer" />
+            </div>
             <Icon
               material="refresh"
+              style={{ flexShrink: 0 }}
               interactive
               tooltip="Rafraîchir"
               onClick={() => store.refresh().catch((e: unknown) => Notifications.error(errorMessage(e)))}
@@ -197,11 +219,13 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
           )}
           {host && store.resources.length === 0 && state?.status !== "down" && <Spinner center />}
           {host && store.resources.length > 0 && (
-            <ResourceTable
-              resources={store.visibleResources}
-              selectedId={store.selectedResourceId}
-              onOpen={(r) => store.selectResource(r.id)}
-            />
+            <div style={{ minWidth: 0, overflowX: "auto" }}>
+              <ResourceTable
+                resources={store.visibleResources}
+                selectedId={store.selectedResourceId}
+                onOpen={(r) => store.selectResource(r.id)}
+              />
+            </div>
           )}
         </div>
         {host && <TasksPanel ipc={ipc} hostId={host.id} tasks={store.tasks} active={task} onOpen={setTask} />}
