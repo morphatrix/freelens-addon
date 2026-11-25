@@ -45,7 +45,6 @@ describe("relatedTaskKey", () => {
       undefined,
       BACKUP_TASK_TYPES,
     );
-    expect(k).toContain("a");
-    expect(k).toContain("b");
+    expect(k).toBe("a,b");
   });
 });

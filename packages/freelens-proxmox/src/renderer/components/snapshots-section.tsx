@@ -55,6 +55,10 @@ export function SnapshotsSection({ ipc, hostId, resource: r, tasks, onTask }: Sn
   }, [ipc, hostId, node, type, vmid, key]);
 
   const ramAllowed = type === "qemu" && r.status === "running";
+  // A checked box must not come back after a restart: RAM is only offered for a running VM.
+  useEffect(() => {
+    if (!ramAllowed) setVmstate(false);
+  }, [ramAllowed]);
   const nameOk = isSnapshotName(name);
   const descOk = isNoteText(description);
 
