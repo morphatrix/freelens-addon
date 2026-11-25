@@ -45,6 +45,15 @@ const TASK_TYPES: Record<string, string> = {
   vzsuspend: "Suspension CT",
   vzresume: "Reprise CT",
   vzdump: "Sauvegarde",
+  qmsnapshot: "Snapshot",
+  vzsnapshot: "Snapshot",
+  qmrollback: "Retour au snapshot",
+  vzrollback: "Retour au snapshot",
+  qmdelsnapshot: "Suppression de snapshot",
+  vzdelsnapshot: "Suppression de snapshot",
+  qmrestore: "Restauration",
+  vzrestore: "Restauration",
+  imgdel: "Suppression de sauvegarde",
   aptupdate: "Mise à jour APT",
 };
 

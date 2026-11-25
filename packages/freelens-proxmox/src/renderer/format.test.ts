@@ -58,6 +58,22 @@ describe("format", () => {
     }
   });
 
+  it("formatTaskType labels snapshot and backup types", () => {
+    const expected: Record<string, string> = {
+      qmsnapshot: "Snapshot",
+      vzsnapshot: "Snapshot",
+      qmrollback: "Retour au snapshot",
+      vzrollback: "Retour au snapshot",
+      qmdelsnapshot: "Suppression de snapshot",
+      vzdelsnapshot: "Suppression de snapshot",
+      vzdump: "Sauvegarde",
+      qmrestore: "Restauration",
+      vzrestore: "Restauration",
+      imgdel: "Suppression de sauvegarde",
+    };
+    for (const [t, label] of Object.entries(expected)) expect(formatTaskType(t)).toBe(label);
+  });
+
   it("stateLabel", () => {
     expect(stateLabel("running")).toBe("En marche");
     expect(stateLabel("stopped")).toBe("Arrêtée");

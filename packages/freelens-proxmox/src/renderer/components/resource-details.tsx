@@ -3,14 +3,22 @@ import { useState } from "react";
 import { DESTRUCTIVE_ACTIONS } from "../../common/types";
 import { availableActions } from "../../common/validate";
 import { actionLabel, errorMessage, formatBytes, formatPercent, formatUptime, stateColor, stateLabel } from "../format";
+import { BackupNowButton } from "./backup-now-dialog";
 import { confirmAction } from "./confirm";
+import { SnapshotsSection } from "./snapshots-section";
 
-import type { GuestAction, PveResource } from "../../common/types";
+import type { GuestAction, PveResource, PveTask } from "../../common/types";
+import type { IpcLike } from "../store";
 
 const { Button, Drawer, DrawerItem, Notifications } = Renderer.Component;
 
 export interface ResourceDetailsProps {
   resource: PveResource | undefined;
+  ipc: IpcLike;
+  /** Selected host, for the snapshot and backup calls. */
+  hostId: string | undefined;
+  /** Tasks of the host: finished ones refresh the snapshot list. */
+  tasks: PveTask[];
   /** Runs the action and resolves to the UPID of the task it started. */
   onAction: (r: PveResource, act: GuestAction) => Promise<string>;
   onTask: (upid: string, node: string) => void;
@@ -19,7 +27,17 @@ export interface ResourceDetailsProps {
   onClose: () => void;
 }
 
-export function ResourceDetails({ resource, onAction, onTask, onShell, onConsole, onClose }: ResourceDetailsProps) {
+export function ResourceDetails({
+  resource,
+  ipc,
+  hostId,
+  tasks,
+  onAction,
+  onTask,
+  onShell,
+  onConsole,
+  onClose,
+}: ResourceDetailsProps) {
   const [busy, setBusy] = useState(false);
 
   const run = async (r: PveResource, act: GuestAction) => {
@@ -47,6 +65,8 @@ export function ResourceDetails({ resource, onAction, onTask, onShell, onConsole
   };
 
   const r = resource;
+  // Templates get neither snapshots nor backup.
+  const guest = r !== undefined && (r.type === "qemu" || r.type === "lxc") && !r.template && r.vmid !== undefined;
   return (
     <Drawer open={r !== undefined} title={r?.name ?? ""} onClose={onClose} size="520px">
       {r && (
@@ -88,7 +108,20 @@ export function ResourceDetails({ resource, onAction, onTask, onShell, onConsole
             {(r.type === "qemu" || r.type === "lxc") && r.status === "running" && (
               <Button label="Console" disabled={busy} onClick={() => onConsole(r)} />
             )}
+            {guest && hostId !== undefined && (
+              <BackupNowButton key={`${hostId}/${r.id}`} ipc={ipc} hostId={hostId} resource={r} onTask={onTask} />
+            )}
           </div>
+          {guest && hostId !== undefined && (
+            <SnapshotsSection
+              key={`${hostId}/${r.id}`}
+              ipc={ipc}
+              hostId={hostId}
+              resource={r}
+              tasks={tasks}
+              onTask={onTask}
+            />
+          )}
         </div>
       )}
     </Drawer>

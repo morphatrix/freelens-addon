@@ -212,6 +212,9 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
       </div>
       <ResourceDetails
         resource={store.selectedResource}
+        ipc={ipc}
+        hostId={host?.id}
+        tasks={store.tasks}
         onAction={(r, act) => store.guestAction(r, act)}
         onTask={(upid, node) => host && setTask({ hostId: host.id, node, upid })}
         onShell={openShell}
