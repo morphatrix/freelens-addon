@@ -45,6 +45,8 @@ export interface PveTransport {
   openWebSocket(path: string, protocols?: string[]): Promise<WebSocket>;
 }
 
+export const UPLOAD_RESPONSE_TIMEOUT_MS = 600_000;
+
 export interface HttpsTransportOptions {
   address: string;
   port: number;
@@ -54,12 +56,14 @@ export interface HttpsTransportOptions {
   timeoutMs?: number;
   ca?: string[];
   maxBodyBytes?: number;
+  uploadResponseTimeoutMs?: number;
 }
 
 export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport {
   const pin = opts.tlsFingerprint ? normalizeFingerprint(opts.tlsFingerprint) : "";
   const pinInvalid = !!opts.tlsFingerprint && !/^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(pin);
   const timeoutMs = opts.timeoutMs ?? 10000;
+  const uploadResponseTimeout = opts.uploadResponseTimeoutMs ?? UPLOAD_RESPONSE_TIMEOUT_MS;
   const maxBody = opts.maxBodyBytes ?? 32 * 1024 * 1024;
   const servername = serverName(opts.address);
   const authorization = `PVEAPIToken=${opts.tokenId}=${opts.secret}`;
@@ -256,10 +260,13 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
           req?.destroy();
           reject(e instanceof Error ? e : new PveError(String(e)));
         };
-        // Idle timeout: re-armed on every chunk so a long transfer is not cut.
+        // Idle timeout while sending, re-armed on every chunk. Once the body is out, PVE may
+        // work for a long time (copying the file into storage) before answering.
+        let bodySent = false;
         const arm = () => {
           clearTimeout(timer);
-          timer = setTimeout(() => fail(new PveError(`timeout apres ${timeoutMs} ms`)), timeoutMs);
+          const ms = bodySent ? uploadResponseTimeout : timeoutMs;
+          timer = setTimeout(() => fail(new PveError(`timeout apres ${ms} ms`)), ms);
         };
         signal.addEventListener("abort", onAbort, { once: true });
         arm();
@@ -299,6 +306,7 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
               if (status >= 200 && status < 300) {
                 settled = true;
                 cleanup();
+                stream?.destroy();
                 resolve(parsed && typeof parsed === "object" ? parsed.data : undefined);
                 return;
               }
@@ -321,6 +329,8 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
         stream.on("end", () => {
           if (settled) return;
           if (sent !== file.size) return fail(new PveError("fichier modifie pendant l envoi"));
+          bodySent = true;
+          arm();
           req?.end(epilogue);
         });
         stream.pipe(req, { end: false });

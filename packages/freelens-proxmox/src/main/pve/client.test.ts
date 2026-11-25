@@ -525,4 +525,33 @@ describe("requestRaw, gzip and upload", () => {
       ),
     ).rejects.toMatchObject({ message: "bad iso", status: 400 });
   });
+
+  it("upload waits for a slow answer after the body is sent", async () => {
+    const f = mkFile(Buffer.from("abc"));
+    handler = (_req, res) => {
+      setTimeout(() => json(res, 200, { data: "UPID:slow" }), 500);
+    };
+    const r = await createHttpsTransport({ ...base(), timeoutMs: 150, uploadResponseTimeoutMs: 5000 }).upload(
+      "/u",
+      {},
+      { path: f, name: "a", size: 3 },
+      () => {},
+      new AbortController().signal,
+    );
+    expect(r).toBe("UPID:slow");
+  });
+
+  it("upload times out when the answer never comes", async () => {
+    const f = mkFile(Buffer.from("abc"));
+    handler = () => {};
+    await expect(
+      createHttpsTransport({ ...base(), timeoutMs: 150, uploadResponseTimeoutMs: 300 }).upload(
+        "/u",
+        {},
+        { path: f, name: "a", size: 3 },
+        () => {},
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow(/timeout/);
+  });
 });
