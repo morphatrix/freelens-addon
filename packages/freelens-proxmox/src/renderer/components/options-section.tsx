@@ -43,8 +43,8 @@ export function OptionsSection({ ctx, readOnly }: OptionsSectionProps) {
       {OPTIONS(type)
         .filter((o) => type === "qemu" || !o.qemuOnly)
         .map((o) => {
-          const v = effective(ctx.config, o.key);
           const entry = ctx.config.entries.find((e) => e.key === o.key);
+          const v = entry?.value;
           return (
             <Row
               key={`option:${o.key}`}
@@ -59,7 +59,7 @@ export function OptionsSection({ ctx, readOnly }: OptionsSectionProps) {
           );
         })}
       {ctx.config.entries
-        .filter((e) => /^(ci|cicustom|ipconfig\d+|nameserver|searchdomain|sshkeys)/.test(e.key))
+        .filter((e) => /^(ci[a-z]*|ipconfig\d+|nameserver|searchdomain|sshkeys)$/.test(e.key))
         .map((e) => (
           <Row key={`ci:${e.key}`} label={e.key}>
             {effective(ctx.config, e.key) ?? "-"} (cloud-init, lecture seule)

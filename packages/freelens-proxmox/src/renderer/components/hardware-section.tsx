@@ -2,7 +2,7 @@ import { Renderer } from "@freelensapp/extensions";
 import { useState } from "react";
 import { diskInfos, effective, netInfos } from "../../common/config";
 import { isDiskKey } from "../../common/config-keys";
-import { pendingLabel } from "../config-edit";
+import { displayRow, runningConfig } from "../config-edit";
 import { errorMessage } from "../format";
 import {
   applyChange,
@@ -42,12 +42,13 @@ const SCSIHW = ["lsi", "lsi53c810", "virtio-scsi-pci", "virtio-scsi-single", "me
 
 /** The pending state of a key, in orange. */
 export function Pending({ entry }: { entry: ConfigEntry | undefined }) {
-  const label = entry ? pendingLabel(entry) : null;
-  if (label === null || !entry) return null;
+  if (!entry) return null;
+  const row = displayRow(entry);
+  if (row.label === null) return null;
   return (
     <span style={{ color: "var(--colorWarning)" }}>
       {" "}
-      {entry.delete ? "(supprimé)" : `-> ${entry.pending}`} ({label})
+      → {row.next ?? "-"} ({row.label})
     </span>
   );
 }
@@ -98,6 +99,11 @@ export function HardwareSection({ ctx, readOnly }: HardwareSectionProps) {
   const edit = (d: Dialog) => (readOnly ? undefined : <Button label="Modifier" onClick={() => setDialog(d)} />);
   const field = (spec: FieldSpec) => edit({ kind: "field", spec });
 
+  // Values shown are the running ones; the pending ones come from Pending.
+  const run = runningConfig(config);
+  const runDisks = diskInfos(run, type);
+  const runNets = netInfos(run, type);
+  const shownDisk = (d: DiskInfo) => runDisks.find((x) => x.key === d.key) ?? d;
   const disks = diskInfos(config, type);
   const cds = disks.filter((d) => d.cdrom && !isCloudInit(d));
   const volumes = disks.filter((d) => !d.cdrom && !d.key.startsWith("unused"));
@@ -123,7 +129,7 @@ export function HardwareSection({ ctx, readOnly }: HardwareSectionProps) {
 
   const kv = (label: string, key: string, spec: FieldSpec | null, fallback = "-") => (
     <Row label={label} actions={spec ? field(spec) : undefined}>
-      {effective(config, key) ?? fallback}
+      {effective(run, key) ?? fallback}
       <Pending entry={entry(key)} />
     </Row>
   );
@@ -133,19 +139,19 @@ export function HardwareSection({ ctx, readOnly }: HardwareSectionProps) {
       <h5 style={{ margin: "0 0 8px" }}>Matériel</h5>
       <Row label="Processeur" actions={edit({ kind: "cpu" })}>
         {type === "qemu"
-          ? `${effective(config, "sockets") ?? "1"} socket(s) x ${effective(config, "cores") ?? "1"} cœur(s)${effective(config, "cpu") ? `, ${effective(config, "cpu")}` : ""}`
-          : `${effective(config, "cores") ?? "tous les"} cœur(s)`}
+          ? `${effective(run, "sockets") ?? "1"} socket(s) x ${effective(run, "cores") ?? "1"} cœur(s)${effective(run, "cpu") ? `, ${effective(run, "cpu")}` : ""}`
+          : `${effective(run, "cores") ?? "tous les"} cœur(s)`}
         <Pending entry={entry("cores")} />
         <Pending entry={entry("sockets")} />
+        <Pending entry={entry("cpu")} />
       </Row>
       <Row label="Mémoire" actions={edit({ kind: "memory" })}>
-        {effective(config, "memory") ?? "-"} Mio
-        {type === "qemu" &&
-          effective(config, "balloon") !== undefined &&
-          `, ballooning ${effective(config, "balloon")}`}
-        {type === "lxc" && `, swap ${effective(config, "swap") ?? "-"} Mio`}
+        {effective(run, "memory") ?? "-"} Mio
+        {type === "qemu" && effective(run, "balloon") !== undefined && `, ballooning ${effective(run, "balloon")}`}
+        {type === "lxc" && `, swap ${effective(run, "swap") ?? "-"} Mio`}
         <Pending entry={entry("memory")} />
         <Pending entry={entry("swap")} />
+        <Pending entry={entry("balloon")} />
       </Row>
       {volumes.map((d) => (
         <Row
@@ -174,7 +180,7 @@ export function HardwareSection({ ctx, readOnly }: HardwareSectionProps) {
             )
           }
         >
-          {describeDisk(d)}
+          {describeDisk(shownDisk(d))}
           <Pending entry={entry(d.key)} />
         </Row>
       ))}
@@ -224,7 +230,7 @@ export function HardwareSection({ ctx, readOnly }: HardwareSectionProps) {
               )
             }
           >
-            {d.volume === "none" ? "vide" : describeDisk(d)}
+            {shownDisk(d).volume === "none" ? "vide" : describeDisk(shownDisk(d))}
             <Pending entry={entry(d.key)} />
           </Row>
         ))}
@@ -245,7 +251,7 @@ export function HardwareSection({ ctx, readOnly }: HardwareSectionProps) {
         ))}
       {nets.map((n) => (
         <Row key={`net:${n.key}`} label={n.key} actions={edit({ kind: "net", existing: n })}>
-          {describeNet(n)}
+          {describeNet(runNets.find((x) => x.key === n.key) ?? n)}
           {n.options.name !== undefined && `, ${n.options.name}`}
           {n.options.ip !== undefined && `, ${n.options.ip}`}
           <Pending entry={entry(n.key)} />

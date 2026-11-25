@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { cpuChange, isStaleDigest, memoryChange, netChange, nextFreeKey, pendingLabel } from "./config-edit";
+import { checkConfigChange } from "../common/config-keys";
+import {
+  cpuChange,
+  cpuModelList,
+  displayRow,
+  isStaleDigest,
+  memoryChange,
+  netChange,
+  nextFreeKey,
+  pendingLabel,
+  runningConfig,
+} from "./config-edit";
 
 import type { GuestConfig, NetInfo } from "../common/types";
 
@@ -111,5 +122,140 @@ describe("isStaleDigest", () => {
     expect(isStaleDigest(new Error("detected modified configuration - file changed by other user!"))).toBe(true);
     expect(isStaleDigest(new Error("digest mismatch"))).toBe(true);
     expect(isStaleDigest(new Error("timeout"))).toBe(false);
+  });
+});
+
+describe("displayRow", () => {
+  it("shows the running value and the pending one", () => {
+    expect(displayRow({ key: "cores", value: "2", pending: "4", delete: false })).toEqual({
+      current: "2",
+      next: "4",
+      label: "redémarrage requis",
+    });
+  });
+  it("shows a pending deletion", () => {
+    expect(displayRow({ key: "balloon", value: "1024", delete: true })).toEqual({
+      current: "1024",
+      next: "supprimé",
+      label: "redémarrage requis",
+    });
+  });
+  it("shows a new key without running value", () => {
+    expect(displayRow({ key: "net1", pending: "virtio", delete: false })).toEqual({
+      next: "virtio",
+      label: "redémarrage requis",
+    });
+  });
+  it("shows nothing pending otherwise", () => {
+    expect(displayRow({ key: "cores", value: "2", delete: false })).toEqual({ current: "2", label: null });
+  });
+});
+
+describe("runningConfig", () => {
+  it("drops pending values and new keys", () => {
+    const c: GuestConfig = {
+      digest: "d",
+      entries: [
+        { key: "cores", value: "2", pending: "4", delete: false },
+        { key: "net1", pending: "virtio", delete: false },
+        { key: "balloon", value: "512", delete: true },
+      ],
+    };
+    expect(runningConfig(c).entries).toEqual([
+      { key: "cores", value: "2", delete: false },
+      { key: "balloon", value: "512", delete: false },
+    ]);
+  });
+});
+
+describe("cpuModelList", () => {
+  it("sorts and keeps the current value", () => {
+    expect(cpuModelList(["host", "x86-64-v2"], "custom-x")).toEqual(["custom-x", "host", "x86-64-v2"]);
+    expect(cpuModelList(["host", "kvm64"], "host")).toEqual(["host", "kvm64"]);
+  });
+  it("is empty when the node lists nothing", () => {
+    expect(cpuModelList([], "host")).toEqual([]);
+  });
+});
+
+describe("changes sent by the dialogs pass checkConfigChange", () => {
+  const vm = cfg({
+    cores: "2",
+    sockets: "1",
+    memory: "2048",
+    balloon: "1024",
+    cpu: "host",
+    scsi0: "local-lvm:vm-101-disk-0,discard=on,size=20G",
+    ide2: "none,media=cdrom",
+    net0: "virtio=BC:24:11:90:52:1C,bridge=vmbr0",
+  });
+  const ok = (type: "qemu" | "lxc", d: { set: Record<string, string>; del: string[] }) =>
+    expect(checkConfigChange(type, d.set, d.del)).toBeNull();
+  it("covers cpu, memory, disks, net and cd", () => {
+    ok("qemu", cpuChange(vm, { sockets: 2, cores: 4, cpu: "x86-64-v2-AES" }));
+    ok("qemu", cpuChange(vm, { sockets: 1, cores: 2, cpu: "" }));
+    ok("qemu", memoryChange(vm, { memory: 4096, balloon: "0" }));
+    ok("qemu", memoryChange(vm, { memory: 2048, balloon: "" }));
+    ok("lxc", memoryChange(cfg({ memory: "512", swap: "512" }), { memory: 1024, swap: 0 }));
+    ok("qemu", { set: { scsi1: "local-lvm:8" }, del: [] });
+    ok("qemu", { set: { virtio0: "local-lvm:8" }, del: [] });
+    ok("qemu", { set: { sata0: "local-lvm:8" }, del: [] });
+    ok("lxc", { set: { mp0: "local-lvm:8,mp=/mnt/data" }, del: [] });
+    ok("qemu", { set: {}, del: ["scsi0"] });
+    ok("qemu", { set: {}, del: ["unused0"] });
+    ok("qemu", { set: { ide2: "none,media=cdrom" }, del: [] });
+    ok("qemu", { set: { sata0: "local:iso/debian.iso,media=cdrom" }, del: [] });
+    ok("qemu", {
+      set: { net1: netChange("qemu", undefined, { model: "virtio", bridge: "vmbr0", tag: 20, firewall: true }) },
+      del: [],
+    });
+    ok("qemu", {
+      set: {
+        net0: netChange(
+          "qemu",
+          { key: "net0", model: "virtio", mac: "BC:24:11:90:52:1C", bridge: "vmbr0", firewall: false, options: {} },
+          { model: "e1000", bridge: "vmbr1", firewall: false },
+        ),
+      },
+      del: [],
+    });
+    ok("lxc", {
+      set: { net0: netChange("lxc", undefined, { name: "eth0", bridge: "vmbr0", ip: "dhcp", firewall: false }) },
+      del: [],
+    });
+  });
+  it("covers the single-key fields", () => {
+    const f: Record<string, string> = {
+      name: "web",
+      description: "texte",
+      tags: "a;b",
+      onboot: "1",
+      boot: "order=scsi0;ide2",
+      agent: "1",
+      protection: "1",
+      ostype: "l26",
+      startup: "order=1,up=30,down=60",
+      machine: "q35",
+      scsihw: "virtio-scsi-single",
+      bios: "ovmf",
+    };
+    for (const [k, v] of Object.entries(f)) ok("qemu", { set: { [k]: v }, del: [] });
+    for (const k of [
+      "description",
+      "tags",
+      "boot",
+      "startup",
+      "machine",
+      "scsihw",
+      "bios",
+      "ostype",
+      "cpu",
+      "balloon",
+      "agent",
+      "onboot",
+      "protection",
+    ])
+      ok("qemu", { set: {}, del: [k] });
+    ok("lxc", { set: { hostname: "ct1" }, del: [] });
   });
 });

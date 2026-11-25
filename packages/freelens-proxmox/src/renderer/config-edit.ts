@@ -41,6 +41,14 @@ export function cpuChange(c: GuestConfig, form: CpuForm): ConfigDelta {
   return d;
 }
 
+/** Sorted CPU models of the node, plus the current value when the node does not list it. Empty stays empty. */
+export function cpuModelList(models: string[], current: string): string[] {
+  if (models.length === 0) return [];
+  const set = new Set(models);
+  if (current !== "") set.add(current);
+  return [...set].sort((a, b) => a.localeCompare(b));
+}
+
 export interface MemoryForm {
   memory: number;
   /** "0" disables ballooning, empty removes the key. Absent for a container. */
@@ -109,6 +117,30 @@ export const RESTART_LABEL = "redémarrage requis";
 
 export function pendingLabel(e: ConfigEntry): string | null {
   return e.pending !== undefined || e.delete ? RESTART_LABEL : null;
+}
+
+export interface DisplayRow {
+  /** The running value. */
+  current?: string;
+  /** The value that applies after a restart, "supprimé" for a pending deletion. */
+  next?: string;
+  label: string | null;
+}
+
+export function displayRow(e: ConfigEntry): DisplayRow {
+  const row: DisplayRow = { label: pendingLabel(e) };
+  if (e.value !== undefined) row.current = e.value;
+  if (e.delete) row.next = "supprimé";
+  else if (e.pending !== undefined) row.next = e.pending;
+  return row;
+}
+
+/** The configuration as it runs: pending values and deletions are ignored, new keys are absent. */
+export function runningConfig(c: GuestConfig): GuestConfig {
+  return {
+    digest: c.digest,
+    entries: c.entries.filter((e) => e.value !== undefined).map((e) => ({ key: e.key, value: e.value, delete: false })),
+  };
 }
 
 export const STALE_MESSAGE = "La configuration a changé entre-temps, elle a été rechargée.";

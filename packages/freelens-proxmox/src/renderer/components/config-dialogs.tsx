@@ -6,6 +6,7 @@ import { IPC } from "../../common/types";
 import {
   type ConfigDelta,
   cpuChange,
+  cpuModelList,
   isStaleDigest,
   memoryChange,
   netChange,
@@ -197,6 +198,7 @@ export function CpuDialog({ ctx, onClose }: { ctx: EditCtx; onClose: () => void 
   const [sockets, setSockets] = useState(effective(ctx.config, "sockets") ?? "1");
   const [cores, setCores] = useState(effective(ctx.config, "cores") ?? "1");
   const [cpu, setCpu] = useState(effective(ctx.config, "cpu") ?? "");
+  const models = cpuModelList(ctx.caps?.cpuModels ?? [], cpu);
   const cpuOk = !qemu || cpu === "" || isCpuModel(cpu);
   const delta = cpuChange(ctx.config, {
     ...(qemu ? { sockets: num(int(sockets)), cpu } : {}),
@@ -220,11 +222,12 @@ export function CpuDialog({ ctx, onClose }: { ctx: EditCtx; onClose: () => void 
       </Field>
       {qemu && (
         <Field label="Modèle (vide : défaut)">
-          <Input value={cpu} onChange={setCpu} placeholder="host, x86-64-v2-AES" />
+          {models.length > 0 ? (
+            <Select value={cpu} options={opts(["", ...models])} onChange={(o) => o && setCpu(o.value)} />
+          ) : (
+            <Input value={cpu} onChange={setCpu} placeholder="host, x86-64-v2-AES" />
+          )}
         </Field>
-      )}
-      {qemu && ctx.caps !== null && ctx.caps.cpuModels.length > 0 && (
-        <div style={{ color: "var(--textColorSecondary)" }}>Modèles : {ctx.caps.cpuModels.join(", ")}</div>
       )}
     </ChangeDialog>
   );
