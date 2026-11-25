@@ -219,6 +219,8 @@ export const IPC = {
   watchRefresh: "watch:refresh",
   guestAction: "guest:action",
   guestConfig: "guest:config",
+  guestConfigSet: "guest:config-set",
+  diskResize: "disk:resize",
   nodeCaps: "node:caps",
   snapshotList: "snapshot:list",
   snapshotCreate: "snapshot:create",

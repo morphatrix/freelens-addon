@@ -60,6 +60,15 @@ describe("effective", () => {
     expect(effective(p, "cores")).toBe("4");
     expect(effective(p, "balloon")).toBeUndefined();
   });
+  it.each([1, 2, "1", "2", true])("treats delete %j as a deletion", (d) => {
+    const p = parseConfig({ digest: "x" }, [{ key: "balloon", delete: d }]);
+    expect(p.entries[0]?.delete).toBe(true);
+    expect(effective(p, "balloon")).toBeUndefined();
+  });
+  it.each([0, "0", false, undefined])("does not treat delete %j as a deletion", (d) => {
+    const p = parseConfig({ digest: "x" }, [{ key: "balloon", value: 1, delete: d }]);
+    expect(p.entries[0]?.delete).toBe(false);
+  });
 });
 
 describe("diskInfos and netInfos", () => {

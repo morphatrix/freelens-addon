@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { jobParams, parseBackups, parseJobs } from "../common/backups";
 import { parseConfig } from "../common/config";
+import { checkConfigChange, isDiskKey } from "../common/config-keys";
 import { parseSnapshots } from "../common/snapshots";
 import { IPC } from "../common/types";
 import {
@@ -279,7 +280,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     if (!isNodeName(node)) throw new Error("noeud invalide");
     if (type !== "qemu" && type !== "lxc") throw new Error("type invalide");
     if (!isVmid(vmid)) throw new Error("vmid invalide");
-    return { hostId: hostId as string, base: `/nodes/${node}/${type}/${vmid}`, type };
+    return { hostId: hostId as string, base: `/nodes/${node}/${type}/${vmid}`, type: type as "qemu" | "lxc" };
   };
   const snapName = (name: unknown): string => {
     if (!isSnapshotName(name)) throw new Error("nom de snapshot invalide");
@@ -299,6 +300,53 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     ]);
     return parseConfig(config, pending);
   });
+
+  const optionalUpid = (res: unknown): string | null => (res === null || res === undefined ? null : expectUpid(res));
+
+  on(
+    IPC.guestConfigSet,
+    async (
+      hostId: string,
+      node: string,
+      type: string,
+      vmid: number,
+      set: Record<string, string>,
+      del: string[],
+      digest: string,
+    ): Promise<string | null> => {
+      const r = guestRef(hostId, node, type, vmid);
+      if (typeof digest !== "string" || !/^[0-9a-f]{40}$/.test(digest)) throw new Error("digest invalide");
+      const err = checkConfigChange(r.type, set, del);
+      if (err !== null) throw new Error(err);
+      const params: Record<string, string> = { ...set, digest };
+      if (del.length > 0) params.delete = del.join(",");
+      const t = await transport(r.hostId);
+      if (r.type === "lxc") {
+        await t.request<unknown>("PUT", `${r.base}/config`, params);
+        return null;
+      }
+      return optionalUpid(await t.request<unknown>("POST", `${r.base}/config`, params));
+    },
+  );
+
+  on(
+    IPC.diskResize,
+    async (
+      hostId: string,
+      node: string,
+      type: string,
+      vmid: number,
+      disk: string,
+      gib: number,
+    ): Promise<string | null> => {
+      const r = guestRef(hostId, node, type, vmid);
+      if (typeof disk !== "string" || !isDiskKey(r.type, disk)) throw new Error("disque invalide");
+      if (!Number.isInteger(gib) || gib < 1 || gib > 65536) throw new Error("taille invalide");
+      return optionalUpid(
+        await (await transport(r.hostId)).request<unknown>("PUT", `${r.base}/resize`, { disk, size: `+${gib}G` }),
+      );
+    },
+  );
 
   on(IPC.snapshotList, async (hostId: string, node: string, type: string, vmid: number): Promise<Snapshot[]> => {
     const r = guestRef(hostId, node, type, vmid);

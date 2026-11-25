@@ -4,6 +4,9 @@ type GuestType = "qemu" | "lxc";
 
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null;
 const truthy = (x: unknown): boolean => x === 1 || x === true || x === "1";
+/** PVE pending delete flag: 1, or 2 for a forced delete. */
+const isDelete = (x: unknown): boolean =>
+  x === true || x === "1" || x === "2" || (typeof x === "number" && Number.isFinite(x) && x !== 0);
 
 /** Parses a PVE property string (k=v,k2=v2). A first element without "=" goes under the key "". */
 export function parsePropertyString(s: string): Record<string, string> {
@@ -37,7 +40,7 @@ export function parseConfig(rawConfig: unknown, rawPending: unknown): GuestConfi
   if (Array.isArray(rawPending) && rawPending.length > 0) {
     for (const e of rawPending) {
       if (!isObject(e) || typeof e.key !== "string" || e.key === "" || e.key === "digest") continue;
-      const entry: ConfigEntry = { key: e.key, delete: truthy(e.delete) };
+      const entry: ConfigEntry = { key: e.key, delete: isDelete(e.delete) };
       if (e.value !== undefined && e.value !== null) entry.value = String(e.value);
       if (e.pending !== undefined && e.pending !== null) entry.pending = String(e.pending);
       entries.push(entry);

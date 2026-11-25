@@ -825,3 +825,93 @@ describe("guestConfig and nodeCaps", () => {
     expect(h.requests).toHaveLength(0);
   });
 });
+
+describe("guestConfigSet and diskResize", () => {
+  const D = "d".repeat(40);
+  const setup = async (request: (m: string, p: string, q?: unknown) => unknown) => {
+    const h = harness({ request });
+    await h.call(IPC.hostsSave, draft());
+    h.requests.length = 0;
+    return h;
+  };
+  const UPID = "UPID:pve1:000A1B2C:0123ABCD:65F00000:qmconfig:101:root@pam!t:";
+
+  it("refuses a missing or malformed digest without any request", async () => {
+    const h = await setup(() => null);
+    for (const d of [undefined, "", "abc", "D".repeat(40)])
+      await expect(h.call(IPC.guestConfigSet, "gen-id", "pve1", "qemu", 101, { cores: "2" }, [], d)).rejects.toThrow();
+    expect(h.requests).toHaveLength(0);
+  });
+
+  it("refuses an invalid change before any request", async () => {
+    const h = await setup(() => null);
+    await expect(h.call(IPC.guestConfigSet, "gen-id", "pve1", "qemu", 101, { args: "-x" }, [], D)).rejects.toThrow();
+    await expect(h.call(IPC.guestConfigSet, "gen-id", "pve1", "foo", 101, { cores: "2" }, [], D)).rejects.toThrow();
+    expect(h.requests).toHaveLength(0);
+  });
+
+  it("sends a PUT for lxc and returns null", async () => {
+    const h = await setup(() => null);
+    const r = await h.call(IPC.guestConfigSet, "gen-id", "pve1", "lxc", 102, { cores: "2" }, ["swap", "unused0"], D);
+    expect(r).toBeNull();
+    expect(h.requests).toHaveLength(1);
+    expect(h.requests[0]).toMatchObject({
+      m: "PUT",
+      p: "/nodes/pve1/lxc/102/config",
+      q: { cores: "2", delete: "swap,unused0", digest: D },
+    });
+  });
+
+  it("sends a POST for qemu and returns the UPID", async () => {
+    const h = await setup(() => UPID);
+    const r = await h.call(IPC.guestConfigSet, "gen-id", "pve1", "qemu", 101, { memory: "4096" }, [], D);
+    expect(r).toBe(UPID);
+    expect(h.requests[0]).toMatchObject({
+      m: "POST",
+      p: "/nodes/pve1/qemu/101/config",
+      q: { memory: "4096", digest: D },
+    });
+    expect(h.requests[0]?.q).not.toHaveProperty("delete");
+  });
+
+  it("returns null for a qemu write that gives no task", async () => {
+    const h = await setup(() => null);
+    expect(await h.call(IPC.guestConfigSet, "gen-id", "pve1", "qemu", 101, { memory: "4096" }, [], D)).toBeNull();
+  });
+
+  it("resizes with +<n>G", async () => {
+    const h = await setup(() => UPID);
+    const r = await h.call(IPC.diskResize, "gen-id", "pve1", "qemu", 101, "scsi0", 10);
+    expect(r).toBe(UPID);
+    expect(h.requests[0]).toMatchObject({
+      m: "PUT",
+      p: "/nodes/pve1/qemu/101/resize",
+      q: { disk: "scsi0", size: "+10G" },
+    });
+  });
+
+  it.each([
+    ["gib 0", "qemu", "scsi0", 0],
+    ["gib 65537", "qemu", "scsi0", 65537],
+    ["gib 1.5", "qemu", "scsi0", 1.5],
+    ["gib string", "qemu", "scsi0", "5"],
+    ["net key", "qemu", "net0", 5],
+    ["unused key", "qemu", "unused0", 5],
+    ["qemu rootfs", "qemu", "rootfs", 5],
+    ["lxc scsi", "lxc", "scsi0", 5],
+  ])("diskResize refuses %s without any request", async (_n, type, disk, gib) => {
+    const h = await setup(() => null);
+    await expect(h.call(IPC.diskResize, "gen-id", "pve1", type, 101, disk, gib)).rejects.toThrow();
+    expect(h.requests).toHaveLength(0);
+  });
+
+  it("resizes lxc rootfs", async () => {
+    const h = await setup(() => null);
+    expect(await h.call(IPC.diskResize, "gen-id", "pve1", "lxc", 102, "rootfs", 2)).toBeNull();
+    expect(h.requests[0]).toMatchObject({
+      m: "PUT",
+      p: "/nodes/pve1/lxc/102/resize",
+      q: { disk: "rootfs", size: "+2G" },
+    });
+  });
+});
