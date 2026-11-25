@@ -113,12 +113,18 @@ export function ResourceDetails({
               <Button label="Console" disabled={busy} onClick={() => onConsole(r)} />
             )}
             {guest && hostId !== undefined && (
-              <BackupNowButton key={`${hostId}/${r.id}`} ipc={ipc} hostId={hostId} resource={r} onTask={onTask} />
+              <BackupNowButton
+                key={`backup-now:${hostId}/${r.id}`}
+                ipc={ipc}
+                hostId={hostId}
+                resource={r}
+                onTask={onTask}
+              />
             )}
           </div>
           {guest && hostId !== undefined && (
             <SnapshotsSection
-              key={`${hostId}/${r.id}`}
+              key={`snapshots:${hostId}/${r.id}`}
               ipc={ipc}
               hostId={hostId}
               resource={r}
@@ -128,7 +134,7 @@ export function ResourceDetails({
           )}
           {hostId !== undefined && (guest || (r.type === "storage" && r.content?.split(",").includes("backup"))) && (
             <BackupsSection
-              key={`${hostId}/${r.id}`}
+              key={`backups:${hostId}/${r.id}`}
               ipc={ipc}
               hostId={hostId}
               resource={r}
