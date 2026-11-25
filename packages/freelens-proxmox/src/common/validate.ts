@@ -1,4 +1,4 @@
-import type { GuestAction, PveResource, ResourceType } from "./types";
+import type { BackupCompress, BackupMode, GuestAction, PveResource, ResourceType, Retention } from "./types";
 
 /** Largest terminal input accepted by main in one call, in UTF-8 bytes. */
 export const MAX_INPUT_BYTES = 64 * 1024;
@@ -14,6 +14,21 @@ const NOTE_MAX_BYTES = 8192;
 // Control characters other than newline.
 const CONTROL = /[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/;
 
+const STORAGE_NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,99}$/;
+const BACKUP_VOLID = /^[A-Za-z][A-Za-z0-9_.-]*:backup\/vzdump-(qemu|lxc)-\d+-[A-Za-z0-9_.-]+$/;
+const JOB_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const SCHEDULE = /^[A-Za-z0-9 :*,./~-]{1,64}$/;
+const BACKUP_MODES: readonly string[] = ["snapshot", "suspend", "stop"];
+const BACKUP_COMPRESS: readonly string[] = ["zstd", "lzo", "gzip", "0"];
+export const RETENTION_KEYS = [
+  "keep-last",
+  "keep-hourly",
+  "keep-daily",
+  "keep-weekly",
+  "keep-monthly",
+  "keep-yearly",
+] as const;
+
 const GUEST_ACTIONS: readonly GuestAction[] = ["start", "shutdown", "stop", "reboot", "suspend", "resume"];
 
 export const isTokenId = (s: unknown): s is string => typeof s === "string" && TOKEN_ID.test(s);
@@ -26,6 +41,26 @@ export const isSnapshotName = (s: unknown): s is string =>
   typeof s === "string" && s !== "current" && SNAPSHOT_NAME.test(s);
 export const isNoteText = (s: unknown): s is string =>
   typeof s === "string" && !CONTROL.test(s) && new TextEncoder().encode(s).length <= NOTE_MAX_BYTES;
+export const isStorageName = (s: unknown): s is string => typeof s === "string" && STORAGE_NAME.test(s);
+export const isBackupVolid = (s: unknown): s is string => typeof s === "string" && BACKUP_VOLID.test(s);
+export const isBackupMode = (s: unknown): s is BackupMode => typeof s === "string" && BACKUP_MODES.includes(s);
+export const isBackupCompress = (s: unknown): s is BackupCompress =>
+  typeof s === "string" && BACKUP_COMPRESS.includes(s);
+export const isJobId = (s: unknown): s is string => typeof s === "string" && JOB_ID.test(s);
+export const isSchedule = (s: unknown): s is string => typeof s === "string" && SCHEDULE.test(s);
+
+/** Retention policy with known keys and integer values 0-1000, or null. */
+export function parseRetention(raw: unknown): Retention | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const out: Retention = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!(RETENTION_KEYS as readonly string[]).includes(k)) return null;
+    if (!Number.isInteger(v) || (v as number) < 0 || (v as number) > 1000) return null;
+    out[k as keyof Retention] = v as number;
+  }
+  return out;
+}
+
 export const isGuestAction = (s: unknown): s is GuestAction =>
   typeof s === "string" && (GUEST_ACTIONS as readonly string[]).includes(s);
 

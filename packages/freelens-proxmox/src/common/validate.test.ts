@@ -2,15 +2,22 @@ import { describe, expect, it } from "vitest";
 import {
   actionsFor,
   availableActions,
+  isBackupCompress,
+  isBackupMode,
+  isBackupVolid,
   isGuestAction,
+  isJobId,
   isNodeName,
   isNoteText,
   isPort,
+  isSchedule,
   isSnapshotName,
+  isStorageName,
   isTokenId,
   isUpid,
   isVmid,
   parseResources,
+  parseRetention,
 } from "./validate";
 
 describe("isTokenId", () => {
@@ -168,5 +175,65 @@ describe("isNoteText", () => {
     expect(isNoteText("a\u0085")).toBe(false);
     expect(isNoteText("a\u007F")).toBe(false);
     expect(isNoteText(5)).toBe(false);
+  });
+});
+
+describe("isStorageName", () => {
+  it.each(["local", "local-lvm", "nas.1_x"])("accepte %s", (n) => expect(isStorageName(n)).toBe(true));
+  it.each(["", "1a", "a/b", "a:b", "a b", "a".repeat(101), 5, null])("refuse %s", (n) =>
+    expect(isStorageName(n)).toBe(false),
+  );
+});
+
+describe("isBackupVolid", () => {
+  it.each([
+    "local:backup/vzdump-qemu-101-2026_11_24-10_00_00.vma.zst",
+    "nas:backup/vzdump-lxc-200-2026_11_24-10_00_00.tar.gz",
+  ])("accepte %s", (v) => expect(isBackupVolid(v)).toBe(true));
+  it.each([
+    "local:iso/x.iso",
+    "local:backup/../etc",
+    "local:backup/vzdump-qemu-101-a;b",
+    "x",
+    "local:backup/vzdump-qemu-101-a\n",
+    5,
+  ])("refuse %s", (v) => expect(isBackupVolid(v)).toBe(false));
+});
+
+describe("mode, compression, job id", () => {
+  it("valide les enumerations", () => {
+    for (const m of ["snapshot", "suspend", "stop"]) expect(isBackupMode(m)).toBe(true);
+    for (const m of ["live", "", 1]) expect(isBackupMode(m)).toBe(false);
+    for (const c of ["zstd", "lzo", "gzip", "0"]) expect(isBackupCompress(c)).toBe(true);
+    for (const c of ["bz2", 0, ""]) expect(isBackupCompress(c)).toBe(false);
+  });
+  it("valide les ids de job", () => {
+    expect(isJobId("backup-1a2b3c4d-5e6f")).toBe(true);
+    expect(isJobId("a".repeat(64))).toBe(true);
+    for (const v of ["", "a/b", "a b", "a".repeat(65), "../x", 3]) expect(isJobId(v)).toBe(false);
+  });
+});
+
+describe("isSchedule", () => {
+  it.each(["sun 01:00", "*/2:00", "mon..fri 22:30"])("accepte %s", (v) => expect(isSchedule(v)).toBe(true));
+  it.each(["$(x)", "a\nb", "a".repeat(65), "", 5])("refuse %s", (v) => expect(isSchedule(v)).toBe(false));
+  it("accepte 64 caracteres", () => expect(isSchedule("a".repeat(64))).toBe(true));
+});
+
+describe("parseRetention", () => {
+  it("accepte les cles connues dans 0-1000", () => {
+    expect(parseRetention({ "keep-last": 3 })).toEqual({ "keep-last": 3 });
+    expect(parseRetention({ "keep-daily": 0, "keep-yearly": 1000 })).toEqual({ "keep-daily": 0, "keep-yearly": 1000 });
+    expect(parseRetention({})).toEqual({});
+  });
+  it("refuse cle inconnue, valeur hors plage ou non entiere, non objet", () => {
+    expect(parseRetention({ "keep-foo": 1 })).toBeNull();
+    expect(parseRetention({ "keep-last": -1 })).toBeNull();
+    expect(parseRetention({ "keep-last": 1001 })).toBeNull();
+    expect(parseRetention({ "keep-last": 1.5 })).toBeNull();
+    expect(parseRetention({ "keep-last": "3" })).toBeNull();
+    expect(parseRetention(null)).toBeNull();
+    expect(parseRetention([])).toBeNull();
+    expect(parseRetention("keep-last=3")).toBeNull();
   });
 });

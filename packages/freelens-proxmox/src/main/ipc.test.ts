@@ -498,3 +498,199 @@ describe("watch", () => {
     expect(h.watcher.refresh).toHaveBeenCalled();
   });
 });
+
+describe("backups", () => {
+  const VQ = "local:backup/vzdump-qemu-101-2026_11_24-10_00_00.vma.zst";
+  const VL = "nas:backup/vzdump-lxc-200-2026_11_24-10_00_00.tar.zst";
+  const setup = async (answer: unknown = UPID) => {
+    const h = harness({ request: () => answer });
+    await h.call(IPC.hostsSave, draft());
+    h.requests.length = 0;
+    return h;
+  };
+  const ropts = { vmid: 101, force: false, start: false };
+  const nopts = { storage: "local", mode: "snapshot", compress: "zstd" };
+
+  it("lists backup storages with content and enabled filters", async () => {
+    const h = await setup([{ storage: "local", avail: 1, total: 2, junk: 1 }, { nope: 1 }]);
+    expect(await h.call(IPC.backupStorages, "gen-id", "pve1")).toEqual([{ storage: "local", avail: 1, total: 2 }]);
+    expect(h.requests[0]).toMatchObject({ m: "GET", p: "/nodes/pve1/storage", q: { content: "backup", enabled: 1 } });
+    await expect(h.call(IPC.backupStorages, "gen-id", "../x")).rejects.toThrow("noeud invalide");
+    await expect(h.call(IPC.backupStorages, "nope", "pve1")).rejects.toThrow();
+  });
+
+  it("lists backups of a storage", async () => {
+    const h = await setup([{ volid: VQ, content: "backup", ctime: 1 }]);
+    const r = (await h.call(IPC.backupList, "gen-id", "pve1", "local")) as { volid: string }[];
+    expect(r[0]?.volid).toBe(VQ);
+    expect(h.requests[0]).toMatchObject({ m: "GET", p: "/nodes/pve1/storage/local/content", q: { content: "backup" } });
+    h.requests.length = 0;
+    await expect(h.call(IPC.backupList, "gen-id", "pve1", "../x")).rejects.toThrow("stockage invalide");
+    expect(h.requests).toHaveLength(0);
+  });
+
+  it("backupNow posts vzdump and omits empty notes", async () => {
+    const h = await setup();
+    expect(await h.call(IPC.backupNow, "gen-id", "pve1", 100, { ...nopts, notes: "avant maj" })).toBe(UPID);
+    expect(h.requests[0]).toMatchObject({
+      m: "POST",
+      p: "/nodes/pve1/vzdump",
+      q: { vmid: 100, storage: "local", mode: "snapshot", compress: "zstd", "notes-template": "avant maj" },
+    });
+    await h.call(IPC.backupNow, "gen-id", "pve1", 100, nopts);
+    expect(h.requests[1]?.q).not.toHaveProperty("notes-template");
+  });
+
+  it.each([
+    ["vmid", [99, nopts]],
+    ["opts null", [100, null]],
+    ["storage", [100, { ...nopts, storage: "a/b" }]],
+    ["mode", [100, { ...nopts, mode: "live" }]],
+    ["compress", [100, { ...nopts, compress: "bz2" }]],
+    ["notes", [100, { ...nopts, notes: "a\u0000" }]],
+    ["notes type", [100, { ...nopts, notes: 5 }]],
+  ])("backupNow rejects bad %s without request", async (_n, args) => {
+    const h = await setup();
+    await expect(h.call(IPC.backupNow, "gen-id", "pve1", ...(args as unknown[]))).rejects.toThrow();
+    expect(h.requests).toHaveLength(0);
+  });
+
+  it("backupDelete encodes the volid and takes the storage before the colon", async () => {
+    const h = await setup();
+    expect(await h.call(IPC.backupDelete, "gen-id", "pve1", VQ)).toBe(UPID);
+    expect(h.requests[0]).toMatchObject({
+      m: "DELETE",
+      p: `/nodes/pve1/storage/local/content/${encodeURIComponent(VQ)}`,
+    });
+    await expect(h.call(IPC.backupDelete, "gen-id", "pve1", "local:iso/x.iso")).rejects.toThrow("volid invalide");
+    expect(h.requests).toHaveLength(1);
+  });
+
+  it("backupDelete returns null for an empty answer and refuses other answers", async () => {
+    expect(await (await setup(null)).call(IPC.backupDelete, "gen-id", "pve1", VQ)).toBeNull();
+    await expect((await setup("zzz")).call(IPC.backupDelete, "gen-id", "pve1", VQ)).rejects.toThrow(
+      "reponse inattendue de Proxmox",
+    );
+  });
+
+  it("restores a qemu backup from the volid type", async () => {
+    const h = await setup();
+    expect(await h.call(IPC.backupRestore, "gen-id", "pve1", VQ, ropts)).toBe(UPID);
+    expect(h.requests[0]).toMatchObject({ m: "POST", p: "/nodes/pve1/qemu", q: { vmid: 101, archive: VQ } });
+    expect(h.requests[0]?.q).not.toHaveProperty("force");
+    expect(h.requests[0]?.q).not.toHaveProperty("start");
+    expect(h.requests[0]?.q).not.toHaveProperty("storage");
+  });
+
+  it("restores an lxc backup with ostemplate and restore", async () => {
+    const h = await setup();
+    await h.call(IPC.backupRestore, "gen-id", "pve1", VL, {
+      vmid: 200,
+      storage: "local-lvm",
+      force: true,
+      start: true,
+    });
+    expect(h.requests[0]).toMatchObject({
+      m: "POST",
+      p: "/nodes/pve1/lxc",
+      q: { vmid: 200, ostemplate: VL, restore: 1, storage: "local-lvm", force: 1, start: 1 },
+    });
+    expect(h.requests[0]?.q).not.toHaveProperty("archive");
+  });
+
+  it.each([
+    ["volid", ["local:iso/x.iso", ropts]],
+    ["vmid", [VQ, { ...ropts, vmid: 5 }]],
+    ["opts", [VQ, null]],
+    ["storage", [VQ, { ...ropts, storage: "a/b" }]],
+    ["force", [VQ, { ...ropts, force: 1 }]],
+    ["start", [VQ, { ...ropts, start: "yes" }]],
+  ])("backupRestore rejects bad %s without request", async (_n, args) => {
+    const h = await setup();
+    await expect(h.call(IPC.backupRestore, "gen-id", "pve1", ...(args as unknown[]))).rejects.toThrow();
+    expect(h.requests).toHaveLength(0);
+  });
+
+  it.each([IPC.backupNow, IPC.backupRestore])("%s rejects a non-UPID answer", async (ch) => {
+    const h = await setup("whatever");
+    const args = ch === IPC.backupNow ? [100, nopts] : [VQ, ropts];
+    await expect(h.call(ch, "gen-id", "pve1", ...args)).rejects.toThrow("reponse inattendue de Proxmox");
+  });
+
+  it("nextVmid accepts a number or numeric text", async () => {
+    expect(await (await setup("102")).call(IPC.nextVmid, "gen-id")).toBe(102);
+    const h = await setup(103);
+    expect(await h.call(IPC.nextVmid, "gen-id")).toBe(103);
+    expect(h.requests[0]).toMatchObject({ m: "GET", p: "/cluster/nextid" });
+    await expect((await setup("abc")).call(IPC.nextVmid, "gen-id")).rejects.toThrow();
+    await expect((await setup("12")).call(IPC.nextVmid, "gen-id")).rejects.toThrow();
+    await expect((await setup(null)).call(IPC.nextVmid, "gen-id")).rejects.toThrow();
+  });
+
+  it("jobsList parses /cluster/backup", async () => {
+    const h = await setup([{ id: "j1", schedule: "sun 01:00", storage: "local", all: 1 }]);
+    const r = (await h.call(IPC.jobsList, "gen-id")) as { id: string; all: boolean }[];
+    expect(r[0]).toMatchObject({ id: "j1", all: true });
+    expect(h.requests[0]).toMatchObject({ m: "GET", p: "/cluster/backup" });
+  });
+
+  const jd = {
+    enabled: true,
+    schedule: "sun 01:00",
+    storage: "local",
+    all: false,
+    vmids: [100],
+    mode: "snapshot",
+    compress: "zstd",
+    retention: { "keep-last": 3 },
+  };
+
+  it("jobSave posts without id and puts with id", async () => {
+    const h = await setup(null);
+    await h.call(IPC.jobSave, "gen-id", jd);
+    expect(h.requests[0]).toMatchObject({
+      m: "POST",
+      p: "/cluster/backup",
+      q: { schedule: "sun 01:00", storage: "local", vmid: "100", "prune-backups": "keep-last=3", enabled: 1 },
+    });
+    expect(h.requests[0]?.q).not.toHaveProperty("id");
+    await h.call(IPC.jobSave, "gen-id", { ...jd, id: "backup-ab_1" });
+    expect(h.requests[1]).toMatchObject({ m: "PUT", p: "/cluster/backup/backup-ab_1" });
+    expect(h.requests[1]?.q).not.toHaveProperty("id");
+  });
+
+  it.each([
+    ["all false and no vmids", { ...jd, vmids: [] }],
+    ["draft null", null],
+    ["schedule", { ...jd, schedule: "$(x)" }],
+    ["storage", { ...jd, storage: "a/b" }],
+    ["mode", { ...jd, mode: "live" }],
+    ["compress", { ...jd, compress: "bz2" }],
+    ["vmids not array", { ...jd, vmids: "100" }],
+    ["vmid", { ...jd, vmids: [100, 5] }],
+    ["comment", { ...jd, comment: "a\u0000" }],
+    ["retention", { ...jd, retention: { "keep-foo": 1 } }],
+    ["retention null", { ...jd, retention: null }],
+    ["enabled", { ...jd, enabled: 1 }],
+    ["all", { ...jd, all: 1 }],
+    ["id", { ...jd, id: "a/b" }],
+  ])("jobSave rejects bad %s without request", async (_n, d) => {
+    const h = await setup(null);
+    await expect(h.call(IPC.jobSave, "gen-id", d)).rejects.toThrow();
+    expect(h.requests).toHaveLength(0);
+  });
+
+  it("jobSave accepts all true with empty vmids", async () => {
+    const h = await setup(null);
+    await h.call(IPC.jobSave, "gen-id", { ...jd, all: true, vmids: [] });
+    expect(h.requests[0]?.q).toMatchObject({ all: 1 });
+  });
+
+  it("jobDelete encodes the id and validates it", async () => {
+    const h = await setup(null);
+    await h.call(IPC.jobDelete, "gen-id", "backup-ab_1");
+    expect(h.requests[0]).toMatchObject({ m: "DELETE", p: "/cluster/backup/backup-ab_1" });
+    await expect(h.call(IPC.jobDelete, "gen-id", "../x")).rejects.toThrow("id de job invalide");
+    expect(h.requests).toHaveLength(1);
+  });
+});

@@ -1,29 +1,43 @@
 import { randomUUID } from "node:crypto";
+import { jobParams, parseBackups, parseJobs } from "../common/backups";
 import { parseSnapshots } from "../common/snapshots";
 import { IPC } from "../common/types";
 import {
   actionsFor,
+  isBackupCompress,
+  isBackupMode,
+  isBackupVolid,
   isGuestAction,
+  isJobId,
   isNodeName,
   isNoteText,
   isPort,
+  isSchedule,
   isSnapshotName,
+  isStorageName,
   isTokenId,
   isUpid,
   isVmid,
   MAX_FRAME_BYTES,
   MAX_INPUT_BYTES,
+  parseRetention,
 } from "../common/validate";
 import { SESSION_ID_RE } from "./consoles";
 import { createHttpsTransport } from "./pve/client";
 import { normalizeFingerprint, probeTls } from "./pve/tls";
 
 import type {
+  BackupEntry,
+  BackupJob,
+  BackupJobDraft,
+  BackupNowOptions,
+  BackupStorage,
   ConnectionTest,
   GuestAction,
   HostConfig,
   HostDraft,
   HostState,
+  RestoreOptions,
   Snapshot,
   TaskLogLine,
   TaskStatus,
@@ -322,6 +336,146 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
       );
     },
   );
+
+  const nodeRef = (hostId: unknown, node: unknown) => {
+    knownHost(hostId);
+    if (!isNodeName(node)) throw new Error("noeud invalide");
+    return { hostId: hostId as string, base: `/nodes/${node}` };
+  };
+  const storageName = (s: unknown): string => {
+    if (!isStorageName(s)) throw new Error("stockage invalide");
+    return s;
+  };
+  const volidOf = (v: unknown): string => {
+    if (!isBackupVolid(v)) throw new Error("volid invalide");
+    return v;
+  };
+  const jobId = (id: unknown): string => {
+    if (!isJobId(id)) throw new Error("id de job invalide");
+    return id;
+  };
+  const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null;
+
+  on(IPC.backupStorages, async (hostId: string, node: string): Promise<BackupStorage[]> => {
+    const r = nodeRef(hostId, node);
+    const raw = await (await transport(r.hostId)).request<unknown>("GET", `${r.base}/storage`, {
+      content: "backup",
+      enabled: 1,
+    });
+    if (!Array.isArray(raw)) return [];
+    const out: BackupStorage[] = [];
+    for (const e of raw) {
+      if (!isObject(e) || !isStorageName(e.storage)) continue;
+      const b: BackupStorage = { storage: e.storage };
+      if (typeof e.avail === "number" && Number.isFinite(e.avail)) b.avail = e.avail;
+      if (typeof e.total === "number" && Number.isFinite(e.total)) b.total = e.total;
+      out.push(b);
+    }
+    return out;
+  });
+
+  on(IPC.backupList, async (hostId: string, node: string, storage: string): Promise<BackupEntry[]> => {
+    const r = nodeRef(hostId, node);
+    const st = storageName(storage);
+    return parseBackups(
+      await (await transport(r.hostId)).request<unknown>("GET", `${r.base}/storage/${encodeURIComponent(st)}/content`, {
+        content: "backup",
+      }),
+      st,
+    );
+  });
+
+  on(IPC.backupNow, async (hostId: string, node: string, vmid: number, opts: BackupNowOptions): Promise<string> => {
+    const r = nodeRef(hostId, node);
+    if (!isVmid(vmid)) throw new Error("vmid invalide");
+    if (!isObject(opts)) throw new Error("options invalides");
+    const storage = storageName(opts.storage);
+    if (!isBackupMode(opts.mode)) throw new Error("mode invalide");
+    if (!isBackupCompress(opts.compress)) throw new Error("compression invalide");
+    if (opts.notes !== undefined && !isNoteText(opts.notes)) throw new Error("notes invalides");
+    const params: Record<string, string | number> = { vmid, storage, mode: opts.mode, compress: opts.compress };
+    if (opts.notes) params["notes-template"] = opts.notes;
+    return expectUpid(await (await transport(r.hostId)).request<unknown>("POST", `${r.base}/vzdump`, params));
+  });
+
+  on(IPC.backupDelete, async (hostId: string, node: string, volid: string): Promise<string | null> => {
+    const r = nodeRef(hostId, node);
+    const v = volidOf(volid);
+    const storage = v.slice(0, v.indexOf(":"));
+    const res = await (await transport(r.hostId)).request<unknown>(
+      "DELETE",
+      `${r.base}/storage/${encodeURIComponent(storage)}/content/${encodeURIComponent(v)}`,
+    );
+    return res === null || res === undefined ? null : expectUpid(res);
+  });
+
+  on(IPC.backupRestore, async (hostId: string, node: string, volid: string, opts: RestoreOptions): Promise<string> => {
+    const r = nodeRef(hostId, node);
+    const v = volidOf(volid);
+    if (!isObject(opts)) throw new Error("options invalides");
+    if (!isVmid(opts.vmid)) throw new Error("vmid invalide");
+    if (opts.storage !== undefined && !isStorageName(opts.storage)) throw new Error("stockage invalide");
+    if (typeof opts.force !== "boolean" || typeof opts.start !== "boolean") throw new Error("options invalides");
+    const lxc = v.includes(":backup/vzdump-lxc-");
+    const params: Record<string, string | number> = lxc
+      ? { vmid: opts.vmid, ostemplate: v, restore: 1 }
+      : { vmid: opts.vmid, archive: v };
+    if (opts.storage !== undefined) params.storage = opts.storage;
+    if (opts.force) params.force = 1;
+    if (opts.start) params.start = 1;
+    return expectUpid(
+      await (await transport(r.hostId)).request<unknown>("POST", `${r.base}/${lxc ? "lxc" : "qemu"}`, params),
+    );
+  });
+
+  on(IPC.nextVmid, async (hostId: string): Promise<number> => {
+    knownHost(hostId);
+    const raw = await (await transport(hostId)).request<unknown>("GET", "/cluster/nextid");
+    const n = typeof raw === "string" && /^\d{1,9}$/.test(raw) ? Number(raw) : raw;
+    if (!isVmid(n)) throw new Error("reponse inattendue de Proxmox");
+    return n;
+  });
+
+  on(IPC.jobsList, async (hostId: string): Promise<BackupJob[]> => {
+    knownHost(hostId);
+    return parseJobs(await (await transport(hostId)).request<unknown>("GET", "/cluster/backup"));
+  });
+
+  on(IPC.jobSave, async (hostId: string, d: BackupJobDraft): Promise<void> => {
+    knownHost(hostId);
+    if (!isObject(d)) throw new Error("job invalide");
+    const id = d.id === undefined ? undefined : jobId(d.id);
+    if (typeof d.enabled !== "boolean" || typeof d.all !== "boolean") throw new Error("job invalide");
+    if (!isSchedule(d.schedule)) throw new Error("planification invalide");
+    const storage = storageName(d.storage);
+    if (!isBackupMode(d.mode)) throw new Error("mode invalide");
+    if (!isBackupCompress(d.compress)) throw new Error("compression invalide");
+    if (!Array.isArray(d.vmids) || !d.vmids.every(isVmid)) throw new Error("vmid invalide");
+    if (!d.all && d.vmids.length === 0) throw new Error("aucun invite selectionne");
+    if (d.comment !== undefined && !isNoteText(d.comment)) throw new Error("commentaire invalide");
+    const retention = parseRetention(d.retention);
+    if (!retention) throw new Error("retention invalide");
+    const params = jobParams({
+      enabled: d.enabled,
+      schedule: d.schedule,
+      storage,
+      all: d.all,
+      vmids: d.vmids,
+      mode: d.mode,
+      compress: d.compress,
+      retention,
+      ...(d.comment ? { comment: d.comment } : {}),
+    });
+    const t = await transport(hostId);
+    if (id === undefined) await t.request<unknown>("POST", "/cluster/backup", params);
+    else await t.request<unknown>("PUT", `/cluster/backup/${encodeURIComponent(id)}`, params);
+  });
+
+  on(IPC.jobDelete, async (hostId: string, id: string): Promise<void> => {
+    knownHost(hostId);
+    const j = jobId(id);
+    await (await transport(hostId)).request<unknown>("DELETE", `/cluster/backup/${encodeURIComponent(j)}`);
+  });
 
   on(IPC.taskStatus, async (hostId: string, node: string, upid: string): Promise<TaskStatus> => {
     knownHost(hostId);

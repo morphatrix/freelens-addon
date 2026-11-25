@@ -103,6 +103,60 @@ export interface Snapshot {
   current: boolean;
 }
 
+export type BackupMode = "snapshot" | "suspend" | "stop";
+export type BackupCompress = "zstd" | "lzo" | "gzip" | "0";
+
+export interface BackupStorage {
+  storage: string;
+  avail?: number;
+  total?: number;
+}
+
+export interface BackupEntry {
+  volid: string;
+  storage: string;
+  vmid?: number;
+  kind?: "qemu" | "lxc";
+  ctime?: number;
+  size?: number;
+  notes?: string;
+  protected: boolean;
+}
+
+export interface BackupNowOptions {
+  storage: string;
+  mode: BackupMode;
+  compress: BackupCompress;
+  notes?: string;
+}
+
+export interface RestoreOptions {
+  vmid: number;
+  storage?: string;
+  force: boolean;
+  start: boolean;
+}
+
+export type Retention = Partial<
+  Record<"keep-last" | "keep-hourly" | "keep-daily" | "keep-weekly" | "keep-monthly" | "keep-yearly", number>
+>;
+
+export interface BackupJob {
+  id: string;
+  enabled: boolean;
+  schedule: string;
+  storage: string;
+  all: boolean;
+  vmids: number[];
+  mode: BackupMode;
+  compress: BackupCompress;
+  comment?: string;
+  retention: Retention;
+  nextRun?: number;
+}
+
+export type BackupJobDraft = Omit<BackupJob, "id" | "nextRun"> & { id?: string };
+
 export const IPC = {
   hostsList: "hosts:list",
   hostsStates: "hosts:states",
@@ -116,6 +170,15 @@ export const IPC = {
   snapshotCreate: "snapshot:create",
   snapshotRollback: "snapshot:rollback",
   snapshotDelete: "snapshot:delete",
+  backupStorages: "backup:storages",
+  backupList: "backup:list",
+  backupNow: "backup:now",
+  backupDelete: "backup:delete",
+  backupRestore: "backup:restore",
+  nextVmid: "cluster:nextid",
+  jobsList: "jobs:list",
+  jobSave: "jobs:save",
+  jobDelete: "jobs:delete",
   taskStatus: "task:status",
   taskLog: "task:log",
   consoleTermStart: "console:term-start",
