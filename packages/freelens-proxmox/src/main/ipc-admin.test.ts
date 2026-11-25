@@ -13,6 +13,7 @@ const ROLES = [
   { roleid: "fullcustom", privs: "Permissions.Modify,Sys.Modify", special: 0 },
 ];
 const ACL = [
+  { path: "/", type: "user", ugid: "freelens@pve", roleid: "Administrator", propagate: 1 },
   { path: "/", type: "token", ugid: SELF_TOKEN, roleid: "Administrator", propagate: 1 },
   { path: "/vms", type: "user", ugid: "claude-mcp@pve", roleid: "PVEAuditor", propagate: 1 },
 ];
@@ -23,6 +24,7 @@ const USERS = [
 
 interface Opts {
   acl?: unknown[];
+  privsep?: number;
   tokenId?: string;
   result?: (m: string, p: string, q?: Record<string, unknown>) => unknown;
 }
@@ -40,6 +42,8 @@ function harness(opts: Opts = {}) {
         if (r !== undefined) return r;
       }
       if (m === "GET" && p === "/access/acl") return opts.acl ?? ACL;
+      if (m === "GET" && p === "/access/users/freelens@pve/token")
+        return [{ tokenid: "app", privsep: opts.privsep ?? 1 }];
       if (m === "GET" && p === "/access/roles") return ROLES;
       if (m === "GET" && p === "/access/users") return USERS;
       if (m === "GET" && p === "/access/groups") return [{ groupid: "ops", users: "freelens@pve" }];
@@ -63,9 +67,9 @@ describe("reads", () => {
     expect(h.requests[0]).toMatchObject({ m: "GET", p: "/access/users", q: { full: 1 } });
     expect(users[0]).toMatchObject({ userid: "freelens@pve", tokens: ["app"], groups: ["ops"] });
   });
-  it("lists ACL with the 2 entries", async () => {
+  it("lists ACL entries", async () => {
     const h = harness();
-    expect(await h.call(IPC_ADMIN.accessAcl, "h1")).toHaveLength(2);
+    expect(await h.call(IPC_ADMIN.accessAcl, "h1")).toHaveLength(3);
   });
   it("privileges are the union over roles", async () => {
     const h = harness();
@@ -85,7 +89,9 @@ describe("reads", () => {
 describe("lockout guard", () => {
   it("refuses userDelete of the host user, no request", async () => {
     const h = harness();
-    await expect(h.call(IPC_ADMIN.accessUserDelete, "h1", "freelens@pve")).rejects.toThrow(/connexion/);
+    await expect(h.call(IPC_ADMIN.accessUserDelete, "h1", "freelens@pve")).rejects.toThrow(
+      /couperait l acces de cette connexion/,
+    );
     expect(h.requests).toHaveLength(0);
   });
   it("deletes another user", async () => {
@@ -97,10 +103,10 @@ describe("lockout guard", () => {
     const h = harness();
     await expect(
       h.call(IPC_ADMIN.accessUserSave, "h1", { userid: "freelens@pve", enable: false }, false),
-    ).rejects.toThrow(/connexion/);
+    ).rejects.toThrow(/couperait l acces de cette connexion/);
     await expect(
       h.call(IPC_ADMIN.accessUserSave, "h1", { userid: "freelens@pve", expire: 1000 }, false),
-    ).rejects.toThrow(/connexion/);
+    ).rejects.toThrow(/couperait l acces de cette connexion/);
     expect(h.requests).toHaveLength(0);
   });
   it("accepts a future expire and a harmless edit", async () => {
@@ -115,10 +121,12 @@ describe("lockout guard", () => {
   });
   it("refuses tokenDelete of the host token and expiring it", async () => {
     const h = harness();
-    await expect(h.call(IPC_ADMIN.accessTokenDelete, "h1", "freelens@pve", "app")).rejects.toThrow(/connexion/);
+    await expect(h.call(IPC_ADMIN.accessTokenDelete, "h1", "freelens@pve", "app")).rejects.toThrow(
+      /couperait l acces de cette connexion/,
+    );
     await expect(
       h.call(IPC_ADMIN.accessTokenUpdate, "h1", "freelens@pve", "app", { expire: 1000, privsep: false }),
-    ).rejects.toThrow(/connexion/);
+    ).rejects.toThrow(/couperait l acces de cette connexion/);
     expect(h.requests).toHaveLength(0);
   });
   it("deletes another token of the same user", async () => {
@@ -136,7 +144,7 @@ describe("lockout guard", () => {
         propagate: true,
         delete: true,
       }),
-    ).rejects.toThrow(/verrouillage/);
+    ).rejects.toThrow(/couperait l acces/);
     expect(h.writes()).toHaveLength(0);
   });
   it("allows the delete when another equivalent entry remains (custom role, group)", async () => {
@@ -146,7 +154,7 @@ describe("lockout guard", () => {
     await h.call(IPC_ADMIN.accessAclSet, "h1", {
       path: "/",
       roles: ["Administrator"],
-      tokens: [SELF_TOKEN],
+      users: ["freelens@pve"],
       propagate: true,
       delete: true,
     });
@@ -154,8 +162,58 @@ describe("lockout guard", () => {
     expect(h.writes()[0]).toMatchObject({
       m: "PUT",
       p: "/access/acl",
-      q: { path: "/", roles: "Administrator", tokens: SELF_TOKEN, propagate: 1, delete: 1 },
+      q: { path: "/", roles: "Administrator", users: "freelens@pve", propagate: 1, delete: 1 },
     });
+  });
+  it("I1: refuses switching the host token to privsep=1 without its own ACL, and deleting the user ACL under privsep=1", async () => {
+    const h = harness({ privsep: 0, acl: [ACL[0]] });
+    await expect(h.call(IPC_ADMIN.accessTokenUpdate, "h1", "freelens@pve", "app", { privsep: true })).rejects.toThrow(
+      /couperait/,
+    );
+    expect(h.writes()).toHaveLength(0);
+    const h2 = harness({ privsep: 1 });
+    await expect(
+      h2.call(IPC_ADMIN.accessAclSet, "h1", {
+        path: "/",
+        roles: ["Administrator"],
+        users: ["freelens@pve"],
+        propagate: true,
+        delete: true,
+      }),
+    ).rejects.toThrow(/couperait/);
+  });
+  it("I2: refuses an aclSet that makes the / entry non propagating", async () => {
+    const h = harness();
+    await expect(
+      h.call(IPC_ADMIN.accessAclSet, "h1", {
+        path: "/",
+        roles: ["Administrator"],
+        tokens: [SELF_TOKEN],
+        propagate: false,
+        delete: false,
+      }),
+    ).rejects.toThrow(/couperait/);
+    expect(h.writes()).toHaveLength(0);
+  });
+  it("I3: refuses roleSave stripping Permissions.Modify from a role the host depends on", async () => {
+    const h = harness({
+      acl: [
+        { path: "/", type: "user", ugid: "freelens@pve", roleid: "fullcustom", propagate: 1 },
+        { path: "/", type: "token", ugid: SELF_TOKEN, roleid: "Administrator", propagate: 1 },
+      ],
+    });
+    await expect(h.call(IPC_ADMIN.accessRoleSave, "h1", "fullcustom", ["Sys.Modify"])).rejects.toThrow(/couperait/);
+    expect(h.writes()).toHaveLength(0);
+  });
+  it("I4: enable must be a boolean, enable 0 refused", async () => {
+    const h = harness();
+    await expect(h.call(IPC_ADMIN.accessUserSave, "h1", { userid: "freelens@pve", enable: 0 }, false)).rejects.toThrow(
+      "parametre invalide",
+    );
+    await expect(
+      h.call(IPC_ADMIN.accessUserSave, "h1", { userid: "claude-mcp@pve", enable: "0" }, false),
+    ).rejects.toThrow("parametre invalide");
+    expect(h.requests).toHaveLength(0);
   });
   it("a non propagating entry does not count", async () => {
     const h = harness({
@@ -182,8 +240,13 @@ describe("lockout guard", () => {
     expect(h.writes()).toHaveLength(1);
   });
   it("refuses group delete that removes the last admin via group", async () => {
-    const h = harness({ acl: [{ path: "/", type: "group", ugid: "ops", roleid: "Administrator", propagate: 1 }] });
-    await expect(h.call(IPC_ADMIN.accessGroupDelete, "h1", "ops")).rejects.toThrow(/verrouillage/);
+    const h = harness({
+      acl: [
+        { path: "/", type: "group", ugid: "ops", roleid: "Administrator", propagate: 1 },
+        { path: "/", type: "token", ugid: SELF_TOKEN, roleid: "Administrator", propagate: 1 },
+      ],
+    });
+    await expect(h.call(IPC_ADMIN.accessGroupDelete, "h1", "ops")).rejects.toThrow(/couperait l acces/);
     expect(h.writes()).toHaveLength(0);
   });
 });

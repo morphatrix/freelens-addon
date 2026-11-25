@@ -1,4 +1,5 @@
 import {
+  hostIsAdmin,
   isAclPath,
   isGroupId,
   isRoleId,
@@ -10,6 +11,13 @@ import {
   parseRoles,
   parseTokens,
   parseUsers,
+  withAcl,
+  withoutGroup,
+  withoutRole,
+  withoutUser,
+  withRole,
+  withToken,
+  withUser,
 } from "../common/admin/access";
 import { IPC_ADMIN } from "../common/ipc-admin";
 import { isTokenId } from "../common/validate";
@@ -17,6 +25,7 @@ import { isTokenId } from "../common/validate";
 import type {
   AclChange,
   AclEntry,
+  AdminState,
   AuthDomain,
   CreatedToken,
   PveGroup,
@@ -39,8 +48,7 @@ export interface AdminDeps {
 type Params = Record<string, string | number | boolean>;
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
-const ADMIN_PRIVS = ["Permissions.Modify", "Sys.Modify"];
-const LOCKED = "anti-verrouillage";
+const CUT = "refuse : cette modification couperait l acces de cette connexion";
 
 const nowSec = (): number => Math.floor(Date.now() / 1000);
 const isExpired = (expire: unknown): boolean => typeof expire === "number" && expire > 0 && expire < nowSec();
@@ -92,52 +100,27 @@ export function registerAdminHandlers(on: (ch: string, fn: (...a: any[]) => unkn
   const privilegesOf = (roles: PveRole[]): string[] => [...new Set(roles.flatMap((r) => r.privs))].sort();
 
   /**
-   * Entries that give the connection Administrator-equivalent rights on /: the host token, its user,
-   * or a group of that user, with propagation, and a role that is Administrator or holds
-   * Permissions.Modify and Sys.Modify.
+   * Refuses a change that takes the connection from admin to not admin. The state after the change
+   * is simulated from freshly read data. Fail closed: a read error aborts the change.
    */
-  const adminEntries = (acl: AclEntry[], roles: PveRole[], tokenId: string, user: string, groups: string[]) =>
-    acl.filter((e) => {
-      if (e.path !== "/" || !e.propagate) return false;
-      const principal =
-        (e.type === "token" && e.ugid === tokenId) ||
-        (e.type === "user" && e.ugid === user) ||
-        (e.type === "group" && groups.includes(e.ugid));
-      if (!principal) return false;
-      if (e.roleid === "Administrator") return true;
-      const privs = roles.find((r) => r.roleid === e.roleid)?.privs ?? [];
-      return ADMIN_PRIVS.every((p) => privs.includes(p));
-    });
-
-  /** Refuses a change when it removes the last administrator-equivalent entry of the connection. */
-  const guardAcl = async (
-    hostId: string,
-    removed: (e: AclEntry) => boolean,
-    groupsAfter?: (current: string[]) => string[],
-  ): Promise<void> => {
+  const guard = async (hostId: string, mutate: (s: AdminState) => AdminState): Promise<void> => {
     const { tokenId, user } = self(hostId);
-    if (!tokenId) return;
-    const [acl, roles, users] = await Promise.all([
+    if (!tokenId.includes("!")) return;
+    const [acl, roles, users, tokens] = await Promise.all([
       req<unknown>(hostId, "GET", "/access/acl").then(parseAcl),
       readRoles(hostId),
       req<unknown>(hostId, "GET", "/access/users", { full: 1 }).then(parseUsers),
+      req<unknown>(hostId, "GET", `/access/users/${user}/token`).then(parseTokens),
     ]);
-    const groups = users.find((u) => u.userid === user)?.groups ?? [];
-    const before = adminEntries(acl, roles, tokenId, user, groups);
-    if (before.length === 0) return;
-    const after = adminEntries(
-      acl.filter((e) => !removed(e)),
-      roles,
-      tokenId,
-      user,
-      groupsAfter ? groupsAfter(groups) : groups,
-    );
-    if (after.length === 0) {
-      throw new Error(`${LOCKED}: cette modification retirerait a la connexion ses droits Administrator sur /`);
-    }
+    const state: AdminState = { users, tokens, roles, acl };
+    if (hostIsAdmin(state, tokenId) && !hostIsAdmin(mutate(state), tokenId)) throw new Error(CUT);
   };
-  const refuseSelf = (what: string): never => {
-    throw new Error(`${LOCKED}: ${what} utilise par cette connexion`);
+  const refuseSelf = (): never => {
+    throw new Error(CUT);
+  };
+  const bool = (v: unknown): boolean => {
+    if (typeof v !== "boolean") throw new Error("parametre invalide");
+    return v;
   };
 
   on(
@@ -157,17 +140,18 @@ export function registerAdminHandlers(on: (ch: string, fn: (...a: any[]) => unkn
       if (!Array.isArray(groups)) throw new Error("groupe invalide");
       for (const g of groups) groupId(g);
     }
-    if (id === self(hostId as string).user) {
-      if (draft.enable === false || isExpired(draft.expire)) refuseSelf("utilisateur");
-      if (groups !== undefined)
-        await guardAcl(
-          hostId as string,
-          () => false,
-          () => groups,
-        );
+    const enable = draft.enable === undefined ? undefined : bool(draft.enable);
+    const isNewUser = bool(isNew);
+    if (id === self(hostId as string).user && (enable === false || isExpired(draft.expire))) refuseSelf();
+    if (!isNewUser) {
+      const patch: Partial<PveUser> = {};
+      if (enable !== undefined) patch.enable = enable;
+      if (draft.expire !== undefined) patch.expire = draft.expire;
+      if (groups !== undefined) patch.groups = groups;
+      await guard(hostId as string, (st) => withUser(st, id, patch));
     }
     const params = compact({
-      enable: draft.enable === undefined ? undefined : draft.enable ? 1 : 0,
+      enable: enable === undefined ? undefined : enable ? 1 : 0,
       expire: draft.expire,
       firstname: draft.firstname,
       lastname: draft.lastname,
@@ -175,14 +159,15 @@ export function registerAdminHandlers(on: (ch: string, fn: (...a: any[]) => unkn
       comment: draft.comment,
       groups: groups?.join(","),
     });
-    if (isNew === true) await req(hostId as string, "POST", "/access/users", { userid: id, ...params });
+    if (isNewUser) await req(hostId as string, "POST", "/access/users", { userid: id, ...params });
     else await req(hostId as string, "PUT", `/access/users/${id}`, params);
   });
 
   on(IPC_ADMIN.accessUserDelete, async (hostId: unknown, id: unknown): Promise<void> => {
     knownHost(hostId);
     const u = userId(id);
-    if (u === self(hostId as string).user) refuseSelf("utilisateur");
+    if (u === self(hostId as string).user) refuseSelf();
+    await guard(hostId as string, (st) => withoutUser(st, u));
     await req(hostId as string, "DELETE", `/access/users/${u}`);
   });
 
@@ -199,7 +184,7 @@ export function registerAdminHandlers(on: (ch: string, fn: (...a: any[]) => unkn
       const g = groupId(id);
       checkText("commentaire", comment);
       const params = compact({ comment: comment as string | undefined });
-      if (isNew === true) await req(hostId as string, "POST", "/access/groups", { groupid: g, ...params });
+      if (bool(isNew)) await req(hostId as string, "POST", "/access/groups", { groupid: g, ...params });
       else await req(hostId as string, "PUT", `/access/groups/${g}`, params);
     },
   );
@@ -207,7 +192,7 @@ export function registerAdminHandlers(on: (ch: string, fn: (...a: any[]) => unkn
   on(IPC_ADMIN.accessGroupDelete, async (hostId: unknown, id: unknown): Promise<void> => {
     knownHost(hostId);
     const g = groupId(id);
-    await guardAcl(hostId as string, (e) => e.type === "group" && e.ugid === g);
+    await guard(hostId as string, (st) => withoutGroup(st, g));
     await req(hostId as string, "DELETE", `/access/groups/${g}`);
   });
 
@@ -222,6 +207,7 @@ export function registerAdminHandlers(on: (ch: string, fn: (...a: any[]) => unkn
     for (const p of privs) if (typeof p !== "string" || !known.includes(p)) throw new Error("privilege inconnu");
     const existing = roles.find((x) => x.roleid === r);
     if (existing?.special) throw new Error("role predefini en lecture seule");
+    await guard(hostId as string, (st) => withRole(st, r, privs as string[]));
     const joined = (privs as string[]).join(",");
     if (existing) await req(hostId as string, "PUT", `/access/roles/${r}`, { privs: joined });
     else await req(hostId as string, "POST", "/access/roles", { roleid: r, privs: joined });
@@ -232,7 +218,7 @@ export function registerAdminHandlers(on: (ch: string, fn: (...a: any[]) => unkn
     const r = roleId(id);
     const existing = (await readRoles(hostId as string)).find((x) => x.roleid === r);
     if (existing?.special) throw new Error("role predefini en lecture seule");
-    await guardAcl(hostId as string, (e) => e.roleid === r);
+    await guard(hostId as string, (st) => withoutRole(st, r));
     await req(hostId as string, "DELETE", `/access/roles/${r}`);
   });
 
@@ -245,7 +231,7 @@ export function registerAdminHandlers(on: (ch: string, fn: (...a: any[]) => unkn
     if (typeof o !== "object" || o === null) throw new Error("jeton invalide");
     checkExpire(o.expire);
     checkText("commentaire", o.comment);
-    return compact({ comment: o.comment, expire: o.expire, privsep: o.privsep ? 1 : 0 });
+    return compact({ comment: o.comment, expire: o.expire, privsep: bool(o.privsep) ? 1 : 0 });
   };
 
   on(
@@ -279,7 +265,12 @@ export function registerAdminHandlers(on: (ch: string, fn: (...a: any[]) => unkn
       const u = userId(id);
       const t = tokenName(name);
       const params = tokenParams(opts);
-      if (`${u}!${t}` === self(hostId as string).tokenId && isExpired(opts.expire)) refuseSelf("jeton");
+      const full = `${u}!${t}`;
+      const isSelf = full === self(hostId as string).tokenId;
+      if (isSelf && isExpired(opts.expire)) refuseSelf();
+      const patch: Partial<PveToken> = { privsep: opts.privsep };
+      if (opts.expire !== undefined) patch.expire = opts.expire;
+      await guard(hostId as string, (st) => withToken(st, full, patch, u));
       await req(hostId as string, "PUT", `/access/users/${u}/token/${t}`, params);
     },
   );
@@ -288,7 +279,9 @@ export function registerAdminHandlers(on: (ch: string, fn: (...a: any[]) => unkn
     knownHost(hostId);
     const u = userId(id);
     const t = tokenName(name);
-    if (`${u}!${t}` === self(hostId as string).tokenId) refuseSelf("jeton");
+    const full = `${u}!${t}`;
+    if (full === self(hostId as string).tokenId) refuseSelf();
+    await guard(hostId as string, (st) => withToken(st, full, null, u));
     await req(hostId as string, "DELETE", `/access/users/${u}/token/${t}`);
   });
 
@@ -316,18 +309,11 @@ export function registerAdminHandlers(on: (ch: string, fn: (...a: any[]) => unkn
       if (!isTokenId(x)) throw new Error("jeton invalide");
     });
     if (!users?.length && !groups?.length && !tokens?.length) throw new Error("beneficiaire requis");
-    const del = change.delete === true;
-    if (del) {
-      await guardAcl(
-        hostId as string,
-        (e) =>
-          e.path === change.path &&
-          change.roles.includes(e.roleid) &&
-          ((e.type === "user" && !!users?.includes(e.ugid)) ||
-            (e.type === "group" && !!groups?.includes(e.ugid)) ||
-            (e.type === "token" && !!tokens?.includes(e.ugid))),
-      );
-    }
+    const del = bool(change.delete);
+    const propagate = bool(change.propagate);
+    await guard(hostId as string, (st) =>
+      withAcl(st, { path: change.path, roles: change.roles, users, groups, tokens, propagate, delete: del }),
+    );
     await req(
       hostId as string,
       "PUT",
@@ -338,7 +324,7 @@ export function registerAdminHandlers(on: (ch: string, fn: (...a: any[]) => unkn
         users: users?.length ? users.join(",") : undefined,
         groups: groups?.length ? groups.join(",") : undefined,
         tokens: tokens?.length ? tokens.join(",") : undefined,
-        propagate: change.propagate ? 1 : 0,
+        propagate: propagate ? 1 : 0,
         delete: del ? 1 : undefined,
       }),
     );

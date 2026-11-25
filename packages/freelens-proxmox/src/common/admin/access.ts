@@ -181,3 +181,121 @@ export function parseDomains(raw: unknown): AuthDomain[] {
   }
   return out;
 }
+
+export interface AdminState {
+  users: PveUser[];
+  /** Tokens of the host user only. */
+  tokens: PveToken[];
+  roles: PveRole[];
+  acl: AclEntry[];
+}
+
+const ADMIN_PRIVS = ["Permissions.Modify", "Sys.Modify"];
+const isExpiredAt = (expire: number | undefined, now: number): boolean =>
+  expire !== undefined && expire > 0 && expire < now;
+
+/**
+ * Whether the connection (user@realm!name) keeps Administrator-equivalent rights on /.
+ * The user must be enabled and not expired, the token present and not expired. privsep=0: a
+ * propagating admin ACL on / for the user or one of its groups. privsep=1: the same AND an admin
+ * ACL for the token itself (PVE takes the intersection).
+ */
+export function hostIsAdmin(state: AdminState, tokenId: string, now: number = Math.floor(Date.now() / 1000)): boolean {
+  const [userid, name] = tokenId.split("!");
+  if (!userid || !name) return false;
+  const user = state.users.find((u) => u.userid === userid);
+  if (!user || !user.enable || isExpiredAt(user.expire, now)) return false;
+  const token = state.tokens.find((t) => t.tokenid === name);
+  if (!token || isExpiredAt(token.expire, now)) return false;
+  const adminRole = (roleid: string): boolean =>
+    roleid === "Administrator" ||
+    ADMIN_PRIVS.every((p) => state.roles.find((r) => r.roleid === roleid)?.privs.includes(p));
+  const adminAcl = state.acl.filter((e) => e.path === "/" && e.propagate && adminRole(e.roleid));
+  const userAdmin = adminAcl.some(
+    (e) => (e.type === "user" && e.ugid === userid) || (e.type === "group" && user.groups.includes(e.ugid)),
+  );
+  if (!userAdmin) return false;
+  return token.privsep ? adminAcl.some((e) => e.type === "token" && e.ugid === tokenId) : true;
+}
+
+export const withUser = (s: AdminState, userid: string, patch: Partial<PveUser>): AdminState => ({
+  ...s,
+  users: s.users.map((u) => {
+    if (u.userid !== userid) return u;
+    const next = { ...u, ...patch };
+    // Expire 0 means never.
+    if (patch.expire === 0 || (patch.expire === undefined && "expire" in patch)) delete next.expire;
+    return next;
+  }),
+});
+
+export const withoutUser = (s: AdminState, userid: string): AdminState => ({
+  ...s,
+  users: s.users.filter((u) => u.userid !== userid),
+  acl: s.acl.filter(
+    (e) => !(e.type === "user" && e.ugid === userid) && !(e.type === "token" && e.ugid.startsWith(`${userid}!`)),
+  ),
+});
+
+export const withoutGroup = (s: AdminState, groupid: string): AdminState => ({
+  ...s,
+  users: s.users.map((u) => ({ ...u, groups: u.groups.filter((g) => g !== groupid) })),
+  acl: s.acl.filter((e) => !(e.type === "group" && e.ugid === groupid)),
+});
+
+export const withRole = (s: AdminState, roleid: string, privs: string[]): AdminState => ({
+  ...s,
+  roles: s.roles.some((r) => r.roleid === roleid)
+    ? s.roles.map((r) => (r.roleid === roleid ? { ...r, privs } : r))
+    : [...s.roles, { roleid, privs, special: false }],
+});
+
+export const withoutRole = (s: AdminState, roleid: string): AdminState => ({
+  ...s,
+  roles: s.roles.filter((r) => r.roleid !== roleid),
+  acl: s.acl.filter((e) => e.roleid !== roleid),
+});
+
+/** Update (patch) or delete (patch null) a token of the host user, by full token id. */
+export const withToken = (
+  s: AdminState,
+  fullTokenid: string,
+  patch: Partial<PveToken> | null,
+  hostUser: string,
+): AdminState => {
+  const [userid, name] = fullTokenid.split("!");
+  if (userid !== hostUser) return s;
+  if (patch === null) {
+    return {
+      ...s,
+      tokens: s.tokens.filter((t) => t.tokenid !== name),
+      acl: s.acl.filter((e) => !(e.type === "token" && e.ugid === fullTokenid)),
+    };
+  }
+  return {
+    ...s,
+    tokens: s.tokens.map((t) => {
+      if (t.tokenid !== name) return t;
+      const next = { ...t, ...patch };
+      if (patch.expire === 0 || (patch.expire === undefined && "expire" in patch)) delete next.expire;
+      return next;
+    }),
+  };
+};
+
+/** ACL change: delete removes the matching entries, otherwise entries are added or overwritten. */
+export function withAcl(s: AdminState, c: AclChange): AdminState {
+  const targets: { type: AclEntry["type"]; ugid: string }[] = [
+    ...(c.users ?? []).map((ugid) => ({ type: "user" as const, ugid })),
+    ...(c.groups ?? []).map((ugid) => ({ type: "group" as const, ugid })),
+    ...(c.tokens ?? []).map((ugid) => ({ type: "token" as const, ugid })),
+  ];
+  const same = (e: AclEntry, t: { type: string; ugid: string }, roleid: string): boolean =>
+    e.path === c.path && e.type === t.type && e.ugid === t.ugid && e.roleid === roleid;
+  const kept = s.acl.filter((e) => !targets.some((t) => c.roles.some((r) => same(e, t, r))));
+  if (c.delete) return { ...s, acl: kept };
+  const added = targets.flatMap((t) =>
+    c.roles.map((roleid) => ({ path: c.path, type: t.type, ugid: t.ugid, roleid, propagate: c.propagate })),
+  );
+  return { ...s, acl: [...kept, ...added] };
+}
