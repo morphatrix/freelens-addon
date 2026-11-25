@@ -733,3 +733,95 @@ describe("backups", () => {
     expect(h.requests).toHaveLength(1);
   });
 });
+
+describe("guestConfig and nodeCaps", () => {
+  const setup = async (request: (m: string, p: string, q?: unknown) => unknown) => {
+    const h = harness({ request });
+    await h.call(IPC.hostsSave, draft());
+    h.requests.length = 0;
+    return h;
+  };
+
+  it("reads config for the digest and pending for the entries", async () => {
+    const h = await setup((_m, p) =>
+      p.endsWith("/pending") ? [{ key: "cores", value: 2, pending: 4 }] : { digest: "d".repeat(40), cores: 2 },
+    );
+    const c = (await h.call(IPC.guestConfig, "gen-id", "pve1", "qemu", 101)) as {
+      digest: string;
+      entries: unknown[];
+    };
+    expect(c.digest).toBe("d".repeat(40));
+    expect(c.entries).toEqual([{ key: "cores", value: "2", pending: "4", delete: false }]);
+    expect(h.requests.map((r) => `${r.m} ${r.p}`).sort()).toEqual([
+      "GET /nodes/pve1/qemu/101/config",
+      "GET /nodes/pve1/qemu/101/pending",
+    ]);
+  });
+
+  it.each([
+    ["type foo", ["gen-id", "pve1", "foo", 101]],
+    ["vmid 99", ["gen-id", "pve1", "qemu", 99]],
+    ["node ../x", ["gen-id", "../x", "qemu", 101]],
+    ["unknown host", ["nope", "pve1", "qemu", 101]],
+  ])("guestConfig refuses %s without any request", async (_n, args) => {
+    const h = await setup(() => ({}));
+    await expect(h.call(IPC.guestConfig, ...args)).rejects.toThrow();
+    expect(h.requests).toHaveLength(0);
+  });
+
+  const answer = (_m: string, p: string, q?: unknown): unknown => {
+    if (p === "/nodes/pve1/network") return [{ iface: "vmbr0" }, { iface: "vmbr1" }];
+    if (p === "/nodes/pve1/storage")
+      return [
+        { storage: "local-lvm", content: "images,rootdir", avail: 100 },
+        { storage: "local", content: "iso,vztmpl,backup" },
+      ];
+    if (p === "/nodes/pve1/storage/local/content") {
+      const content = (q as { content?: string } | undefined)?.content;
+      if (content === "vztmpl") return [{ volid: "local:vztmpl/d.tar.zst" }];
+      return [{ volid: "local:iso/a.iso" }];
+    }
+    if (p === "/nodes/pve1/capabilities/qemu/cpu") return [{ name: "host" }, { name: "max" }];
+    if (p === "/nodes/pve1/capabilities/qemu/machines") return [{ id: "q35" }, { id: "pc-i440fx-9.0" }];
+    if (p === "/cluster/status")
+      return [
+        { type: "cluster", name: "c" },
+        { type: "node", name: "pve1" },
+      ];
+    throw new Error("unexpected");
+  };
+
+  it("collects every field", async () => {
+    const h = await setup(answer);
+    const c = (await h.call(IPC.nodeCaps, "gen-id", "pve1")) as Record<string, unknown>;
+    expect(c).toEqual({
+      bridges: ["vmbr0", "vmbr1"],
+      storages: [
+        { storage: "local-lvm", content: ["images", "rootdir"], avail: 100 },
+        { storage: "local", content: ["iso", "vztmpl", "backup"] },
+      ],
+      isos: ["local:iso/a.iso"],
+      templates: ["local:vztmpl/d.tar.zst"],
+      cpuModels: ["host", "max"],
+      machines: ["q35", "pc-i440fx-9.0"],
+      clusterNodes: ["pve1"],
+    });
+    expect(h.requests.every((r) => r.m === "GET")).toBe(true);
+  });
+
+  it("gives an empty field for a failing sub-call and fills the others", async () => {
+    const h = await setup((m, p, q) => {
+      if (p === "/cluster/status") throw new PveError("interdit", 403);
+      return answer(m, p, q);
+    });
+    const c = (await h.call(IPC.nodeCaps, "gen-id", "pve1")) as { clusterNodes: string[]; bridges: string[] };
+    expect(c.clusterNodes).toEqual([]);
+    expect(c.bridges).toEqual(["vmbr0", "vmbr1"]);
+  });
+
+  it("refuses a bad node without any request", async () => {
+    const h = await setup(answer);
+    await expect(h.call(IPC.nodeCaps, "gen-id", "../x")).rejects.toThrow();
+    expect(h.requests).toHaveLength(0);
+  });
+});

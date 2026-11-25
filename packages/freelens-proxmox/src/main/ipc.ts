@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { jobParams, parseBackups, parseJobs } from "../common/backups";
+import { parseConfig } from "../common/config";
 import { parseSnapshots } from "../common/snapshots";
 import { IPC } from "../common/types";
 import {
@@ -36,9 +37,11 @@ import type {
   BackupStorage,
   ConnectionTest,
   GuestAction,
+  GuestConfig,
   HostConfig,
   HostDraft,
   HostState,
+  NodeCaps,
   RestoreOptions,
   Snapshot,
   TaskLogLine,
@@ -287,6 +290,16 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     return upid;
   };
 
+  on(IPC.guestConfig, async (hostId: string, node: string, type: string, vmid: number): Promise<GuestConfig> => {
+    const r = guestRef(hostId, node, type, vmid);
+    const t = await transport(r.hostId);
+    const [config, pending] = await Promise.all([
+      t.request<unknown>("GET", `${r.base}/config`),
+      t.request<unknown>("GET", `${r.base}/pending`),
+    ]);
+    return parseConfig(config, pending);
+  });
+
   on(IPC.snapshotList, async (hostId: string, node: string, type: string, vmid: number): Promise<Snapshot[]> => {
     const r = guestRef(hostId, node, type, vmid);
     return parseSnapshots(await (await transport(r.hostId)).request<unknown>("GET", `${r.base}/snapshot`));
@@ -357,6 +370,65 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     return id;
   };
   const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null;
+
+  on(IPC.nodeCaps, async (hostId: string, node: string): Promise<NodeCaps> => {
+    const r = nodeRef(hostId, node);
+    const t = await transport(r.hostId);
+    // A failing sub-call (rights, feature missing) leaves its field empty instead of failing the whole read.
+    const get = async (path: string, params?: Record<string, string | number>): Promise<unknown[]> => {
+      try {
+        const raw = await t.request<unknown>("GET", path, params);
+        return Array.isArray(raw) ? raw : [];
+      } catch {
+        return [];
+      }
+    };
+    const strings = (raw: unknown[], field: string): string[] =>
+      raw.flatMap((e) => (isObject(e) && typeof e[field] === "string" && e[field] !== "" ? [e[field] as string] : []));
+    const [net, sto, cpu, machines, status] = await Promise.all([
+      get(`${r.base}/network`, { type: "any_bridge" }),
+      get(`${r.base}/storage`, { enabled: 1 }),
+      get(`${r.base}/capabilities/qemu/cpu`),
+      get(`${r.base}/capabilities/qemu/machines`),
+      get("/cluster/status"),
+    ]);
+    const storages: NodeCaps["storages"] = [];
+    for (const e of sto) {
+      if (!isObject(e) || !isStorageName(e.storage)) continue;
+      const s: NodeCaps["storages"][number] = {
+        storage: e.storage,
+        content: typeof e.content === "string" ? e.content.split(",").filter((c) => c !== "") : [],
+      };
+      if (typeof e.avail === "number" && Number.isFinite(e.avail)) s.avail = e.avail;
+      storages.push(s);
+    }
+    const volids = async (kind: "iso" | "vztmpl"): Promise<string[]> => {
+      const lists = await Promise.all(
+        storages
+          .filter((s) => s.content.includes(kind))
+          .map(async (s) =>
+            strings(
+              await get(`${r.base}/storage/${encodeURIComponent(s.storage)}/content`, { content: kind }),
+              "volid",
+            ),
+          ),
+      );
+      return lists.flat();
+    };
+    const [isos, templates] = await Promise.all([volids("iso"), volids("vztmpl")]);
+    return {
+      bridges: strings(net, "iface"),
+      storages,
+      isos,
+      templates,
+      cpuModels: strings(cpu, "name"),
+      machines: strings(machines, "id"),
+      clusterNodes: strings(
+        status.filter((e) => isObject(e) && e.type === "node"),
+        "name",
+      ),
+    };
+  });
 
   on(IPC.backupStorages, async (hostId: string, node: string): Promise<BackupStorage[]> => {
     const r = nodeRef(hostId, node);

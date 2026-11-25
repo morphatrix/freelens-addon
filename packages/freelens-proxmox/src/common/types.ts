@@ -167,6 +167,48 @@ export type BackupJobDraft = Omit<BackupJob, "id" | "nextRun" | "compress" | "ke
   compress: BackupCompress;
 };
 
+export interface ConfigEntry {
+  key: string;
+  value?: string;
+  pending?: string;
+  delete: boolean;
+}
+
+export interface GuestConfig {
+  digest: string;
+  entries: ConfigEntry[];
+}
+
+export interface DiskInfo {
+  key: string;
+  storage: string;
+  volume: string;
+  size?: string;
+  cdrom: boolean;
+  media?: string;
+  options: Record<string, string>;
+}
+
+export interface NetInfo {
+  key: string;
+  model?: string;
+  mac?: string;
+  bridge?: string;
+  tag?: number;
+  firewall: boolean;
+  options: Record<string, string>;
+}
+
+export interface NodeCaps {
+  bridges: string[];
+  storages: { storage: string; content: string[]; avail?: number }[];
+  isos: string[];
+  templates: string[];
+  cpuModels: string[];
+  machines: string[];
+  clusterNodes: string[];
+}
+
 export const IPC = {
   hostsList: "hosts:list",
   hostsStates: "hosts:states",
@@ -176,6 +218,8 @@ export const IPC = {
   watchSelect: "watch:select",
   watchRefresh: "watch:refresh",
   guestAction: "guest:action",
+  guestConfig: "guest:config",
+  nodeCaps: "node:caps",
   snapshotList: "snapshot:list",
   snapshotCreate: "snapshot:create",
   snapshotRollback: "snapshot:rollback",
