@@ -388,8 +388,8 @@ export function checkOptions(
   if (typeof set !== "object" || set === null || !Array.isArray(del)) throw new Error("option invalide");
   const params: Record<string, string | number> = {};
   for (const [k, v] of Object.entries(set)) {
-    const kind = keys[k];
-    if (kind === undefined) throw new Error("option inconnue");
+    if (!Object.hasOwn(keys, k)) throw new Error("option inconnue");
+    const kind = keys[k] as OptKind;
     const bad = (): never => {
       throw new Error("option invalide");
     };
@@ -398,6 +398,6 @@ export function checkOptions(
     else if (kind === "loglevel") params[k] = (FW_LOG_LEVELS as readonly unknown[]).includes(v) ? (v as string) : bad();
     else params[k] = typeof v === "string" && RATELIMIT.test(v) ? v : bad();
   }
-  for (const k of del) if (typeof k !== "string" || keys[k] === undefined) throw new Error("option inconnue");
+  for (const k of del) if (typeof k !== "string" || !Object.hasOwn(keys, k)) throw new Error("option inconnue");
   return { params, del };
 }

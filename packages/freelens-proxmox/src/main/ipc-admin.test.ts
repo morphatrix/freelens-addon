@@ -493,6 +493,43 @@ describe("firewall", () => {
     await h.call(IPC_ADMIN.fwOptionsSet, "h1", cluster, { enable: true }, [], D, true);
     expect(h.writes()).toEqual([{ m: "PUT", p: "/cluster/firewall/options", q: { enable: 1, digest: D } }]);
   });
+  it("options-set: risky policy_in change while enabled needs confirmAccess", async () => {
+    const on = (enable: number, policy_in = "ACCEPT") =>
+      harness({
+        result: (m, p) =>
+          m === "GET" && p === "/cluster/firewall/options" ? { enable, policy_in, digest: D } : undefined,
+      });
+    const h = on(1);
+    for (const v of ["DROP", "REJECT"])
+      await expect(h.call(IPC_ADMIN.fwOptionsSet, "h1", cluster, { policy_in: v }, [], D, false)).rejects.toThrow(
+        "confirmation d acces requise",
+      );
+    await expect(h.call(IPC_ADMIN.fwOptionsSet, "h1", cluster, {}, ["policy_in"], D, undefined)).rejects.toThrow(
+      "confirmation d acces requise",
+    );
+    expect(h.writes()).toHaveLength(0);
+    await h.call(IPC_ADMIN.fwOptionsSet, "h1", cluster, { policy_in: "ACCEPT" }, [], D, false);
+    await h.call(IPC_ADMIN.fwOptionsSet, "h1", cluster, { policy_in: "DROP" }, [], D, true);
+    expect(h.writes()).toHaveLength(2);
+    const off = on(0);
+    await off.call(IPC_ADMIN.fwOptionsSet, "h1", cluster, { policy_in: "DROP" }, [], D, false);
+    expect(off.writes()).toHaveLength(1);
+    const node1 = on(1);
+    await node1.call(IPC_ADMIN.fwOptionsSet, "h1", cluster, { enable: false, policy_in: "DROP" }, [], D, false);
+    expect(node1.writes()).toHaveLength(1);
+  });
+  it("options-set refuses prototype keys", async () => {
+    const h = fw();
+    for (const k of ["constructor", "__proto__", "toString"]) {
+      await expect(
+        h.call(IPC_ADMIN.fwOptionsSet, "h1", cluster, JSON.parse(`{"${k}": "x"}`), [], D, false),
+      ).rejects.toThrow("option inconnue");
+      await expect(h.call(IPC_ADMIN.fwOptionsSet, "h1", cluster, { enable: true }, [k], D, true)).rejects.toThrow(
+        "option inconnue",
+      );
+    }
+    expect(h.writes()).toHaveLength(0);
+  });
   it("options-set: guest and enable=0 need no confirmation; digest and keys checked", async () => {
     const h = fw();
     await h.call(IPC_ADMIN.fwOptionsSet, "h1", guest, { enable: true, policy_in: "DROP" }, ["radv"], D, false);
@@ -616,6 +653,232 @@ describe("NoAccess for the host principal", () => {
         delete: false,
       }),
     ).rejects.toThrow(/couperait l acces de cette connexion/);
+    expect(h.writes()).toHaveLength(0);
+  });
+});
+
+describe("node administration", () => {
+  const KEY_BODY = "TOPSECRETKEYBODY";
+  const CERT = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
+  const KEY = `-----BEGIN PRIVATE KEY-----\n${KEY_BODY}\n-----END PRIVATE KEY-----\n`;
+  const UPID = "UPID:jarvis:0001:0002:0003:aptupdate::root@pam:";
+  const nodeH = (extra?: Opts["result"]) =>
+    harness({
+      result: (m, p, q) => {
+        const r = extra?.(m, p, q);
+        if (r !== undefined) return r;
+        if (m === "GET" && p === "/nodes/jarvis/services")
+          return [
+            { service: "chrony", name: "chrony", state: "running" },
+            { service: "corosync", name: "corosync", state: "stopped" },
+          ];
+        if (m === "POST" && p === "/nodes/jarvis/apt/update") return UPID;
+        if (m === "POST" && p.startsWith("/nodes/jarvis/services/")) return UPID;
+        return undefined;
+      },
+    });
+
+  it("there is no ha groups channel on PVE 9", () => {
+    expect(Object.values(IPC_ADMIN)).not.toContain("ha:groups");
+    expect(Object.values(IPC_ADMIN).filter((c) => c.startsWith("ha:"))).toHaveLength(7);
+  });
+
+  it("ha resources: list, create, update, delete", async () => {
+    const h = nodeH((m, p) =>
+      m === "GET" && p === "/cluster/ha/resources" ? [{ sid: "vm:100", state: "started" }] : undefined,
+    );
+    expect(await h.call(IPC_ADMIN.haResources, "h1")).toEqual([{ sid: "vm:100", state: "started" }]);
+    await h.call(IPC_ADMIN.haResourceSave, "h1", { sid: "vm:100", state: "started", max_restart: 2 }, true);
+    await h.call(IPC_ADMIN.haResourceSave, "h1", { sid: "ct:101", state: "stopped", comment: "" }, false);
+    await h.call(IPC_ADMIN.haResourceDelete, "h1", "vm:100");
+    expect(h.writes()).toEqual([
+      { m: "POST", p: "/cluster/ha/resources", q: { sid: "vm:100", state: "started", max_restart: 2 } },
+      { m: "PUT", p: "/cluster/ha/resources/ct:101", q: { state: "stopped", delete: "comment" } },
+      { m: "DELETE", p: "/cluster/ha/resources/vm:100", q: undefined },
+    ]);
+    await expect(h.call(IPC_ADMIN.haResourceDelete, "h1", "vm:100/../x")).rejects.toThrow("ressource invalide");
+    await expect(h.call(IPC_ADMIN.haResourceSave, "h1", { sid: "vm:100" }, "yes")).rejects.toThrow(
+      "parametre invalide",
+    );
+  });
+
+  it("ha rules: create, update with type, delete", async () => {
+    const h = nodeH();
+    const rule = { rule: "pref-a", type: "node-affinity", resources: ["vm:100"], nodes: ["jarvis:1"], strict: false };
+    await h.call(IPC_ADMIN.haRuleSave, "h1", rule, true);
+    await h.call(IPC_ADMIN.haRuleSave, "h1", rule, false);
+    await h.call(IPC_ADMIN.haRuleDelete, "h1", "pref-a");
+    expect(h.writes()).toEqual([
+      {
+        m: "POST",
+        p: "/cluster/ha/rules",
+        q: { type: "node-affinity", rule: "pref-a", resources: "vm:100", nodes: "jarvis:1", strict: 0 },
+      },
+      {
+        m: "PUT",
+        p: "/cluster/ha/rules/pref-a",
+        q: { type: "node-affinity", resources: "vm:100", nodes: "jarvis:1", strict: 0 },
+      },
+      { m: "DELETE", p: "/cluster/ha/rules/pref-a", q: undefined },
+    ]);
+    await expect(h.call(IPC_ADMIN.haRuleDelete, "h1", "../x")).rejects.toThrow("regle invalide");
+    await expect(h.call(IPC_ADMIN.haRuleSave, "h1", { ...rule, nodes: ["a b"] }, true)).rejects.toThrow(
+      "noeud invalide",
+    );
+    expect(h.writes()).toHaveLength(3);
+  });
+
+  it("ha status is read as is", async () => {
+    const h = nodeH((m, p) =>
+      m === "GET" && p === "/cluster/ha/status/current" ? [{ id: "quorum", type: "quorum", quorate: 1 }] : undefined,
+    );
+    expect(await h.call(IPC_ADMIN.haStatus, "h1")).toEqual([{ id: "quorum", type: "quorum", quorate: 1 }]);
+  });
+
+  it("ceph:status returns null on the measured error, rethrows others", async () => {
+    const missing = nodeH((m, p) => {
+      if (p === "/nodes/jarvis/ceph/status") throw new Error("binary not installed: /usr/bin/ceph-mon");
+    });
+    expect(await missing.call(IPC_ADMIN.cephStatus, "h1", "jarvis")).toBeNull();
+    const down = nodeH((m, p) => {
+      if (p === "/nodes/jarvis/ceph/status") throw new Error("timeout apres 10000 ms");
+    });
+    await expect(down.call(IPC_ADMIN.cephStatus, "h1", "jarvis")).rejects.toThrow("timeout");
+    const ok = nodeH((m, p) => (p === "/nodes/jarvis/ceph/status" ? { health: { status: "HEALTH_OK" } } : undefined));
+    expect(await ok.call(IPC_ADMIN.cephStatus, "h1", "jarvis")).toEqual({ health: { status: "HEALTH_OK" } });
+  });
+
+  it("node name is validated everywhere", async () => {
+    const h = nodeH();
+    await expect(h.call(IPC_ADMIN.nodeServices, "h1", "../x")).rejects.toThrow("noeud invalide");
+    await expect(h.call(IPC_ADMIN.nodeStatus, "h1", undefined)).rejects.toThrow("noeud invalide");
+    expect(h.requests).toHaveLength(0);
+  });
+
+  it("journal: 6000 refused, bounds forwarded, array of lines", async () => {
+    const h = nodeH((m, p) => (p === "/nodes/jarvis/journal" ? ["a", "b", 3] : undefined));
+    await expect(h.call(IPC_ADMIN.nodeJournal, "h1", "jarvis", { lastentries: 6000 })).rejects.toThrow("invalide");
+    expect(h.requests).toHaveLength(0);
+    expect(await h.call(IPC_ADMIN.nodeJournal, "h1", "jarvis", { lastentries: 500 })).toEqual(["a", "b"]);
+    await h.call(IPC_ADMIN.nodeJournal, "h1", "jarvis", { since: 100, until: 200 });
+    expect(h.requests.map((r) => r.q)).toEqual([{ lastentries: 500 }, { since: 100, until: 200 }]);
+  });
+
+  it("syslog: start and limit bounded", async () => {
+    const h = nodeH((m, p) => (p === "/nodes/jarvis/syslog" ? [{ n: 1, t: "line" }] : undefined));
+    expect(await h.call(IPC_ADMIN.nodeSyslog, "h1", "jarvis", 0, 500)).toEqual([{ n: 1, t: "line" }]);
+    expect(h.requests[0]?.q).toEqual({ start: 0, limit: 500 });
+    await expect(h.call(IPC_ADMIN.nodeSyslog, "h1", "jarvis", 0, 501)).rejects.toThrow("limite invalide");
+    await expect(h.call(IPC_ADMIN.nodeSyslog, "h1", "jarvis", undefined, 10)).rejects.toThrow("debut invalide");
+  });
+
+  it("service-action: only listed services and the four actions", async () => {
+    const h = nodeH();
+    expect(await h.call(IPC_ADMIN.nodeServiceAction, "h1", "jarvis", "chrony", "restart")).toBe(UPID);
+    expect(h.writes()).toEqual([{ m: "POST", p: "/nodes/jarvis/services/chrony/restart", q: undefined }]);
+    await expect(h.call(IPC_ADMIN.nodeServiceAction, "h1", "jarvis", "sshd", "restart")).rejects.toThrow(
+      "service inconnu",
+    );
+    await expect(h.call(IPC_ADMIN.nodeServiceAction, "h1", "jarvis", "chrony", "enable")).rejects.toThrow(
+      "action invalide",
+    );
+    await expect(h.call(IPC_ADMIN.nodeServiceAction, "h1", "jarvis", "../x", "start")).rejects.toThrow(
+      "service inconnu",
+    );
+    expect(h.writes()).toHaveLength(1);
+  });
+
+  it("apt: refresh returns the UPID, changelog validates the package name", async () => {
+    const h = nodeH((m, p) => (p === "/nodes/jarvis/apt/changelog" ? "changelog text" : undefined));
+    expect(await h.call(IPC_ADMIN.aptRefresh, "h1", "jarvis")).toBe(UPID);
+    expect(await h.call(IPC_ADMIN.aptChangelog, "h1", "jarvis", "cifs-utils", "2:7.0-1")).toBe("changelog text");
+    expect(h.requests.at(-1)?.q).toEqual({ name: "cifs-utils", version: "2:7.0-1" });
+    for (const n of ["-x", "a;b", "A", "a b", "../x", undefined])
+      await expect(h.call(IPC_ADMIN.aptChangelog, "h1", "jarvis", n)).rejects.toThrow("paquet invalide");
+    await expect(h.call(IPC_ADMIN.aptChangelog, "h1", "jarvis", "ok-pkg", "1 2")).rejects.toThrow("version invalide");
+  });
+
+  it("apt: updates parsed, repos and versions read", async () => {
+    const h = nodeH((m, p) => {
+      if (p === "/nodes/jarvis/apt/update") return m === "GET" ? [{ Package: "cifs-utils", Version: "2" }] : undefined;
+      if (p === "/nodes/jarvis/apt/repositories") return { files: [], digest: "d" };
+      if (p === "/nodes/jarvis/apt/versions") return [{ Package: "pve-manager", Version: "9.1.1" }];
+      return undefined;
+    });
+    expect(await h.call(IPC_ADMIN.aptUpdates, "h1", "jarvis")).toEqual([{ name: "cifs-utils", version: "2" }]);
+    expect(await h.call(IPC_ADMIN.aptRepos, "h1", "jarvis")).toEqual({ files: [], digest: "d" });
+    expect(await h.call(IPC_ADMIN.aptVersions, "h1", "jarvis")).toEqual([{ Package: "pve-manager", Version: "9.1.1" }]);
+  });
+
+  it("cert:upload sends the key once, logs nothing, returns only restartedProxy", async () => {
+    const h = nodeH();
+    const res = await h.call(IPC_ADMIN.certUpload, "h1", "jarvis", { certificates: CERT, key: KEY, force: true });
+    expect(res).toEqual({ restartedProxy: true });
+    expect(h.writes()).toEqual([
+      {
+        m: "POST",
+        p: "/nodes/jarvis/certificates/custom",
+        q: { certificates: CERT, key: KEY, force: 1, restart: 1 },
+      },
+    ]);
+    expect(JSON.stringify(res)).not.toContain(KEY_BODY);
+    expect(JSON.stringify(h.log.mock.calls)).not.toContain(KEY_BODY);
+  });
+
+  it("cert:upload without key, and refusals never echo the key", async () => {
+    const h = nodeH();
+    await h.call(IPC_ADMIN.certUpload, "h1", "jarvis", { certificates: CERT, force: false });
+    expect(h.writes()[0]?.q).toEqual({ certificates: CERT, force: 0, restart: 1 });
+    let err: unknown;
+    try {
+      await h.call(IPC_ADMIN.certUpload, "h1", "jarvis", {
+        certificates: CERT,
+        key: `${KEY_BODY} not pem`,
+        force: false,
+      });
+    } catch (e) {
+      err = e;
+    }
+    expect((err as Error).message).toBe("cle invalide");
+    expect(String(err)).not.toContain(KEY_BODY);
+    await expect(h.call(IPC_ADMIN.certUpload, "h1", "jarvis", { certificates: "nope", force: false })).rejects.toThrow(
+      "certificat invalide",
+    );
+    await expect(h.call(IPC_ADMIN.certUpload, "h1", "jarvis", { certificates: CERT, force: "1" })).rejects.toThrow(
+      "parametre invalide",
+    );
+    expect(h.writes()).toHaveLength(1);
+    expect(JSON.stringify(h.log.mock.calls)).not.toContain(KEY_BODY);
+  });
+
+  it("cert:upload does not leak the key through a PVE error", async () => {
+    const h = nodeH((m, p) => {
+      if (m === "POST" && p.endsWith("/certificates/custom")) throw new Error("pem invalide");
+    });
+    await expect(
+      h.call(IPC_ADMIN.certUpload, "h1", "jarvis", { certificates: CERT, key: KEY, force: false }),
+    ).rejects.toThrow("pem invalide");
+    expect(JSON.stringify(h.log.mock.calls)).not.toContain(KEY_BODY);
+  });
+
+  it("cert:delete-custom restarts the proxy", async () => {
+    const h = nodeH();
+    await h.call(IPC_ADMIN.certDeleteCustom, "h1", "jarvis");
+    expect(h.writes()).toEqual([{ m: "DELETE", p: "/nodes/jarvis/certificates/custom", q: { restart: 1 } }]);
+  });
+
+  it("dns, time, status and cert info are read-only passthroughs", async () => {
+    const h = nodeH((m, p) => {
+      if (p === "/nodes/jarvis/dns") return { dns1: "10.0.0.1", search: "home.lan" };
+      if (p === "/nodes/jarvis/time") return { timezone: "UTC", time: 1 };
+      if (p === "/nodes/jarvis/status") return { uptime: 5 };
+      if (p === "/nodes/jarvis/certificates/info") return [{ filename: "pve-root-ca.pem" }, 3];
+      return undefined;
+    });
+    expect(await h.call(IPC_ADMIN.nodeDns, "h1", "jarvis")).toEqual({ dns1: "10.0.0.1", search: "home.lan" });
+    expect(await h.call(IPC_ADMIN.nodeTime, "h1", "jarvis")).toEqual({ timezone: "UTC", time: 1 });
+    expect(await h.call(IPC_ADMIN.nodeStatus, "h1", "jarvis")).toEqual({ uptime: 5 });
+    expect(await h.call(IPC_ADMIN.certInfo, "h1", "jarvis")).toEqual([{ filename: "pve-root-ca.pem" }]);
     expect(h.writes()).toHaveLength(0);
   });
 });

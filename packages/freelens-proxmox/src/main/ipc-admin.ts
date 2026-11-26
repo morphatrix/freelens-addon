@@ -28,6 +28,7 @@ import {
   isEntryCidr,
   isFwComment,
   isFwName,
+  isNodeName,
   levelOf,
   parseAliases,
   parseFwGroups,
@@ -39,6 +40,24 @@ import {
   parseRules,
   parseScope,
 } from "../common/admin/firewall";
+import {
+  checkHaResource,
+  checkHaRule,
+  checkJournal,
+  checkSyslog,
+  isCephMissing,
+  isHaSid,
+  isPackageName,
+  isPackageVersion,
+  isRuleId,
+  parseHaResources,
+  parseHaRules,
+  parseServices,
+  parseUpdates,
+  pemCertificates,
+  pemKey,
+  SERVICE_ACTIONS,
+} from "../common/admin/node-admin";
 import { IPC_ADMIN } from "../common/ipc-admin";
 import { isTokenId } from "../common/validate";
 
@@ -67,6 +86,7 @@ import type {
   FwRuleDraft,
   FwScope,
 } from "../common/admin/firewall";
+import type { AptUpdate, HaResource, HaRule, NodeService } from "../common/admin/node-admin";
 import type { HostRegistry } from "./hosts/registry";
 import type { PveTransport } from "./pve/client";
 
@@ -419,8 +439,15 @@ export function registerAdminHandlers(on: (ch: string, fn: (...a: any[]) => unkn
       const d = digest(dig);
       const checked = checkOptions(set as Record<string, unknown>, del as string[], sc);
       if (Object.keys(checked.params).length === 0 && checked.del.length === 0) throw new Error("aucune modification");
-      if (checked.params.enable === 1 && sc.kind !== "guest" && confirmAccess !== true)
-        throw new Error("confirmation d acces requise");
+      if (sc.kind !== "guest" && confirmAccess !== true) {
+        if (checked.params.enable === 1) throw new Error("confirmation d acces requise");
+        const policy = checked.params.policy_in;
+        const risky = policy === "DROP" || policy === "REJECT" || checked.del.includes("policy_in");
+        if (risky && checked.params.enable === undefined) {
+          const cur = parseFwOptions(await req<unknown>(hostId as string, "GET", `${fwBase(sc)}/options`), levelOf(sc));
+          if (cur.options.enable === true) throw new Error("confirmation d acces requise");
+        }
+      }
       await req(
         hostId as string,
         "PUT",
@@ -600,5 +627,210 @@ export function registerAdminHandlers(on: (ch: string, fn: (...a: any[]) => unkn
       throw new Error("limite invalide");
     if (typeof start !== "number" || !Number.isInteger(start) || start < 0) throw new Error("debut invalide");
     return parseLog(await req<unknown>(hostId as string, "GET", `${fwBase(sc)}/log`, { limit, start }));
+  });
+  const nodeName = (v: unknown): string => {
+    if (!isNodeName(v)) throw new Error("noeud invalide");
+    return v;
+  };
+  const objects = (raw: unknown): Record<string, unknown>[] =>
+    Array.isArray(raw) ? raw.filter((e): e is Record<string, unknown> => typeof e === "object" && e !== null) : [];
+  const object = (raw: unknown): Record<string, unknown> =>
+    typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const readServices = async (hostId: string, node: string): Promise<NodeService[]> =>
+    parseServices(await req<unknown>(hostId, "GET", `/nodes/${node}/services`));
+
+  on(
+    IPC_ADMIN.haStatus,
+    async (hostId: unknown): Promise<Record<string, unknown>[]> =>
+      objects(await req<unknown>(knownHost(hostId), "GET", "/cluster/ha/status/current")),
+  );
+
+  on(
+    IPC_ADMIN.haResources,
+    async (hostId: unknown): Promise<HaResource[]> =>
+      parseHaResources(await req<unknown>(knownHost(hostId), "GET", "/cluster/ha/resources")),
+  );
+
+  on(IPC_ADMIN.haResourceSave, async (hostId: unknown, draft: unknown, isNew: unknown): Promise<void> => {
+    knownHost(hostId);
+    const c = checkHaResource(draft);
+    const create = bool(isNew);
+    if (create) await req(hostId as string, "POST", "/cluster/ha/resources", { sid: c.sid, ...c.params });
+    else
+      await req(
+        hostId as string,
+        "PUT",
+        `/cluster/ha/resources/${c.sid}`,
+        compact({ ...c.params, delete: c.cleared.length ? c.cleared.join(",") : undefined }),
+      );
+  });
+
+  on(IPC_ADMIN.haResourceDelete, async (hostId: unknown, sid: unknown): Promise<void> => {
+    knownHost(hostId);
+    if (!isHaSid(sid)) throw new Error("ressource invalide");
+    await req(hostId as string, "DELETE", `/cluster/ha/resources/${sid}`);
+  });
+
+  on(
+    IPC_ADMIN.haRules,
+    async (hostId: unknown): Promise<HaRule[]> =>
+      parseHaRules(await req<unknown>(knownHost(hostId), "GET", "/cluster/ha/rules")),
+  );
+
+  on(IPC_ADMIN.haRuleSave, async (hostId: unknown, draft: unknown, isNew: unknown): Promise<void> => {
+    knownHost(hostId);
+    const c = checkHaRule(draft);
+    if (bool(isNew))
+      await req(hostId as string, "POST", "/cluster/ha/rules", { type: c.type, rule: c.rule, ...c.params });
+    else
+      await req(
+        hostId as string,
+        "PUT",
+        `/cluster/ha/rules/${c.rule}`,
+        compact({ type: c.type, ...c.params, delete: c.cleared.length ? c.cleared.join(",") : undefined }),
+      );
+  });
+
+  on(IPC_ADMIN.haRuleDelete, async (hostId: unknown, rule: unknown): Promise<void> => {
+    knownHost(hostId);
+    if (!isRuleId(rule)) throw new Error("regle invalide");
+    await req(hostId as string, "DELETE", `/cluster/ha/rules/${rule}`);
+  });
+
+  on(
+    IPC_ADMIN.nodeStatus,
+    async (hostId: unknown, node: unknown): Promise<Record<string, unknown>> =>
+      object(await req<unknown>(knownHost(hostId), "GET", `/nodes/${nodeName(node)}/status`)),
+  );
+  on(
+    IPC_ADMIN.nodeDns,
+    async (hostId: unknown, node: unknown): Promise<Record<string, unknown>> =>
+      object(await req<unknown>(knownHost(hostId), "GET", `/nodes/${nodeName(node)}/dns`)),
+  );
+  on(
+    IPC_ADMIN.nodeTime,
+    async (hostId: unknown, node: unknown): Promise<Record<string, unknown>> =>
+      object(await req<unknown>(knownHost(hostId), "GET", `/nodes/${nodeName(node)}/time`)),
+  );
+
+  on(IPC_ADMIN.nodeServices, async (hostId: unknown, node: unknown): Promise<NodeService[]> => {
+    knownHost(hostId);
+    return readServices(hostId as string, nodeName(node));
+  });
+
+  on(
+    IPC_ADMIN.nodeServiceAction,
+    async (hostId: unknown, node: unknown, service: unknown, action: unknown): Promise<string> => {
+      knownHost(hostId);
+      const n = nodeName(node);
+      if (!(SERVICE_ACTIONS as readonly unknown[]).includes(action)) throw new Error("action invalide");
+      const known = await readServices(hostId as string, n);
+      if (typeof service !== "string" || !known.some((s) => s.name === service)) throw new Error("service inconnu");
+      return String(
+        await req<unknown>(hostId as string, "POST", `/nodes/${n}/services/${service}/${action as string}`),
+      );
+    },
+  );
+
+  on(IPC_ADMIN.nodeJournal, async (hostId: unknown, node: unknown, opts: unknown): Promise<string[]> => {
+    knownHost(hostId);
+    const n = nodeName(node);
+    const q = checkJournal(opts);
+    const lines = await req<unknown>(hostId as string, "GET", `/nodes/${n}/journal`, q);
+    return Array.isArray(lines) ? lines.filter((l): l is string => typeof l === "string") : [];
+  });
+
+  on(
+    IPC_ADMIN.nodeSyslog,
+    async (hostId: unknown, node: unknown, start: unknown, limit: unknown): Promise<FwLogLine[]> => {
+      knownHost(hostId);
+      const n = nodeName(node);
+      const q = checkSyslog(start, limit);
+      return parseLog(await req<unknown>(hostId as string, "GET", `/nodes/${n}/syslog`, q));
+    },
+  );
+
+  on(
+    IPC_ADMIN.aptUpdates,
+    async (hostId: unknown, node: unknown): Promise<AptUpdate[]> =>
+      parseUpdates(await req<unknown>(knownHost(hostId), "GET", `/nodes/${nodeName(node)}/apt/update`)),
+  );
+  on(
+    IPC_ADMIN.aptRefresh,
+    async (hostId: unknown, node: unknown): Promise<string> =>
+      String(await req<unknown>(knownHost(hostId), "POST", `/nodes/${nodeName(node)}/apt/update`)),
+  );
+  on(
+    IPC_ADMIN.aptChangelog,
+    async (hostId: unknown, node: unknown, name: unknown, version?: unknown): Promise<string> => {
+      knownHost(hostId);
+      const n = nodeName(node);
+      if (!isPackageName(name)) throw new Error("paquet invalide");
+      if (version !== undefined && !isPackageVersion(version)) throw new Error("version invalide");
+      const out = await req<unknown>(
+        hostId as string,
+        "GET",
+        `/nodes/${n}/apt/changelog`,
+        compact({ name, version: version as string | undefined }),
+      );
+      return typeof out === "string" ? out : "";
+    },
+  );
+  on(
+    IPC_ADMIN.aptRepos,
+    async (hostId: unknown, node: unknown): Promise<Record<string, unknown>> =>
+      object(await req<unknown>(knownHost(hostId), "GET", `/nodes/${nodeName(node)}/apt/repositories`)),
+  );
+  on(
+    IPC_ADMIN.aptVersions,
+    async (hostId: unknown, node: unknown): Promise<Record<string, unknown>[]> =>
+      objects(await req<unknown>(knownHost(hostId), "GET", `/nodes/${nodeName(node)}/apt/versions`)),
+  );
+
+  on(
+    IPC_ADMIN.certInfo,
+    async (hostId: unknown, node: unknown): Promise<Record<string, unknown>[]> =>
+      objects(await req<unknown>(knownHost(hostId), "GET", `/nodes/${nodeName(node)}/certificates/info`)),
+  );
+
+  /**
+   * The private key travels renderer -> main -> PVE in this one call: it is never logged, never put in an
+   * error message and never returned. A custom certificate replaces the pveproxy one, so a pinned
+   * fingerprint of the host stops matching: the caller tells the user, pinning is not touched here.
+   */
+  on(
+    IPC_ADMIN.certUpload,
+    async (hostId: unknown, node: unknown, draft: unknown): Promise<{ restartedProxy: true }> => {
+      knownHost(hostId);
+      const n = nodeName(node);
+      if (typeof draft !== "object" || draft === null) throw new Error("certificat invalide");
+      const d = draft as Record<string, unknown>;
+      const certificates = pemCertificates(d.certificates);
+      const key = d.key === undefined ? undefined : pemKey(d.key);
+      const force = bool(d.force);
+      await req(
+        hostId as string,
+        "POST",
+        `/nodes/${n}/certificates/custom`,
+        compact({ certificates, key, force: force ? 1 : 0, restart: 1 }),
+      );
+      return { restartedProxy: true };
+    },
+  );
+
+  on(IPC_ADMIN.certDeleteCustom, async (hostId: unknown, node: unknown): Promise<void> => {
+    knownHost(hostId);
+    await req(hostId as string, "DELETE", `/nodes/${nodeName(node)}/certificates/custom`, { restart: 1 });
+  });
+
+  on(IPC_ADMIN.cephStatus, async (hostId: unknown, node: unknown): Promise<Record<string, unknown> | null> => {
+    knownHost(hostId);
+    const n = nodeName(node);
+    try {
+      return object(await req<unknown>(hostId as string, "GET", `/nodes/${n}/ceph/status`));
+    } catch (e) {
+      if (isCephMissing(e)) return null;
+      throw e;
+    }
   });
 }
