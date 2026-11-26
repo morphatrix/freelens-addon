@@ -2,10 +2,11 @@ import { randomBytes } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { basename } from "node:path";
 import { IPC_STORAGE } from "../common/ipc-storage";
+import { checkNetDelete, checkNetDraft, netDeletes, netParams, parseNetwork } from "../common/network";
 import { parseAplinfo, parseContent } from "../common/storage-content";
 import { isStorageName } from "../common/validate";
 
-import type { DownloadUrlRequest, IsoPick, UploadProgress, UrlMetadata } from "../common/ipc-storage";
+import type { DownloadUrlRequest, IsoPick, NetListResult, UploadProgress, UrlMetadata } from "../common/ipc-storage";
 import type { AplEntry, StorageItem } from "../common/storage-content";
 import type { PveTransport } from "./pve/client";
 
@@ -38,6 +39,16 @@ const URL_MAX = 2048;
 const IMAGE_NAME = /\.(iso|img)$/i;
 const TEMPLATE_NAME = /\.tar\.(gz|xz|zst|bz2)$/i;
 
+const FS_SYSCALLS: readonly string[] = ["stat", "lstat", "fstat", "open", "read", "access", "close"];
+
+/** True for a local file error (stat, open, read), or any error that quotes the local path. */
+function isLocalFileError(e: unknown, path: string): boolean {
+  if (!(e instanceof Error)) return false;
+  const x = e as Error & { code?: unknown; syscall?: unknown };
+  if (typeof x.syscall === "string" && FS_SYSCALLS.includes(x.syscall)) return true;
+  return e.message.includes(path);
+}
+
 const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null;
 
 /** Default picker: the native dialog of the main process, opened only when called. */
@@ -49,9 +60,13 @@ async function electronPick(): Promise<PickedFile | null> {
   });
   const path = res.filePaths[0];
   if (res.canceled || path === undefined) return null;
-  const st = await stat(path);
-  if (!st.isFile()) throw new Error("fichier introuvable");
-  return { path, size: st.size };
+  try {
+    const st = await stat(path);
+    if (!st.isFile()) throw new Error("fichier introuvable");
+    return { path, size: st.size };
+  } catch {
+    throw new Error("fichier introuvable");
+  }
 }
 
 export function registerStorageHandlers(
@@ -80,6 +95,9 @@ export function registerStorageHandlers(
   };
   const urlOf = (u: unknown): string => {
     if (typeof u !== "string" || u.length > URL_MAX || !URL_RE.test(u)) throw new Error("url invalide");
+    // Credentials would end up in the PVE task log.
+    const authority = u.slice(u.indexOf("//") + 2).split(/[/?#]/, 1)[0] ?? "";
+    if (authority.includes("@")) throw new Error("url invalide");
     return u;
   };
   const fileName = (n: unknown, kind: "iso" | "vztmpl"): string => {
@@ -119,7 +137,12 @@ export function registerStorageHandlers(
   );
 
   on(IPC_STORAGE.isoPick, async (): Promise<IsoPick | null> => {
-    const file = await pick();
+    let file: PickedFile | null;
+    try {
+      file = await pick();
+    } catch {
+      throw new Error("fichier introuvable");
+    }
     if (file === null) return null;
     const name = basename(file.path);
     if (!FILENAME.test(name) || !IMAGE_NAME.test(name)) throw new Error("nom de fichier invalide");
@@ -140,7 +163,7 @@ export function registerStorageHandlers(
       // One upload per token: it is burned whether the upload succeeds or not.
       if (entry !== undefined) files.delete(token);
       if (entry === undefined || entry.expires <= now()) throw new Error("fichier introuvable");
-      const t = await transport(r.hostId);
+      // Registered before the first await: a duplicate id or a cancel during the wait is handled.
       const ctl = new AbortController();
       uploads.set(uploadId, ctl);
       let last = Number.NEGATIVE_INFINITY;
@@ -149,6 +172,8 @@ export function registerStorageHandlers(
         emit(IPC_STORAGE.evUploadProgress, p);
       };
       try {
+        const t = await transport(r.hostId);
+        if (ctl.signal.aborted) throw new Error("envoi annule");
         const res = await t.upload(
           `${r.base}/storage/${s}/upload`,
           { content: "iso", filename: entry.name },
@@ -164,6 +189,9 @@ export function registerStorageHandlers(
         const upid = expectUpid(res);
         send(entry.size);
         return upid;
+      } catch (e) {
+        if (isLocalFileError(e, entry.path)) throw new Error("fichier introuvable");
+        throw e;
       } finally {
         uploads.delete(uploadId);
       }
@@ -246,4 +274,56 @@ export function registerStorageHandlers(
       );
     },
   );
+
+  const readNet = async (hostId: string, base: string) => {
+    const { data, extra } = await (await transport(hostId)).requestRaw<unknown>("GET", `${base}/network`);
+    return { ifaces: parseNetwork(data), extra };
+  };
+
+  on(IPC_STORAGE.netList, async (hostId: string, node: string): Promise<NetListResult> => {
+    const r = nodeRef(hostId, node);
+    const { ifaces, extra } = await readNet(r.hostId, r.base);
+    const out: NetListResult = { ifaces };
+    if (typeof extra.changes === "string" && extra.changes !== "") out.changes = extra.changes;
+    return out;
+  });
+
+  on(IPC_STORAGE.netCreate, async (hostId: string, node: string, draft: unknown): Promise<void> => {
+    const r = nodeRef(hostId, node);
+    const d = checkNetDraft(draft, (await readNet(r.hostId, r.base)).ifaces, "create");
+    await (await transport(r.hostId)).request<unknown>("POST", `${r.base}/network`, {
+      iface: d.iface,
+      type: d.type,
+      ...netParams(d),
+    });
+  });
+
+  on(IPC_STORAGE.netUpdate, async (hostId: string, node: string, draft: unknown): Promise<void> => {
+    const r = nodeRef(hostId, node);
+    const { ifaces } = await readNet(r.hostId, r.base);
+    const d = checkNetDraft(draft, ifaces, "update");
+    const existing = ifaces.find((i) => i.iface === d.iface);
+    const del = existing === undefined ? [] : netDeletes(d, existing);
+    const params: Record<string, string | number> = { type: d.type, ...netParams(d) };
+    if (del.length > 0) params.delete = del.join(",");
+    await (await transport(r.hostId)).request<unknown>("PUT", `${r.base}/network/${d.iface}`, params);
+  });
+
+  on(IPC_STORAGE.netDelete, async (hostId: string, node: string, iface: string): Promise<null> => {
+    const r = nodeRef(hostId, node);
+    const name = checkNetDelete(iface, (await readNet(r.hostId, r.base)).ifaces);
+    await (await transport(r.hostId)).request<unknown>("DELETE", `${r.base}/network/${name}`);
+    return null;
+  });
+
+  on(IPC_STORAGE.netApply, async (hostId: string, node: string): Promise<string> => {
+    const r = nodeRef(hostId, node);
+    return expectUpid(await (await transport(r.hostId)).request<unknown>("PUT", `${r.base}/network`));
+  });
+
+  on(IPC_STORAGE.netRevert, async (hostId: string, node: string): Promise<null> => {
+    const r = nodeRef(hostId, node);
+    await (await transport(r.hostId)).request<unknown>("DELETE", `${r.base}/network`);
+    return null;
+  });
 }

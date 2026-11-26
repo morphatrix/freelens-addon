@@ -1,4 +1,6 @@
-/** Channel names of the storage content, upload and template calls. */
+import type { NetIface } from "./network";
+
+/** Channel names of the storage content, upload, template and node network calls. */
 export const IPC_STORAGE = {
   contentList: "storage:content",
   contentDelete: "storage:content-delete",
@@ -10,6 +12,12 @@ export const IPC_STORAGE = {
   urlMetadata: "storage:url-metadata",
   aplList: "apl:list",
   aplDownload: "apl:download",
+  netList: "net:list",
+  netCreate: "net:create",
+  netUpdate: "net:update",
+  netDelete: "net:delete",
+  netApply: "net:apply",
+  netRevert: "net:revert",
 } as const;
 
 export interface UploadProgress {
@@ -37,4 +45,10 @@ export interface DownloadUrlRequest {
   checksum?: string;
   algorithm?: string;
   verifyCertificates: boolean;
+}
+
+export interface NetListResult {
+  ifaces: NetIface[];
+  /** Pending diff of /etc/network/interfaces.new, present only while changes wait to be applied. */
+  changes?: string;
 }

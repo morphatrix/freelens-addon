@@ -8,7 +8,13 @@ import type { PveTransport } from "./pve/client";
 const UPID = "UPID:pve1:0000ABCD:0000000A:0000000B:imgcopy:100:root@pam:";
 
 function harness(
-  over: { request?: (m: string, p: string, q?: unknown) => unknown; upload?: PveTransport["upload"] } = {},
+  over: {
+    request?: (m: string, p: string, q?: unknown) => unknown;
+    upload?: PveTransport["upload"];
+    extra?: Record<string, unknown>;
+    pick?: () => Promise<{ path: string; size: number } | null>;
+    transport?: () => Promise<PveTransport>;
+  } = {},
 ) {
   const handlers = new Map<string, (...a: any[]) => unknown>();
   const requests: { m: string; p: string; q?: unknown }[] = [];
@@ -17,6 +23,10 @@ function harness(
     request: async (m: string, p: string, q?: unknown) => {
       requests.push({ m, p, q });
       return over.request ? over.request(m, p, q) : UPID;
+    },
+    requestRaw: async (m: string, p: string, q?: unknown) => {
+      requests.push({ m, p, q });
+      return { data: over.request ? over.request(m, p, q) : UPID, extra: over.extra ?? {} };
     },
     upload: over.upload ?? (async () => UPID),
   } as unknown as PveTransport;
@@ -35,9 +45,9 @@ function harness(
       if (typeof u !== "string" || !u.startsWith("UPID:")) throw new Error("reponse inattendue de Proxmox");
       return u;
     },
-    transport: async () => t,
+    transport: over.transport ?? (async () => t),
     emit: (ch, ...args) => void events.push({ ch, args }),
-    pickFile: async () => ({ path: "/tmp/debian.iso", size: 1000 }),
+    pickFile: over.pick ?? (async () => ({ path: "/tmp/debian.iso", size: 1000 })),
     now: () => clock,
   };
   registerStorageHandlers((ch, fn) => void handlers.set(ch, fn), deps);
@@ -247,5 +257,167 @@ describe("templates", () => {
     const before = h.requests.length;
     await expect(h.call(C.aplDownload, "h1", "pve", "local", "evil.tar.zst")).rejects.toThrow("template inconnu");
     expect(h.requests.slice(before).every((r) => r.m === "GET")).toBe(true);
+  });
+});
+
+describe("credentials in urls", () => {
+  const ok = { filename: "a.iso", content: "iso", verifyCertificates: true };
+  it("refuses user:pass@ and user@ in downloadUrl and urlMetadata", async () => {
+    const h = harness();
+    for (const url of [
+      "https://user:pass@example.org/a.iso",
+      "https://user@example.org/a.iso",
+      "http://:pw@example.org/a.iso",
+      "https://@example.org/a.iso",
+    ]) {
+      await expect(h.call(C.downloadUrl, "h1", "pve", "local", { ...ok, url })).rejects.toThrow("url invalide");
+      await expect(h.call(C.urlMetadata, "h1", "pve", url)).rejects.toThrow("url invalide");
+    }
+    expect(h.requests).toEqual([]);
+    await h.call(C.urlMetadata, "h1", "pve", "https://example.org/a@b.iso?x=a@b");
+    expect(h.requests).toHaveLength(1);
+  });
+});
+
+describe("local file errors never leak the path", () => {
+  const enoent = () =>
+    Object.assign(new Error("ENOENT: no such file or directory, stat '/home/secret/x.iso'"), { code: "ENOENT" });
+  it("isoPick maps any picker error to fichier introuvable", async () => {
+    const h = harness({
+      pick: async () => {
+        throw enoent();
+      },
+    });
+    const err = await (h.call(C.isoPick) as Promise<unknown>).catch((e: Error) => e);
+    expect((err as Error).message).toBe("fichier introuvable");
+  });
+  it("isoUpload maps an fs error of the transport to fichier introuvable", async () => {
+    const upload = (async () => {
+      throw Object.assign(new Error("EACCES: permission denied, open '/tmp/debian.iso'"), {
+        code: "EACCES",
+        syscall: "open",
+        path: "/tmp/debian.iso",
+      });
+    }) as unknown as PveTransport["upload"];
+    const h = harness({ upload });
+    const p = (await h.call(C.isoPick)) as { token: string };
+    const err = await (h.call(C.isoUpload, "h1", "pve", "local", p.token, "upload-0001") as Promise<unknown>).catch(
+      (e: Error) => e,
+    );
+    expect((err as Error).message).toBe("fichier introuvable");
+    expect(JSON.stringify(err)).not.toContain("/tmp");
+  });
+  it("leaves network errors untouched", async () => {
+    const upload = (async () => {
+      throw Object.assign(new Error("connexion refusee"), { code: "ECONNREFUSED", syscall: "connect" });
+    }) as unknown as PveTransport["upload"];
+    const h = harness({ upload });
+    const p = (await h.call(C.isoPick)) as { token: string };
+    await expect(h.call(C.isoUpload, "h1", "pve", "local", p.token, "upload-0001")).rejects.toThrow(
+      "connexion refusee",
+    );
+  });
+});
+
+describe("upload registration race", () => {
+  it("registers the upload before the first await: duplicate id and cancel are handled", async () => {
+    let release!: (t: PveTransport) => void;
+    const gate = new Promise<PveTransport>((r) => (release = r));
+    let signal: AbortSignal | undefined;
+    const upload = (async (_p: string, _f: unknown, _file: unknown, _o: unknown, s: AbortSignal) => {
+      signal = s;
+      return UPID;
+    }) as unknown as PveTransport["upload"];
+    const h = harness({ upload, transport: () => gate });
+    const a = (await h.call(C.isoPick)) as { token: string };
+    const b = (await h.call(C.isoPick)) as { token: string };
+    const run = h.call(C.isoUpload, "h1", "pve", "local", a.token, "upload-0001") as Promise<unknown>;
+    await expect(h.call(C.isoUpload, "h1", "pve", "local", b.token, "upload-0001")).rejects.toThrow(
+      "envoi deja en cours",
+    );
+    await h.call(C.uploadCancel, "upload-0001");
+    release({ upload } as unknown as PveTransport);
+    await expect(run).rejects.toThrow("envoi annule");
+    expect(signal).toBeUndefined();
+  });
+});
+
+describe("node network", () => {
+  const RAW = [
+    { iface: "nic0", type: "eth", active: 1, method: "manual" },
+    {
+      iface: "vmbr0",
+      type: "bridge",
+      active: 1,
+      autostart: 1,
+      bridge_ports: "nic0",
+      cidr: "10.0.0.10/24",
+      gateway: "10.0.0.1",
+    },
+  ];
+  it("netList returns ifaces and surfaces changes", async () => {
+    const h = harness({ request: () => RAW, extra: { changes: "--- a\n+++ b" } });
+    const r = (await h.call(C.netList, "h1", "pve")) as { ifaces: { iface: string }[]; changes?: string };
+    expect(r.ifaces.map((i) => i.iface)).toEqual(["nic0", "vmbr0"]);
+    expect(r.changes).toBe("--- a\n+++ b");
+    expect(h.requests[0]).toMatchObject({ m: "GET", p: "/nodes/pve/network" });
+    const n = harness({ request: () => RAW });
+    expect(await n.call(C.netList, "h1", "pve")).not.toHaveProperty("changes");
+  });
+  it("netCreate posts type, name and parameters", async () => {
+    const h = harness({ request: (m) => (m === "GET" ? RAW : null) });
+    await h.call(C.netCreate, "h1", "pve", {
+      iface: "vmbr1",
+      type: "bridge",
+      autostart: true,
+      bridgePorts: "nic0",
+      bridgeVlanAware: true,
+    });
+    expect(h.requests[1]).toEqual({
+      m: "POST",
+      p: "/nodes/pve/network",
+      q: { iface: "vmbr1", type: "bridge", autostart: 1, bridge_ports: "nic0", bridge_vlan_aware: 1 },
+    });
+  });
+  it("netCreate refuses bad drafts without any mutation", async () => {
+    const h = harness({ request: () => RAW });
+    await expect(
+      h.call(C.netCreate, "h1", "pve", { iface: "vmbr0;rm", type: "bridge", autostart: true }),
+    ).rejects.toThrow("nom d interface invalide");
+    await expect(
+      h.call(C.netCreate, "h1", "pve", {
+        iface: "vmbr1",
+        type: "bridge",
+        autostart: true,
+        cidr: "10.0.0.1/24",
+        gateway: "fd00::1",
+      }),
+    ).rejects.toThrow("passerelle invalide");
+    expect(h.requests.filter((r) => r.m !== "GET")).toEqual([]);
+  });
+  it("netUpdate sends type and the delete list", async () => {
+    const h = harness({ request: (m) => (m === "GET" ? RAW : null) });
+    await h.call(C.netUpdate, "h1", "pve", {
+      iface: "vmbr0",
+      type: "bridge",
+      autostart: true,
+      bridgePorts: "nic0",
+      cidr: "10.0.0.10/24",
+    });
+    expect(h.requests[1]).toEqual({
+      m: "PUT",
+      p: "/nodes/pve/network/vmbr0",
+      q: { type: "bridge", autostart: 1, bridge_ports: "nic0", cidr: "10.0.0.10/24", delete: "gateway" },
+    });
+  });
+  it("netDelete, netApply and netRevert", async () => {
+    const h = harness({ request: (m) => (m === "GET" ? RAW : m === "PUT" ? UPID : null) });
+    expect(await h.call(C.netDelete, "h1", "pve", "vmbr0")).toBeNull();
+    expect(h.requests[1]).toEqual({ m: "DELETE", p: "/nodes/pve/network/vmbr0", q: undefined });
+    await expect(h.call(C.netDelete, "h1", "pve", "nic0")).rejects.toThrow("non supprimable");
+    expect(await h.call(C.netApply, "h1", "pve")).toBe(UPID);
+    expect(h.requests.at(-1)).toEqual({ m: "PUT", p: "/nodes/pve/network", q: undefined });
+    expect(await h.call(C.netRevert, "h1", "pve")).toBeNull();
+    expect(h.requests.at(-1)).toEqual({ m: "DELETE", p: "/nodes/pve/network", q: undefined });
   });
 });
