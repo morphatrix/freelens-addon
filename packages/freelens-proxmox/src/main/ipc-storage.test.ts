@@ -1,0 +1,251 @@
+import { describe, expect, it, vi } from "vitest";
+import { IPC_STORAGE as C } from "../common/ipc-storage";
+import { registerStorageHandlers } from "./ipc-storage";
+
+import type { StorageDeps } from "./ipc-storage";
+import type { PveTransport } from "./pve/client";
+
+const UPID = "UPID:pve1:0000ABCD:0000000A:0000000B:imgcopy:100:root@pam:";
+
+function harness(
+  over: { request?: (m: string, p: string, q?: unknown) => unknown; upload?: PveTransport["upload"] } = {},
+) {
+  const handlers = new Map<string, (...a: any[]) => unknown>();
+  const requests: { m: string; p: string; q?: unknown }[] = [];
+  const events: { ch: string; args: unknown[] }[] = [];
+  const t = {
+    request: async (m: string, p: string, q?: unknown) => {
+      requests.push({ m, p, q });
+      return over.request ? over.request(m, p, q) : UPID;
+    },
+    upload: over.upload ?? (async () => UPID),
+  } as unknown as PveTransport;
+  let clock = 0;
+  const deps: StorageDeps = {
+    knownHost: (id) => {
+      if (id !== "h1") throw new Error("hote inconnu");
+      return id;
+    },
+    nodeRef: (h, n) => {
+      if (h !== "h1") throw new Error("hote inconnu");
+      if (typeof n !== "string" || !/^[a-z0-9]+$/.test(n)) throw new Error("noeud invalide");
+      return { hostId: h, base: `/nodes/${n}` };
+    },
+    expectUpid: (u) => {
+      if (typeof u !== "string" || !u.startsWith("UPID:")) throw new Error("reponse inattendue de Proxmox");
+      return u;
+    },
+    transport: async () => t,
+    emit: (ch, ...args) => void events.push({ ch, args }),
+    pickFile: async () => ({ path: "/tmp/debian.iso", size: 1000 }),
+    now: () => clock,
+  };
+  registerStorageHandlers((ch, fn) => void handlers.set(ch, fn), deps);
+  const call = (ch: string, ...a: unknown[]) => handlers.get(ch)!(...a);
+  return { call, requests, events, tick: (ms: number) => void (clock += ms) };
+}
+
+describe("contentList", () => {
+  it("lists and parses, with an optional content filter", async () => {
+    const h = harness({ request: () => [{ volid: "local:iso/a.iso", content: "iso" }] });
+    const r = (await h.call(C.contentList, "h1", "pve", "local", "iso")) as unknown[];
+    expect(r).toHaveLength(1);
+    expect(h.requests[0]).toEqual({ m: "GET", p: "/nodes/pve/storage/local/content", q: { content: "iso" } });
+    await expect(h.call(C.contentList, "h1", "pve", "local", "evil")).rejects.toThrow("contenu invalide");
+    await expect(h.call(C.contentList, "h1", "pve", "lo/cal")).rejects.toThrow("stockage invalide");
+  });
+});
+
+describe("contentDelete", () => {
+  it("encodes the volid and returns the upid or null", async () => {
+    const h = harness();
+    expect(await h.call(C.contentDelete, "h1", "pve", "local", "local:iso/a.iso")).toBe(UPID);
+    expect(h.requests[0]?.p).toBe("/nodes/pve/storage/local/content/local%3Aiso%2Fa.iso");
+    const n = harness({ request: () => null });
+    expect(await n.call(C.contentDelete, "h1", "pve", "local", "local:iso/a.iso")).toBeNull();
+  });
+  it("refuses traversal and foreign storages", async () => {
+    const h = harness();
+    await expect(h.call(C.contentDelete, "h1", "pve", "local", "local:iso/../x")).rejects.toThrow("volid invalide");
+    await expect(h.call(C.contentDelete, "h1", "pve", "local", "other:iso/a.iso")).rejects.toThrow("volid invalide");
+    expect(h.requests).toEqual([]);
+  });
+});
+
+describe("isoUpload", () => {
+  it("refuses an unknown token without any request", async () => {
+    const h = harness();
+    await expect(h.call(C.isoUpload, "h1", "pve", "local", "nope", "upload-0001")).rejects.toThrow(
+      "fichier introuvable",
+    );
+    expect(h.requests).toEqual([]);
+  });
+
+  it("picks, uploads once with progress, and burns the token", async () => {
+    const upload = vi.fn(
+      async (_p: string, _f: Record<string, string>, _file: unknown, onProgress: (n: number) => void) => {
+        onProgress(500);
+        return UPID;
+      },
+    );
+    const h = harness({ upload: upload as unknown as PveTransport["upload"] });
+    const p = (await h.call(C.isoPick)) as { token: string; name: string; size: number };
+    expect(p).toMatchObject({ name: "debian.iso", size: 1000 });
+    expect(p.token).toMatch(/^[0-9a-f]{32}$/);
+    expect(await h.call(C.isoUpload, "h1", "pve", "local", p.token, "upload-0001")).toBe(UPID);
+    expect(upload.mock.calls[0]?.[0]).toBe("/nodes/pve/storage/local/upload");
+    expect(upload.mock.calls[0]?.[1]).toEqual({ content: "iso", filename: "debian.iso" });
+    expect(upload.mock.calls[0]?.[2]).toEqual({ path: "/tmp/debian.iso", name: "debian.iso", size: 1000 });
+    const progress = h.events.filter((e) => e.ch === C.evUploadProgress).map((e) => e.args[0]);
+    expect(progress.at(-1)).toEqual({ uploadId: "upload-0001", sent: 1000, size: 1000 });
+    await expect(h.call(C.isoUpload, "h1", "pve", "local", p.token, "upload-0002")).rejects.toThrow(
+      "fichier introuvable",
+    );
+  });
+
+  it("expires the token after 10 minutes", async () => {
+    const h = harness();
+    const p = (await h.call(C.isoPick)) as { token: string };
+    h.tick(10 * 60 * 1000 + 1);
+    await expect(h.call(C.isoUpload, "h1", "pve", "local", p.token, "upload-0001")).rejects.toThrow(
+      "fichier introuvable",
+    );
+    expect(h.requests).toEqual([]);
+  });
+
+  it("validates the upload id and cancels through its abort controller", async () => {
+    let signal: AbortSignal | undefined;
+    const upload = (async (_p: string, _f: unknown, _file: unknown, _o: unknown, s: AbortSignal) => {
+      signal = s;
+      await new Promise((_r, rej) => s.addEventListener("abort", () => rej(new Error("envoi annule"))));
+    }) as unknown as PveTransport["upload"];
+    const h = harness({ upload });
+    const p = (await h.call(C.isoPick)) as { token: string };
+    await expect(h.call(C.isoUpload, "h1", "pve", "local", p.token, "x")).rejects.toThrow(
+      "identifiant d envoi invalide",
+    );
+    const q = (await h.call(C.isoPick)) as { token: string };
+    const run = h.call(C.isoUpload, "h1", "pve", "local", q.token, "upload-0001") as Promise<unknown>;
+    await vi.waitFor(() => expect(signal).toBeDefined());
+    await h.call(C.uploadCancel, "upload-0001");
+    expect(signal?.aborted).toBe(true);
+    await expect(run).rejects.toThrow("envoi annule");
+  });
+});
+
+describe("isoPick name rule", () => {
+  it("returns null on cancel and refuses an invalid file name", async () => {
+    const mk = (file: { path: string; size: number } | null) => {
+      const handlers = new Map<string, (...a: any[]) => unknown>();
+      registerStorageHandlers((ch, fn) => void handlers.set(ch, fn), {
+        knownHost: (i) => i as string,
+        nodeRef: () => ({ hostId: "h1", base: "/nodes/pve" }),
+        expectUpid: (u) => u as string,
+        transport: async () => ({}) as PveTransport,
+        emit: () => undefined,
+        pickFile: async () => file,
+      });
+      return handlers.get(C.isoPick)!;
+    };
+    expect(await mk(null)()).toBeNull();
+    await expect(mk({ path: "/tmp/a b.iso", size: 1 })()).rejects.toThrow("nom de fichier invalide");
+    await expect(mk({ path: "/tmp/a.txt", size: 1 })()).rejects.toThrow("nom de fichier invalide");
+    expect(await mk({ path: "/tmp/a.img", size: 1 })()).toMatchObject({ name: "a.img" });
+  });
+});
+
+describe("upload progress throttle", () => {
+  it("emits one event for 10 updates within 100 ms, then the final one", async () => {
+    const holder: { h?: ReturnType<typeof harness> } = {};
+    const upload = (async (_p: string, _f: unknown, _file: unknown, onProgress: (n: number) => void) => {
+      for (let i = 1; i <= 10; i++) {
+        onProgress(i * 10);
+        holder.h?.tick(10);
+      }
+      return UPID;
+    }) as unknown as PveTransport["upload"];
+    const h = harness({ upload });
+    holder.h = h;
+    const p = (await h.call(C.isoPick)) as { token: string };
+    await h.call(C.isoUpload, "h1", "pve", "local", p.token, "upload-0001");
+    const ev = h.events.filter((e) => e.ch === C.evUploadProgress);
+    expect(ev).toHaveLength(2);
+    expect(ev[1]?.args[0]).toMatchObject({ sent: 1000 });
+  });
+});
+
+describe("downloadUrl and urlMetadata", () => {
+  const ok = { url: "https://example.org/a.iso", filename: "a.iso", content: "iso", verifyCertificates: true };
+  it("posts the validated parameters", async () => {
+    const h = harness();
+    const sum = "a".repeat(64);
+    expect(
+      await h.call(C.downloadUrl, "h1", "pve", "local", {
+        ...ok,
+        checksum: sum,
+        algorithm: "sha256",
+        verifyCertificates: false,
+      }),
+    ).toBe(UPID);
+    expect(h.requests[0]).toEqual({
+      m: "POST",
+      p: "/nodes/pve/storage/local/download-url",
+      q: {
+        url: ok.url,
+        filename: "a.iso",
+        content: "iso",
+        checksum: sum,
+        "checksum-algorithm": "sha256",
+        "verify-certificates": 0,
+      },
+    });
+  });
+  it("refuses bad input without request", async () => {
+    const h = harness();
+    const bad = (o: object) => h.call(C.downloadUrl, "h1", "pve", "local", { ...ok, ...o });
+    await expect(bad({ url: "file:///etc/passwd" })).rejects.toThrow("url invalide");
+    await expect(bad({ url: "https://a/b c" })).rejects.toThrow("url invalide");
+    await expect(bad({ filename: "../a.iso" })).rejects.toThrow("nom de fichier invalide");
+    await expect(bad({ filename: "a.txt" })).rejects.toThrow("nom de fichier invalide");
+    await expect(bad({ content: "backup" })).rejects.toThrow("contenu invalide");
+    await expect(bad({ checksum: "zz", algorithm: "sha256" })).rejects.toThrow("somme de controle invalide");
+    await expect(bad({ checksum: "a".repeat(64) })).rejects.toThrow("somme de controle invalide");
+    await expect(bad({ checksum: "a".repeat(64), algorithm: "crc" })).rejects.toThrow("algorithme invalide");
+    await expect(bad({ verifyCertificates: "yes" })).rejects.toThrow("option invalide");
+    expect(h.requests).toEqual([]);
+  });
+  it("reads url metadata", async () => {
+    const h = harness({ request: () => ({ filename: "a.iso", size: 5, mimetype: "x", junk: 1 }) });
+    expect(await h.call(C.urlMetadata, "h1", "pve", "https://example.org/a.iso")).toEqual({
+      filename: "a.iso",
+      size: 5,
+      mimetype: "x",
+    });
+    expect(h.requests[0]).toMatchObject({
+      m: "GET",
+      p: "/nodes/pve/query-url-metadata",
+      q: { url: "https://example.org/a.iso", "verify-certificates": 1 },
+    });
+    await expect(h.call(C.urlMetadata, "h1", "pve", "ftp://x")).rejects.toThrow("url invalide");
+  });
+});
+
+describe("templates", () => {
+  const apl = [{ template: "debian-12-standard_12.7-1_amd64.tar.zst", package: "debian-12-standard", type: "lxc" }];
+  it("lists parsed entries", async () => {
+    const h = harness({ request: () => apl });
+    expect(await h.call(C.aplList, "h1", "pve")).toHaveLength(1);
+  });
+  it("downloads a listed template and refuses an absent one", async () => {
+    const h = harness({ request: (m) => (m === "GET" ? apl : UPID) });
+    expect(await h.call(C.aplDownload, "h1", "pve", "local", apl[0]?.template)).toBe(UPID);
+    expect(h.requests.at(-1)).toEqual({
+      m: "POST",
+      p: "/nodes/pve/aplinfo",
+      q: { storage: "local", template: apl[0]?.template },
+    });
+    const before = h.requests.length;
+    await expect(h.call(C.aplDownload, "h1", "pve", "local", "evil.tar.zst")).rejects.toThrow("template inconnu");
+    expect(h.requests.slice(before).every((r) => r.m === "GET")).toBe(true);
+  });
+});

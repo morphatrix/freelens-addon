@@ -42,7 +42,7 @@ export default class ProxmoxMain extends Main.LensExtension {
     this.watcher = watcher;
     const consoles = new ConsoleManager({ transport: transports.get, emit });
     this.consoles = consoles;
-    registerHandlers(ipc, { registry, secrets, watcher, transports, consoles });
+    registerHandlers(ipc, { registry, secrets, watcher, transports, consoles, emit });
     watcher.start();
     // Main's entity registry keeps only the entities whose category it knows.
     this.disposeCategory = Main.Catalog.catalogCategories.add(new ProxmoxCategory());

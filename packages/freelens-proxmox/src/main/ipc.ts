@@ -44,6 +44,7 @@ import {
   parseRetention,
 } from "../common/validate";
 import { SESSION_ID_RE } from "./consoles";
+import { registerStorageHandlers } from "./ipc-storage";
 import { createHttpsTransport } from "./pve/client";
 import { normalizeFingerprint, probeTls } from "./pve/tls";
 
@@ -88,6 +89,7 @@ export interface IpcDeps {
   probeTls?: typeof probeTls;
   createTransport?: (opts: HttpsTransportOptions) => PveTransport;
   newId?: () => string;
+  emit?: (channel: string, ...args: unknown[]) => void;
 }
 
 const FINGERPRINT = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
@@ -862,6 +864,14 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
       return consoles.startVnc(id, hostId, node, kind, vmid, owner);
     },
   );
+
+  registerStorageHandlers(on, {
+    knownHost,
+    nodeRef,
+    expectUpid,
+    transport,
+    emit: deps.emit ?? (() => undefined),
+  });
 
   on(IPC.consoleInput, (id: string, data: string): void => {
     sessionId(id);

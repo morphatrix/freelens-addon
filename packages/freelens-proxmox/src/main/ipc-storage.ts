@@ -1,0 +1,249 @@
+import { randomBytes } from "node:crypto";
+import { stat } from "node:fs/promises";
+import { basename } from "node:path";
+import { IPC_STORAGE } from "../common/ipc-storage";
+import { parseAplinfo, parseContent } from "../common/storage-content";
+import { isStorageName } from "../common/validate";
+
+import type { DownloadUrlRequest, IsoPick, UploadProgress, UrlMetadata } from "../common/ipc-storage";
+import type { AplEntry, StorageItem } from "../common/storage-content";
+import type { PveTransport } from "./pve/client";
+
+export interface PickedFile {
+  path: string;
+  size: number;
+}
+
+export interface StorageDeps {
+  knownHost: (id: unknown) => string;
+  nodeRef: (hostId: unknown, node: unknown) => { hostId: string; base: string };
+  expectUpid: (upid: unknown) => string;
+  transport: (hostId: string) => Promise<PveTransport>;
+  emit: (channel: string, ...args: unknown[]) => void;
+  /** Opens the native file dialog; null when the user cancels. */
+  pickFile?: () => Promise<PickedFile | null>;
+  now?: () => number;
+}
+
+const VOLID = /^[A-Za-z][A-Za-z0-9_.-]{0,99}:(iso|vztmpl|backup|images|rootdir|snippets|import)?\/?[A-Za-z0-9_.+/-]+$/;
+const FILENAME = /^[A-Za-z0-9][A-Za-z0-9_.+-]{0,250}$/;
+const UPLOAD_ID = /^[A-Za-z0-9-]{8,64}$/;
+const URL_RE = /^https?:\/\/[^\s\u0000-\u001F\u007F-\u009F]+$/;
+const HEX = /^[0-9a-fA-F]{32,128}$/;
+const ALGORITHMS: readonly string[] = ["md5", "sha1", "sha224", "sha256", "sha384", "sha512"];
+const CONTENTS: readonly string[] = ["iso", "vztmpl", "backup", "images", "rootdir", "snippets", "import"];
+const TOKEN_TTL_MS = 10 * 60 * 1000;
+const PROGRESS_INTERVAL_MS = 250;
+const URL_MAX = 2048;
+const IMAGE_NAME = /\.(iso|img)$/i;
+const TEMPLATE_NAME = /\.tar\.(gz|xz|zst|bz2)$/i;
+
+const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "object" && x !== null;
+
+/** Default picker: the native dialog of the main process, opened only when called. */
+async function electronPick(): Promise<PickedFile | null> {
+  const { dialog } = await import("electron");
+  const res = await dialog.showOpenDialog({
+    properties: ["openFile"],
+    filters: [{ name: "Images disque", extensions: ["iso", "img"] }],
+  });
+  const path = res.filePaths[0];
+  if (res.canceled || path === undefined) return null;
+  const st = await stat(path);
+  if (!st.isFile()) throw new Error("fichier introuvable");
+  return { path, size: st.size };
+}
+
+export function registerStorageHandlers(
+  on: (ch: string, fn: (...a: any[]) => unknown) => void,
+  deps: StorageDeps,
+): void {
+  const { nodeRef, expectUpid, transport, emit } = deps;
+  const now = deps.now ?? Date.now;
+  const pick = deps.pickFile ?? electronPick;
+  const files = new Map<string, { path: string; name: string; size: number; expires: number }>();
+  const uploads = new Map<string, AbortController>();
+
+  const storageName = (s: unknown): string => {
+    if (!isStorageName(s)) throw new Error("stockage invalide");
+    return s;
+  };
+  const contentKind = (c: unknown): string => {
+    if (typeof c !== "string" || !CONTENTS.includes(c)) throw new Error("contenu invalide");
+    return c;
+  };
+  const volidOf = (v: unknown, storage: string): string => {
+    if (typeof v !== "string" || !VOLID.test(v) || v.includes("..") || !v.startsWith(`${storage}:`)) {
+      throw new Error("volid invalide");
+    }
+    return v;
+  };
+  const urlOf = (u: unknown): string => {
+    if (typeof u !== "string" || u.length > URL_MAX || !URL_RE.test(u)) throw new Error("url invalide");
+    return u;
+  };
+  const fileName = (n: unknown, kind: "iso" | "vztmpl"): string => {
+    if (typeof n !== "string" || !FILENAME.test(n) || !(kind === "iso" ? IMAGE_NAME : TEMPLATE_NAME).test(n)) {
+      throw new Error("nom de fichier invalide");
+    }
+    return n;
+  };
+  const sweep = () => {
+    const t = now();
+    for (const [k, v] of files) if (v.expires <= t) files.delete(k);
+  };
+
+  on(
+    IPC_STORAGE.contentList,
+    async (hostId: string, node: string, storage: string, content?: string): Promise<StorageItem[]> => {
+      const r = nodeRef(hostId, node);
+      const s = storageName(storage);
+      const params = content === undefined ? undefined : { content: contentKind(content) };
+      const raw = await (await transport(r.hostId)).request<unknown>("GET", `${r.base}/storage/${s}/content`, params);
+      return parseContent(raw);
+    },
+  );
+
+  on(
+    IPC_STORAGE.contentDelete,
+    async (hostId: string, node: string, storage: string, volid: string): Promise<string | null> => {
+      const r = nodeRef(hostId, node);
+      const s = storageName(storage);
+      const v = volidOf(volid, s);
+      const res = await (await transport(r.hostId)).request<unknown>(
+        "DELETE",
+        `${r.base}/storage/${s}/content/${encodeURIComponent(v)}`,
+      );
+      return res === null || res === undefined ? null : expectUpid(res);
+    },
+  );
+
+  on(IPC_STORAGE.isoPick, async (): Promise<IsoPick | null> => {
+    const file = await pick();
+    if (file === null) return null;
+    const name = basename(file.path);
+    if (!FILENAME.test(name) || !IMAGE_NAME.test(name)) throw new Error("nom de fichier invalide");
+    sweep();
+    const token = randomBytes(16).toString("hex");
+    files.set(token, { path: file.path, name, size: file.size, expires: now() + TOKEN_TTL_MS });
+    return { token, name, size: file.size };
+  });
+
+  on(
+    IPC_STORAGE.isoUpload,
+    async (hostId: string, node: string, storage: string, token: string, uploadId: string): Promise<string> => {
+      const r = nodeRef(hostId, node);
+      const s = storageName(storage);
+      if (typeof uploadId !== "string" || !UPLOAD_ID.test(uploadId)) throw new Error("identifiant d envoi invalide");
+      if (uploads.has(uploadId)) throw new Error("envoi deja en cours");
+      const entry = typeof token === "string" ? files.get(token) : undefined;
+      // One upload per token: it is burned whether the upload succeeds or not.
+      if (entry !== undefined) files.delete(token);
+      if (entry === undefined || entry.expires <= now()) throw new Error("fichier introuvable");
+      const t = await transport(r.hostId);
+      const ctl = new AbortController();
+      uploads.set(uploadId, ctl);
+      let last = Number.NEGATIVE_INFINITY;
+      const send = (sent: number) => {
+        const p: UploadProgress = { uploadId, sent, size: entry.size };
+        emit(IPC_STORAGE.evUploadProgress, p);
+      };
+      try {
+        const res = await t.upload(
+          `${r.base}/storage/${s}/upload`,
+          { content: "iso", filename: entry.name },
+          { path: entry.path, name: entry.name, size: entry.size },
+          (sent) => {
+            const at = now();
+            if (at - last < PROGRESS_INTERVAL_MS) return;
+            last = at;
+            send(sent);
+          },
+          ctl.signal,
+        );
+        const upid = expectUpid(res);
+        send(entry.size);
+        return upid;
+      } finally {
+        uploads.delete(uploadId);
+      }
+    },
+  );
+
+  on(IPC_STORAGE.uploadCancel, (uploadId: string): void => {
+    if (typeof uploadId !== "string" || !UPLOAD_ID.test(uploadId)) throw new Error("identifiant d envoi invalide");
+    uploads.get(uploadId)?.abort();
+  });
+
+  on(
+    IPC_STORAGE.urlMetadata,
+    async (hostId: string, node: string, url: string, verify?: boolean): Promise<UrlMetadata> => {
+      const r = nodeRef(hostId, node);
+      const u = urlOf(url);
+      if (verify !== undefined && typeof verify !== "boolean") throw new Error("option invalide");
+      const raw = await (await transport(r.hostId)).request<unknown>("GET", `${r.base}/query-url-metadata`, {
+        url: u,
+        "verify-certificates": verify === false ? 0 : 1,
+      });
+      const out: UrlMetadata = {};
+      if (isObject(raw)) {
+        if (typeof raw.filename === "string") out.filename = raw.filename;
+        if (typeof raw.size === "number" && Number.isFinite(raw.size)) out.size = raw.size;
+        if (typeof raw.mimetype === "string") out.mimetype = raw.mimetype;
+      }
+      return out;
+    },
+  );
+
+  on(
+    IPC_STORAGE.downloadUrl,
+    async (hostId: string, node: string, storage: string, req: DownloadUrlRequest): Promise<string> => {
+      const r = nodeRef(hostId, node);
+      const s = storageName(storage);
+      if (!isObject(req)) throw new Error("demande invalide");
+      const url = urlOf(req.url);
+      if (req.content !== "iso" && req.content !== "vztmpl") throw new Error("contenu invalide");
+      const filename = fileName(req.filename, req.content);
+      if (typeof req.verifyCertificates !== "boolean") throw new Error("option invalide");
+      const params: Record<string, string | number> = {
+        url,
+        filename,
+        content: req.content,
+        "verify-certificates": req.verifyCertificates ? 1 : 0,
+      };
+      if (req.checksum !== undefined || req.algorithm !== undefined) {
+        if (typeof req.checksum !== "string" || !HEX.test(req.checksum)) throw new Error("somme de controle invalide");
+        if (req.algorithm === undefined) throw new Error("somme de controle invalide");
+        if (typeof req.algorithm !== "string" || !ALGORITHMS.includes(req.algorithm))
+          throw new Error("algorithme invalide");
+        params.checksum = req.checksum;
+        params["checksum-algorithm"] = req.algorithm;
+      }
+      return expectUpid(
+        await (await transport(r.hostId)).request<unknown>("POST", `${r.base}/storage/${s}/download-url`, params),
+      );
+    },
+  );
+
+  const listApl = async (hostId: string, base: string): Promise<AplEntry[]> =>
+    parseAplinfo(await (await transport(hostId)).request<unknown>("GET", `${base}/aplinfo`));
+
+  on(IPC_STORAGE.aplList, async (hostId: string, node: string): Promise<AplEntry[]> => {
+    const r = nodeRef(hostId, node);
+    return listApl(r.hostId, r.base);
+  });
+
+  on(
+    IPC_STORAGE.aplDownload,
+    async (hostId: string, node: string, storage: string, template: string): Promise<string> => {
+      const r = nodeRef(hostId, node);
+      const s = storageName(storage);
+      if (typeof template !== "string" || template === "") throw new Error("template inconnu");
+      // The node's own list is the whitelist: the renderer cannot name anything else.
+      if (!(await listApl(r.hostId, r.base)).some((e) => e.template === template)) throw new Error("template inconnu");
+      return expectUpid(
+        await (await transport(r.hostId)).request<unknown>("POST", `${r.base}/aplinfo`, { storage: s, template }),
+      );
+    },
+  );
+}
