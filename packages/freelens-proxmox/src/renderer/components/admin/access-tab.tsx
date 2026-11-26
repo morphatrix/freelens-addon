@@ -2,7 +2,17 @@ import { Renderer } from "@freelensapp/extensions";
 import { useState } from "react";
 import { isAclPath, isGroupId, isRoleId, isTokenName, isUserId } from "../../../common/admin/access";
 import { IPC_ADMIN } from "../../../common/ipc-admin";
-import { aclRows, dateFromExpire, expireFromDate, isSelfPrincipal, SELF_REASON } from "../../admin-view";
+import {
+  aclEntryIsSelf,
+  aclRows,
+  dateFromExpire,
+  expireFromDate,
+  expireToSend,
+  groupHasSelf,
+  isSelfPrincipal,
+  roleUsedBySelf,
+  SELF_REASON,
+} from "../../admin-view";
 import { cell, Field, FormShell, LoadView, notifyError, splitList, useLoad } from "./access-shared";
 import { TokenSecretDialog } from "./token-secret-dialog";
 
@@ -44,8 +54,10 @@ function UserForm({ p, user, onClose, onSaved }: { p: P; user?: PveUser; onClose
   const [email, setEmail] = useState(user?.email ?? "");
   const [comment, setComment] = useState(user?.comment ?? "");
   const [groups, setGroups] = useState((user?.groups ?? []).join(","));
-  const [expire, setExpire] = useState(dateFromExpire(user?.expire));
+  const initialExpire = dateFromExpire(user?.expire);
+  const [expire, setExpire] = useState(initialExpire);
   const exp = expireFromDate(expire);
+  const sent = expireToSend(initialExpire, expire, user === undefined);
   const self = user !== undefined && isSelfPrincipal(p.hostTokenId, user.userid);
   const problem = !isUserId(userid)
     ? "Identifiant invalide (nom@realm)."
@@ -66,8 +78,8 @@ function UserForm({ p, user, onClose, onSaved }: { p: P; user?: PveUser; onClose
           {
             userid,
             enable,
-            // 0 clears the expiry on an edit.
-            expire: exp ?? (user ? 0 : undefined),
+            // Only when the field changed: the stored epoch is never rebuilt from the date.
+            ...(sent !== undefined ? { expire: sent } : {}),
             email,
             comment,
             groups: splitList(groups),
@@ -89,10 +101,10 @@ function UserForm({ p, user, onClose, onSaved }: { p: P; user?: PveUser; onClose
         <Input value={comment} onChange={setComment} />
       </Field>
       <Field label="Groupes (séparés par des virgules)">
-        <Input value={groups} onChange={setGroups} />
+        <Input value={groups} disabled={self} onChange={setGroups} />
       </Field>
       <Field label="Expiration (aaaa-mm-jj, vide : jamais)">
-        <Input value={expire} onChange={setExpire} />
+        <Input value={expire} disabled={self} onChange={setExpire} />
       </Field>
     </FormShell>
   );
@@ -224,6 +236,8 @@ function GroupsView({ p }: { p: P }) {
                     <Button label="Modifier" onClick={() => setForm({ key: Date.now(), group: g })} />{" "}
                     <Button
                       label="Supprimer"
+                      disabled={groupHasSelf(p.hostTokenId, g.members)}
+                      tooltip={groupHasSelf(p.hostTokenId, g.members) ? SELF_REASON : undefined}
                       onClick={() =>
                         confirmThen(
                           `Supprimer le groupe ${g.groupid} ?`,
@@ -297,17 +311,24 @@ function RoleForm({
 }
 
 function RolesView({ p }: { p: P }) {
-  const { load, reload } = useLoad<{ roles: PveRole[]; privileges: string[] }>(async () => {
-    const [roles, privileges] = await Promise.all([
+  const { load, reload } = useLoad<{
+    roles: PveRole[];
+    privileges: string[];
+    acl: AclEntry[];
+    groups: PveGroup[];
+  }>(async () => {
+    const [roles, privileges, acl, groups] = await Promise.all([
       p.ipc.invoke(IPC_ADMIN.accessRoles, p.hostId),
       p.ipc.invoke(IPC_ADMIN.accessPrivileges, p.hostId),
+      p.ipc.invoke(IPC_ADMIN.accessAcl, p.hostId),
+      p.ipc.invoke(IPC_ADMIN.accessGroups, p.hostId),
     ]);
-    return { roles, privileges };
+    return { roles, privileges, acl, groups };
   }, [p.hostId]);
   const [form, setForm] = useState<{ key: number; role?: PveRole } | null>(null);
   return (
     <LoadView load={load}>
-      {({ roles, privileges }) => (
+      {({ roles, privileges, acl, groups }) => (
         <>
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead>
@@ -318,32 +339,36 @@ function RolesView({ p }: { p: P }) {
               </tr>
             </thead>
             <tbody>
-              {roles.map((r) => (
-                <tr key={`role:${r.roleid}`}>
-                  <td style={cell}>{r.roleid}</td>
-                  <td style={{ ...cell, wordBreak: "break-word" }}>{r.privs.join(", ") || "-"}</td>
-                  <td style={{ ...cell, whiteSpace: "nowrap" }}>
-                    <Button
-                      label="Modifier"
-                      disabled={r.special}
-                      tooltip={r.special ? "Rôle prédéfini" : undefined}
-                      onClick={() => setForm({ key: Date.now(), role: r })}
-                    />{" "}
-                    <Button
-                      label="Supprimer"
-                      disabled={r.special}
-                      tooltip={r.special ? "Rôle prédéfini" : undefined}
-                      onClick={() =>
-                        confirmThen(
-                          `Supprimer le rôle ${r.roleid} ?`,
-                          () => p.ipc.invoke(IPC_ADMIN.accessRoleDelete, p.hostId, r.roleid),
-                          reload,
-                        )
-                      }
-                    />
-                  </td>
-                </tr>
-              ))}
+              {roles.map((r) => {
+                const used = roleUsedBySelf(p.hostTokenId, r.roleid, acl, groups);
+                const reason = r.special ? "Rôle prédéfini" : used ? SELF_REASON : undefined;
+                return (
+                  <tr key={`role:${r.roleid}`}>
+                    <td style={cell}>{r.roleid}</td>
+                    <td style={{ ...cell, wordBreak: "break-word" }}>{r.privs.join(", ") || "-"}</td>
+                    <td style={{ ...cell, whiteSpace: "nowrap" }}>
+                      <Button
+                        label="Modifier"
+                        disabled={reason !== undefined}
+                        tooltip={reason}
+                        onClick={() => setForm({ key: Date.now(), role: r })}
+                      />{" "}
+                      <Button
+                        label="Supprimer"
+                        disabled={reason !== undefined}
+                        tooltip={reason}
+                        onClick={() =>
+                          confirmThen(
+                            `Supprimer le rôle ${r.roleid} ?`,
+                            () => p.ipc.invoke(IPC_ADMIN.accessRoleDelete, p.hostId, r.roleid),
+                            reload,
+                          )
+                        }
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
           <div style={{ marginTop: 12 }}>
@@ -579,11 +604,17 @@ function AclForm({ p, onClose, onSaved }: { p: P; onClose: () => void; onSaved: 
 }
 
 function AclView({ p }: { p: P }) {
-  const { load, reload } = useLoad<AclEntry[]>(() => p.ipc.invoke(IPC_ADMIN.accessAcl, p.hostId), [p.hostId]);
+  const { load, reload } = useLoad<{ acl: AclEntry[]; groups: PveGroup[] }>(async () => {
+    const [acl, groups] = await Promise.all([
+      p.ipc.invoke(IPC_ADMIN.accessAcl, p.hostId),
+      p.ipc.invoke(IPC_ADMIN.accessGroups, p.hostId),
+    ]);
+    return { acl, groups };
+  }, [p.hostId]);
   const [form, setForm] = useState<number | null>(null);
   return (
     <LoadView load={load}>
-      {(acl) => {
+      {({ acl, groups }) => {
         const rows = aclRows(acl);
         return (
           <>
@@ -605,7 +636,7 @@ function AclView({ p }: { p: P }) {
                       x.roleid === r.role &&
                       (x.type === "group" ? `@${x.ugid}` : x.ugid) === r.principal,
                   );
-                  const self = e !== undefined && e.type !== "group" && isSelfPrincipal(p.hostTokenId, e.ugid);
+                  const self = e !== undefined && aclEntryIsSelf(p.hostTokenId, e, groups);
                   return (
                     <tr key={`acl:${r.path}:${r.principal}:${r.role}:${i}`}>
                       <td style={cell}>{r.path}</td>

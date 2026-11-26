@@ -1,5 +1,4 @@
 import { Renderer } from "@freelensapp/extensions";
-import { useEffect, useState } from "react";
 
 import type { CreatedToken } from "../../../common/admin/access";
 
@@ -15,20 +14,18 @@ export interface TokenSecretDialogProps {
  * never logged, stored or put in a notification, and it is wiped on close.
  */
 export function TokenSecretDialog({ token, onClose }: TokenSecretDialogProps) {
-  const [secret, setSecret] = useState<string | null>(token.value);
-  // Wiped when the dialog goes away, whatever the way it closes.
-  useEffect(() => () => setSecret(null), []);
-
-  const close = () => {
-    setSecret(null);
-    onClose();
-  };
+  // The secret lives as long as this dialog: the parent drops the token on close.
+  const secret = token.value;
+  const close = onClose;
   const copy = () => {
-    if (secret === null) return;
-    navigator.clipboard.writeText(secret).then(
-      () => Notifications.info("Secret copié"),
-      () => Notifications.error("Copie impossible"),
-    );
+    try {
+      navigator.clipboard.writeText(secret).then(
+        () => Notifications.info("Secret copié"),
+        () => Notifications.error("Copie impossible"),
+      );
+    } catch {
+      Notifications.error("Copie impossible");
+    }
   };
 
   return (
@@ -47,10 +44,10 @@ export function TokenSecretDialog({ token, onClose }: TokenSecretDialogProps) {
             background: "var(--inputControlBackground)",
           }}
         >
-          {secret ?? ""}
+          {secret}
         </code>
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-          <Button label="Copier" primary disabled={secret === null} onClick={copy} />
+          <Button label="Copier" primary onClick={copy} />
           <Button label="Fermer" onClick={close} />
         </div>
       </div>

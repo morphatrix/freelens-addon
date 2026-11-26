@@ -1,4 +1,4 @@
-import type { AclEntry } from "../common/admin/access";
+import type { AclEntry, PveGroup } from "../common/admin/access";
 
 /**
  * True for the user of the host token and for the token itself: removing or disabling them would
@@ -43,3 +43,34 @@ export function expireFromDate(s: string): number | undefined {
 
 export const dateFromExpire = (e: number | undefined): string =>
   e === undefined ? "" : new Date(e * 1000).toISOString().slice(0, 10);
+
+const userOf = (hostTokenId: string): string => hostTokenId.split("!")[0] ?? "";
+
+/** True when the group contains the user of the connection. */
+export function groupHasSelf(hostTokenId: string, members: string[]): boolean {
+  const u = userOf(hostTokenId);
+  return u !== "" && members.includes(u);
+}
+
+/** True when the ACL entry grants rights to the connection: its user, its token or a group of the user. */
+export function aclEntryIsSelf(hostTokenId: string, e: AclEntry, groups: PveGroup[]): boolean {
+  if (e.type === "group") {
+    const g = groups.find((x) => x.groupid === e.ugid);
+    return g !== undefined && groupHasSelf(hostTokenId, g.members);
+  }
+  return isSelfPrincipal(hostTokenId, e.ugid);
+}
+
+/** True when a role is granted to the connection by at least one ACL entry. */
+export function roleUsedBySelf(hostTokenId: string, roleid: string, acl: AclEntry[], groups: PveGroup[]): boolean {
+  return acl.some((e) => e.roleid === roleid && aclEntryIsSelf(hostTokenId, e, groups));
+}
+
+/**
+ * The expire to send on a user save: nothing when the date field was not touched, so that the
+ * stored epoch is never rewritten from the date; 0 clears it on an edit.
+ */
+export function expireToSend(initial: string, current: string, isNew: boolean): number | undefined {
+  if (current === initial) return undefined;
+  return expireFromDate(current) ?? (isNew ? undefined : 0);
+}
