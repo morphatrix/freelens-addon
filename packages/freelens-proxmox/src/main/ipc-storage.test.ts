@@ -14,6 +14,8 @@ function harness(
     extra?: Record<string, unknown>;
     pick?: () => Promise<{ path: string; size: number } | null>;
     transport?: () => Promise<PveTransport>;
+    hostAddress?: () => string | undefined;
+    lookup?: (name: string) => Promise<string[]>;
   } = {},
 ) {
   const handlers = new Map<string, (...a: any[]) => unknown>();
@@ -49,6 +51,8 @@ function harness(
     emit: (ch, ...args) => void events.push({ ch, args }),
     pickFile: over.pick ?? (async () => ({ path: "/tmp/debian.iso", size: 1000 })),
     now: () => clock,
+    ...(over.hostAddress ? { hostAddress: over.hostAddress } : {}),
+    ...(over.lookup ? { lookup: over.lookup } : {}),
   };
   registerStorageHandlers((ch, fn) => void handlers.set(ch, fn), deps);
   const call = (ch: string, ...a: unknown[]) => handlers.get(ch)!(...a);
@@ -371,6 +375,24 @@ describe("node network", () => {
     expect(h.requests[0]).toMatchObject({ m: "GET", p: "/nodes/pve/network" });
     const n = harness({ request: () => RAW });
     expect(await n.call(C.netList, "h1", "pve")).not.toHaveProperty("changes");
+  });
+  it("netList resolves the host address to hostIps", async () => {
+    const lit = harness({ request: () => RAW, hostAddress: () => "[fd00::1]" });
+    expect(((await lit.call(C.netList, "h1", "pve")) as { hostIps: string[] }).hostIps).toEqual(["fd00::1"]);
+    const v4 = harness({ request: () => RAW, hostAddress: () => "10.0.0.10" });
+    expect(((await v4.call(C.netList, "h1", "pve")) as { hostIps: string[] }).hostIps).toEqual(["10.0.0.10"]);
+    const named = harness({ request: () => RAW, hostAddress: () => "pve.home.lan", lookup: async () => ["10.0.0.10"] });
+    expect(((await named.call(C.netList, "h1", "pve")) as { hostIps: string[] }).hostIps).toEqual(["10.0.0.10"]);
+  });
+  it("netList gives an empty hostIps when the lookup fails", async () => {
+    const h = harness({
+      request: () => RAW,
+      hostAddress: () => "pve.home.lan",
+      lookup: async () => {
+        throw new Error("ENOTFOUND");
+      },
+    });
+    expect(((await h.call(C.netList, "h1", "pve")) as { hostIps: string[] }).hostIps).toEqual([]);
   });
   it("netCreate posts type, name and parameters", async () => {
     const h = harness({ request: (m) => (m === "GET" ? RAW : null) });

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { IPC_STORAGE } from "../../common/ipc-storage";
 import { uiError } from "../format";
 import { relatedTaskKey } from "../related-tasks";
-import { changesTouchHost, touchesHostAddress } from "../storage-view";
+import { applyRisk, ifaceRisk } from "../storage-view";
 import { confirmNetApply, confirmNetDelete, confirmNetRevert } from "./confirm";
 import { NetIfaceDialog } from "./net-iface-dialog";
 
@@ -19,8 +19,6 @@ export interface NetworkPanelProps {
   hostId: string;
   /** A node resource. */
   resource: PveResource;
-  /** Address of the selected host configuration: hostname or IP. */
-  hostAddress: string;
   tasks: PveTask[];
   onTask: (upid: string, node: string) => void;
 }
@@ -44,7 +42,7 @@ function detail(i: NetIface): string {
   return parts.join(", ");
 }
 
-export function NetworkPanel({ ipc, hostId, resource: r, hostAddress, tasks, onTask }: NetworkPanelProps) {
+export function NetworkPanel({ ipc, hostId, resource: r, tasks, onTask }: NetworkPanelProps) {
   const node = r.node;
   const key = relatedTaskKey(tasks, undefined, NET_TASK_TYPES);
   const [load, setLoad] = useState<Load>({ status: "loading" });
@@ -69,6 +67,7 @@ export function NetworkPanel({ ipc, hostId, resource: r, hostAddress, tasks, onT
   const refresh = () => setReload((c) => c + 1);
   const ifaces = load.status === "ok" ? load.ifaces : [];
   const changes = load.status === "ok" ? load.changes : undefined;
+  const hostIps = load.status === "ok" ? load.hostIps : [];
 
   const guarded = async (fn: () => Promise<void>) => {
     setOpError(null);
@@ -86,7 +85,7 @@ export function NetworkPanel({ ipc, hostId, resource: r, hostAddress, tasks, onT
     setBusy(true);
     confirmNetDelete(
       i.iface,
-      touchesHostAddress(ifaces, hostAddress, i.iface),
+      ifaceRisk(ifaces, hostIps, i.iface),
       () => guarded(async () => void (await ipc.invoke(IPC_STORAGE.netDelete, hostId, node, i.iface))),
       () => setBusy(false),
     );
@@ -98,7 +97,7 @@ export function NetworkPanel({ ipc, hostId, resource: r, hostAddress, tasks, onT
     confirmNetApply(
       node,
       changes,
-      changesTouchHost(ifaces, hostAddress, changes),
+      applyRisk(ifaces, changes, hostIps),
       () =>
         guarded(async () => {
           const upid: string = await ipc.invoke(IPC_STORAGE.netApply, hostId, node);
@@ -183,6 +182,7 @@ export function NetworkPanel({ ipc, hostId, resource: r, hostAddress, tasks, onT
           hostId={hostId}
           node={node}
           ifaces={ifaces}
+          hostIps={hostIps}
           {...(dialog.existing !== undefined ? { existing: dialog.existing } : {})}
           onClose={() => setDialog(null)}
           onDone={refresh}

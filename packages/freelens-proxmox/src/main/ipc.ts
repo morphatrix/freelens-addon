@@ -871,6 +871,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     expectUpid,
     transport,
     emit: deps.emit ?? (() => undefined),
+    hostAddress: (id) => registry.get(id)?.address,
   });
 
   on(IPC.consoleInput, (id: string, data: string): void => {

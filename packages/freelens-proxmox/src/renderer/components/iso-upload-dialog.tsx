@@ -27,16 +27,25 @@ export function IsoUploadDialog({ ipc, hostId, node, storage, onClose, onTask }:
   const [error, setError] = useState<string | null>(null);
   const uploadId = useRef<string | null>(null);
 
+  const ipcRef = useRef(ipc);
+  ipcRef.current = ipc;
+
   useEffect(() => {
     const off = ipc.listen(IPC_STORAGE.evUploadProgress, (_e, p: UploadProgress) => {
       if (p.uploadId === uploadId.current) setProgress(p);
     });
-    return () => {
-      off();
-      // A dialog closed during an upload cancels it.
-      if (uploadId.current !== null) void ipc.invoke(IPC_STORAGE.uploadCancel, uploadId.current).catch(() => undefined);
-    };
+    return off;
   }, [ipc]);
+
+  // Only the unmount cancels a running upload; a new ipc identity must not.
+  useEffect(
+    () => () => {
+      if (uploadId.current !== null) {
+        void ipcRef.current.invoke(IPC_STORAGE.uploadCancel, uploadId.current).catch(() => undefined);
+      }
+    },
+    [],
+  );
 
   const choose = async () => {
     setError(null);

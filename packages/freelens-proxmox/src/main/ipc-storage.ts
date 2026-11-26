@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
+import { lookup as dnsLookup } from "node:dns/promises";
 import { stat } from "node:fs/promises";
+import { isIP } from "node:net";
 import { basename } from "node:path";
 import { IPC_STORAGE } from "../common/ipc-storage";
 import { checkNetDelete, checkNetDraft, netDeletes, netParams, parseNetwork } from "../common/network";
@@ -24,6 +26,31 @@ export interface StorageDeps {
   /** Opens the native file dialog; null when the user cancels. */
   pickFile?: () => Promise<PickedFile | null>;
   now?: () => number;
+  /** Configured address of a host (name or IP), for the network warning. */
+  hostAddress?: (hostId: string) => string | undefined;
+  /** Resolves a name to its addresses; defaults to dns.lookup. */
+  lookup?: (name: string) => Promise<string[]>;
+}
+
+const defaultLookup = async (name: string): Promise<string[]> =>
+  (await dnsLookup(name, { all: true })).map((a) => a.address);
+
+/** IPs of a host address: a literal as is (brackets and zone stripped), a name through the resolver. Never throws. */
+export async function resolveHostIps(
+  address: string | undefined,
+  lookup: (name: string) => Promise<string[]> = defaultLookup,
+): Promise<string[]> {
+  if (address === undefined) return [];
+  const a = address.trim().replace(/^\[|\]$/g, "");
+  if (a === "") return [];
+  if (isIP(a) !== 0) return [a];
+  const bare = a.split("%")[0] ?? "";
+  if (isIP(bare) === 6) return [bare];
+  try {
+    return [...new Set(await lookup(a))];
+  } catch {
+    return [];
+  }
 }
 
 const VOLID = /^[A-Za-z][A-Za-z0-9_.-]{0,99}:(iso|vztmpl|backup|images|rootdir|snippets|import)?\/?[A-Za-z0-9_.+/-]+$/;
@@ -284,7 +311,10 @@ export function registerStorageHandlers(
   on(IPC_STORAGE.netList, async (hostId: string, node: string): Promise<NetListResult> => {
     const r = nodeRef(hostId, node);
     const { ifaces, extra } = await readNet(r.hostId, r.base);
-    const out: NetListResult = { ifaces };
+    const out: NetListResult = {
+      ifaces,
+      hostIps: await resolveHostIps(deps.hostAddress?.(r.hostId), deps.lookup),
+    };
     if (typeof extra.changes === "string" && extra.changes !== "") out.changes = extra.changes;
     return out;
   });

@@ -2,6 +2,7 @@ import { Renderer } from "@freelensapp/extensions";
 import { actionLabel } from "../format";
 
 import type { GuestAction, PveResource } from "../../common/types";
+import type { NetRisk } from "../storage-view";
 
 /** The question asked before a destructive action. */
 export function confirmMessage(r: PveResource, act: GuestAction): string {
@@ -199,23 +200,24 @@ export function confirmVolumeDelete(volid: string, run: () => void | Promise<voi
   });
 }
 
-/** The question asked before deleting a network interface; the change waits for « Appliquer ». */
-export function netDeleteMessage(iface: string, touchesHost: boolean): string {
-  const head = `Supprimer l’interface ${iface} ? La suppression reste en attente jusqu’à « Appliquer ».`;
-  return touchesHost ? `${head} ${HOST_WARNING}` : head;
-}
+/** Warning shown when a network change may cut the connection to the host. */
+export const hostWarning = (risk: NetRisk): string =>
+  `Attention : ce changement touche l’interface qui porte l’adresse utilisée par cette connexion, la connexion peut être perdue (${risk.reason}).`;
 
-export const HOST_WARNING =
-  "Attention : ce changement touche l’interface qui porte l’adresse utilisée par cette connexion, la connexion peut être perdue.";
+/** The question asked before deleting a network interface; the change waits for « Appliquer ». */
+export function netDeleteMessage(iface: string, risk: NetRisk): string {
+  const head = `Supprimer l’interface ${iface} ? La suppression reste en attente jusqu’à « Appliquer ».`;
+  return risk.warn ? `${head} ${hostWarning(risk)}` : head;
+}
 
 export function confirmNetDelete(
   iface: string,
-  touchesHost: boolean,
+  risk: NetRisk,
   run: () => void | Promise<void>,
   onDismiss?: () => void,
 ): void {
   Renderer.Component.ConfirmDialog.open({
-    message: netDeleteMessage(iface, touchesHost),
+    message: netDeleteMessage(iface, risk),
     labelOk: "Supprimer",
     ok: run,
     cancel: onDismiss,
@@ -226,7 +228,7 @@ export function confirmNetDelete(
 export function confirmNetApply(
   node: string,
   changes: string,
-  touchesHost: boolean,
+  risk: NetRisk,
   run: () => void | Promise<void>,
   onDismiss?: () => void,
 ): void {
@@ -235,7 +237,7 @@ export function confirmNetApply(
       <div style={{ maxWidth: 560 }}>
         <div>Appliquer la configuration réseau de {node} ?</div>
         <pre style={{ maxHeight: 240, overflow: "auto", margin: "8px 0" }}>{changes}</pre>
-        {touchesHost && <div style={{ color: "var(--colorError)" }}>{HOST_WARNING}</div>}
+        {risk.warn && <div style={{ color: "var(--colorError)" }}>{hostWarning(risk)}</div>}
       </div>
     ),
     labelOk: "Appliquer",

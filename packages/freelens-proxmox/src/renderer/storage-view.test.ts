@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { changesTouchHost, deletable, groupContent, touchesHostAddress } from "./storage-view";
+import { applyRisk, canonicalIp, deletable, groupContent, ifaceRisk, touchesHostAddress } from "./storage-view";
 
 import type { NetIface } from "../common/network";
 import type { StorageItem } from "../common/storage-content";
@@ -49,26 +49,112 @@ describe("groupContent", () => {
   });
 });
 
+describe("canonicalIp", () => {
+  it("keeps IPv4 and strips CIDR", () => {
+    expect(canonicalIp("10.0.0.10")).toBe("10.0.0.10");
+    expect(canonicalIp("10.0.0.10/24")).toBe("10.0.0.10");
+  });
+  it("equates compressed and expanded IPv6", () => {
+    expect(canonicalIp("fd00::1")).toBe("fd00:0:0:0:0:0:0:1");
+    expect(canonicalIp("fd00:0:0:0:0:0:0:1")).toBe("fd00:0:0:0:0:0:0:1");
+    expect(canonicalIp("FD00:0000:0000:0000:0000:0000:0000:0001/64")).toBe("fd00:0:0:0:0:0:0:1");
+  });
+  it("strips brackets, port and zone", () => {
+    expect(canonicalIp("[fd00::1]")).toBe("fd00:0:0:0:0:0:0:1");
+    expect(canonicalIp("[fd00::1]:8006")).toBe("fd00:0:0:0:0:0:0:1");
+    expect(canonicalIp("fe80::1%eth0")).toBe("fe80:0:0:0:0:0:0:1");
+  });
+  it("rejects names and garbage", () => {
+    expect(canonicalIp("pve.home.lan")).toBeUndefined();
+    expect(canonicalIp("1::2::3")).toBeUndefined();
+    expect(canonicalIp("999.1.1.1")).toBeUndefined();
+  });
+});
+
+const ifaces = [
+  nic({ iface: "vmbr0", type: "bridge", cidr: "10.0.0.10/24", gateway: "10.0.0.1", bridgePorts: "bond0" }),
+  nic({ iface: "bond0", type: "bond", slaves: "eno1 eno2" }),
+  nic({ iface: "eno1", type: "eth" }),
+  nic({ iface: "eno3", type: "eth" }),
+  nic({ iface: "eno1.100", type: "vlan", vlanRawDevice: "eno1", vlanId: 100 }),
+  nic({ iface: "vmbr1", type: "bridge", cidr: "192.168.1.1/24" }),
+];
+const IPS = ["10.0.0.10"];
+
 describe("touchesHostAddress", () => {
-  const ifaces = [
-    nic({ iface: "vmbr0", type: "bridge", cidr: "10.0.0.10/24", bridgePorts: "bond0" }),
-    nic({ iface: "bond0", type: "bond", slaves: "eno1 eno2" }),
-    nic({ iface: "eno1", type: "eth" }),
-    nic({ iface: "eno3", type: "eth" }),
-    nic({ iface: "vmbr1", type: "bridge", cidr: "192.168.1.1/24" }),
-  ];
-  it("is true for the carrier", () => expect(touchesHostAddress(ifaces, "10.0.0.10", "vmbr0")).toBe(true));
-  it("is true for a port under the carrier", () => {
-    expect(touchesHostAddress(ifaces, "10.0.0.10", "bond0")).toBe(true);
-    expect(touchesHostAddress(ifaces, "10.0.0.10", "eno1")).toBe(true);
+  it("is true for the carrier", () => expect(touchesHostAddress(ifaces, IPS, "vmbr0")).toBe(true));
+  it("is true for a port or slave under the carrier", () => {
+    expect(touchesHostAddress(ifaces, IPS, "bond0")).toBe(true);
+    expect(touchesHostAddress(ifaces, IPS, "eno1")).toBe(true);
   });
-  it("is false for an unrelated interface", () => {
-    expect(touchesHostAddress(ifaces, "10.0.0.10", "vmbr1")).toBe(false);
-    expect(touchesHostAddress(ifaces, "10.0.0.10", "eno3")).toBe(false);
+  it("is false for an unrelated interface or a vlan on top", () => {
+    expect(touchesHostAddress(ifaces, IPS, "vmbr1")).toBe(false);
+    expect(touchesHostAddress(ifaces, IPS, "eno3")).toBe(false);
+    expect(touchesHostAddress(ifaces, IPS, "eno1.100")).toBe(false);
   });
-  it("is false for a host name", () => expect(touchesHostAddress(ifaces, "pve.home.lan", "vmbr0")).toBe(false));
-  it("detects the carrier in a pending diff", () => {
-    expect(changesTouchHost(ifaces, "10.0.0.10", "-iface vmbr0 inet static\n+iface vmbr0 inet static")).toBe(true);
-    expect(changesTouchHost(ifaces, "10.0.0.10", "+iface vmbr1 inet static")).toBe(false);
+  it("matches an IPv6 carrier in any written form", () => {
+    const v6 = [nic({ iface: "vmbr0", type: "bridge", cidr6: "fd00:0:0:0:0:0:0:1/64" })];
+    expect(touchesHostAddress(v6, ["[fd00::1]"], "vmbr0")).toBe(true);
   });
+});
+
+describe("applyRisk", () => {
+  const quiet = "@@ -1,3 +1,3 @@\n iface vmbr1 inet static\n-\tmtu 1500\n+\tmtu 9000\n";
+  it("(a) warns when the host IPs are unknown", () => {
+    const r = applyRisk(ifaces, quiet, []);
+    expect(r).toEqual({ warn: true, reason: "adresse de connexion inconnue" });
+  });
+  it("(b) warns when no pending interface carries the host IP (carrier edited)", () => {
+    const edited = ifaces.map((i) => (i.iface === "vmbr0" ? { ...i, cidr: "10.0.0.11/24" } : i));
+    const r = applyRisk(edited, quiet, IPS);
+    expect(r.warn).toBe(true);
+    expect(r.reason).toContain("change ou disparaît");
+  });
+  it("(b) warns when the carrier was deleted", () => {
+    expect(
+      applyRisk(
+        ifaces.filter((i) => i.iface !== "vmbr0"),
+        quiet,
+        IPS,
+      ).warn,
+    ).toBe(true);
+  });
+  it("(c) warns when the carrier name is a whole token of the diff", () => {
+    expect(applyRisk(ifaces, " iface vmbr0 inet static\n-\tmtu 1500\n+\tmtu 9000\n", IPS).warn).toBe(true);
+  });
+  it("(c) warns for a port of the carrier named in the diff", () => {
+    expect(applyRisk(ifaces, " iface eno1 inet manual\n+\tmtu 9000\n", IPS).warn).toBe(true);
+  });
+  it("(c) does not match a longer name", () => {
+    expect(applyRisk(ifaces, "+iface eno1.100 inet manual\n+\tmtu 9000\n", IPS).warn).toBe(false);
+  });
+  it("(d) warns on an address line whatever the stanza", () => {
+    expect(
+      applyRisk(ifaces, " iface vmbr9 inet static\n-\taddress 10.9.0.1/24\n+\taddress 10.9.0.2/24\n", IPS).warn,
+    ).toBe(true);
+    expect(applyRisk(ifaces, "+\tbridge_ports eno3\n", IPS).warn).toBe(true);
+    expect(applyRisk(ifaces, "-\tbond-slaves eno3 eno4\n", IPS).warn).toBe(true);
+    expect(applyRisk(ifaces, "+\tgateway 10.9.0.1\n", IPS).warn).toBe(true);
+  });
+  it("does not warn on an unrelated mtu change", () => {
+    expect(applyRisk(ifaces, quiet, IPS)).toEqual({ warn: false, reason: "" });
+  });
+  it("review: editing the address of vmbr0", () => {
+    const edited = ifaces.map((i) => (i.iface === "vmbr0" ? { ...i, cidr: "10.0.0.11/24" } : i));
+    expect(applyRisk(edited, "-\taddress 10.0.0.10/24\n+\taddress 10.0.0.11/24\n", IPS).warn).toBe(true);
+  });
+  it("review: removing the port of vmbr0", () => {
+    const edited = ifaces.map((i) => (i.iface === "vmbr0" ? { ...i, bridgePorts: undefined } : i));
+    expect(applyRisk(edited as typeof ifaces, "-\tbridge-ports bond0\n+\tbridge-ports none\n", IPS).warn).toBe(true);
+  });
+});
+
+describe("ifaceRisk", () => {
+  it("warns on the carrier, its port and its slave", () => {
+    for (const n of ["vmbr0", "bond0", "eno1"]) expect(ifaceRisk(ifaces, IPS, n).warn).toBe(true);
+  });
+  it("does not warn on an unrelated interface", () => expect(ifaceRisk(ifaces, IPS, "vmbr1").warn).toBe(false));
+  it("warns when the address of an edited interface changes", () =>
+    expect(ifaceRisk(ifaces, IPS, "vmbr1", true).warn).toBe(true));
+  it("warns when the host IPs are unknown", () => expect(ifaceRisk(ifaces, [], "vmbr1").warn).toBe(true));
 });

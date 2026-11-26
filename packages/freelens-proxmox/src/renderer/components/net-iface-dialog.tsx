@@ -2,6 +2,8 @@ import { Renderer } from "@freelensapp/extensions";
 import { useState } from "react";
 import { IPC_STORAGE } from "../../common/ipc-storage";
 import { uiError } from "../format";
+import { canonicalIp, ifaceRisk } from "../storage-view";
+import { hostWarning } from "./confirm";
 import { column, Errors, Field } from "./guest-fields";
 
 import type { BondMode, NetDraft, NetIface, NetUpdateDraft } from "../../common/network";
@@ -14,6 +16,8 @@ export interface NetIfaceDialogProps {
   hostId: string;
   node: string;
   ifaces: NetIface[];
+  /** IPs of the host address of the connection. */
+  hostIps: string[];
   /** The interface to edit; undefined to create one. */
   existing?: NetIface;
   onClose: () => void;
@@ -30,7 +34,7 @@ const BOND_MODES: { value: BondMode; label: string }[] = (
   ["active-backup", "802.3ad", "balance-rr", "balance-xor", "broadcast", "balance-tlb", "balance-alb"] as BondMode[]
 ).map((m) => ({ value: m, label: m }));
 
-export function NetIfaceDialog({ ipc, hostId, node, ifaces, existing, onClose, onDone }: NetIfaceDialogProps) {
+export function NetIfaceDialog({ ipc, hostId, node, ifaces, hostIps, existing, onClose, onDone }: NetIfaceDialogProps) {
   const editing = existing !== undefined;
   const [type, setType] = useState<NetUpdateDraft["type"]>((existing?.type as NetUpdateDraft["type"]) ?? "bridge");
   const [name, setName] = useState(existing?.iface ?? "");
@@ -84,6 +88,9 @@ export function NetIfaceDialog({ ipc, hostId, node, ifaces, existing, onClose, o
     }
   };
 
+  const before = existing?.cidr ?? existing?.cidr6 ?? "";
+  const addressChanged = editing && canonicalIp(cidr.trim()) !== canonicalIp(before);
+  const risk = editing ? ifaceRisk(ifaces, hostIps, existing.iface, addressChanged) : { warn: false, reason: "" };
   const known = ifaces.map((i) => i.iface).filter((n) => n !== name);
   return (
     <Dialog isOpen close={onClose} modal>
@@ -162,6 +169,7 @@ export function NetIfaceDialog({ ipc, hostId, node, ifaces, existing, onClose, o
                 Interfaces connues : {known.join(", ") || "aucune"}. Le changement reste en attente jusqu’à « Appliquer
                 ».
               </div>
+              {risk.warn && <div style={{ color: "var(--colorWarning)" }}>{hostWarning(risk)}</div>}
               <Errors list={error === null ? [] : [error]} />
             </div>
           </WizardStep>

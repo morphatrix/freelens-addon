@@ -51,4 +51,6 @@ export interface NetListResult {
   ifaces: NetIface[];
   /** Pending diff of /etc/network/interfaces.new, present only while changes wait to be applied. */
   changes?: string;
+  /** IPs of the host address of the connection (resolved by main); empty when unknown. */
+  hostIps: string[];
 }
