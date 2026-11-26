@@ -307,6 +307,14 @@ describe("local file errors never leak the path", () => {
     expect((err as Error).message).toBe("fichier introuvable");
     expect(JSON.stringify(err)).not.toContain("/tmp");
   });
+  it("leaves a socket reset (syscall read) untouched", async () => {
+    const upload = (async () => {
+      throw Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET", syscall: "read" });
+    }) as unknown as PveTransport["upload"];
+    const h = harness({ upload });
+    const p = (await h.call(C.isoPick)) as { token: string };
+    await expect(h.call(C.isoUpload, "h1", "pve", "local", p.token, "upload-0001")).rejects.toThrow("read ECONNRESET");
+  });
   it("leaves network errors untouched", async () => {
     const upload = (async () => {
       throw Object.assign(new Error("connexion refusee"), { code: "ECONNREFUSED", syscall: "connect" });

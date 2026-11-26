@@ -39,13 +39,14 @@ const URL_MAX = 2048;
 const IMAGE_NAME = /\.(iso|img)$/i;
 const TEMPLATE_NAME = /\.tar\.(gz|xz|zst|bz2)$/i;
 
-const FS_SYSCALLS: readonly string[] = ["stat", "lstat", "fstat", "open", "read", "access", "close"];
+const FS_CODES: readonly string[] = ["ENOENT", "EACCES", "EPERM", "EISDIR", "ENOTDIR", "EMFILE", "EIO"];
 
-/** True for a local file error (stat, open, read), or any error that quotes the local path. */
+/** True for a local file error: an fs error code, a path property, or a message quoting the local path. */
 function isLocalFileError(e: unknown, path: string): boolean {
   if (!(e instanceof Error)) return false;
-  const x = e as Error & { code?: unknown; syscall?: unknown };
-  if (typeof x.syscall === "string" && FS_SYSCALLS.includes(x.syscall)) return true;
+  const x = e as Error & { code?: unknown; path?: unknown };
+  if (typeof x.code === "string" && FS_CODES.includes(x.code)) return true;
+  if (typeof x.path === "string") return true;
   return e.message.includes(path);
 }
 
