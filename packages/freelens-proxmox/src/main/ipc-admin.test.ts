@@ -377,3 +377,245 @@ describe("groups and acl validation", () => {
     expect(h.writes()[0]?.q).not.toHaveProperty("delete");
   });
 });
+
+describe("firewall", () => {
+  const D = "a".repeat(40);
+  const cluster = { kind: "cluster" };
+  const node = { kind: "node", node: "pve1" };
+  const guest = { kind: "guest", node: "pve1", type: "lxc", vmid: 200 };
+  const fw = () =>
+    harness({
+      result: (m, p) => {
+        if (m === "GET" && p === "/cluster/firewall/macros") return [{ macro: "SSH", descr: "Secure Shell" }];
+        if (m === "GET" && p === "/cluster/firewall/rules")
+          return [{ pos: 0, type: "in", action: "ACCEPT", enable: 1, dport: "8006", digest: D }];
+        if (m === "GET" && p === "/cluster/firewall/options") return { enable: 0, policy_in: "DROP", digest: D };
+        return undefined;
+      },
+    });
+
+  it("lists rules and options, parsed", async () => {
+    const h = fw();
+    expect(await h.call(IPC_ADMIN.fwRules, "h1", cluster)).toMatchObject([{ pos: 0, enable: true, dport: "8006" }]);
+    expect(await h.call(IPC_ADMIN.fwOptions, "h1", cluster)).toEqual({
+      options: { enable: false, policy_in: "DROP" },
+      digest: D,
+    });
+    expect(h.requests.map((r) => r.p)).toEqual(["/cluster/firewall/rules", "/cluster/firewall/options"]);
+  });
+  it("uses the base path of each level", async () => {
+    const h = fw();
+    await h.call(IPC_ADMIN.fwRules, "h1", node);
+    await h.call(IPC_ADMIN.fwRules, "h1", guest);
+    expect(h.requests.map((r) => r.p)).toEqual(["/nodes/pve1/firewall/rules", "/nodes/pve1/lxc/200/firewall/rules"]);
+  });
+  it("refuses an unknown host and a bad scope, no request", async () => {
+    const h = fw();
+    await expect(h.call(IPC_ADMIN.fwRules, "nope", cluster)).rejects.toThrow("hote inconnu");
+    await expect(h.call(IPC_ADMIN.fwRules, "h1", { kind: "node", node: "a/../b" })).rejects.toThrow("niveau invalide");
+    expect(h.requests).toHaveLength(0);
+  });
+
+  it("rule-save POST with a valid rule", async () => {
+    const h = fw();
+    const rule = { type: "in", action: "ACCEPT", enable: true, proto: "tcp", dport: "8006" };
+    await h.call(IPC_ADMIN.fwRuleSave, "h1", cluster, rule, undefined, D);
+    expect(h.writes()).toEqual([
+      {
+        m: "POST",
+        p: "/cluster/firewall/rules",
+        q: { type: "in", action: "ACCEPT", enable: 1, proto: "tcp", dport: "8006", digest: D },
+      },
+    ]);
+  });
+  it("rule-save PUT carries pos, digest and delete of emptied fields", async () => {
+    const h = fw();
+    await h.call(IPC_ADMIN.fwRuleSave, "h1", cluster, { type: "in", action: "DROP", enable: false }, 3, D);
+    const w = h.writes()[0]!;
+    expect(w).toMatchObject({ m: "PUT", p: "/cluster/firewall/rules/3" });
+    expect(w.q).toMatchObject({ action: "DROP", enable: 0, digest: D });
+    expect(String(w.q?.delete).split(",")).toEqual(expect.arrayContaining(["macro", "dport", "comment"]));
+  });
+  it("rule-save refuses injected port, source, unknown macro and missing digest, nothing sent", async () => {
+    const h = fw();
+    const base = { type: "in", action: "ACCEPT", enable: true, proto: "tcp" };
+    await expect(
+      h.call(IPC_ADMIN.fwRuleSave, "h1", cluster, { ...base, dport: "22;rm" }, undefined, D),
+    ).rejects.toThrow("port invalide");
+    await expect(
+      h.call(IPC_ADMIN.fwRuleSave, "h1", cluster, { ...base, source: "0.0.0.0/0 -j" }, undefined, D),
+    ).rejects.toThrow("source invalide");
+    await expect(h.call(IPC_ADMIN.fwRuleSave, "h1", cluster, { ...base, macro: "Evil" }, undefined, D)).rejects.toThrow(
+      "macro inconnue",
+    );
+    await expect(h.call(IPC_ADMIN.fwRuleSave, "h1", cluster, base, undefined, undefined)).rejects.toThrow(
+      "digest invalide",
+    );
+    await expect(h.call(IPC_ADMIN.fwRuleSave, "h1", cluster, base, -1, D)).rejects.toThrow("position invalide");
+    expect(h.writes()).toHaveLength(0);
+  });
+  it("rule-save accepts a macro read from PVE", async () => {
+    const h = fw();
+    await h.call(
+      IPC_ADMIN.fwRuleSave,
+      "h1",
+      node,
+      { type: "in", action: "ACCEPT", enable: true, macro: "SSH" },
+      undefined,
+      D,
+    );
+    expect(h.writes()[0]?.q).toMatchObject({ macro: "SSH" });
+  });
+  it("rule-move and rule-delete", async () => {
+    const h = fw();
+    await h.call(IPC_ADMIN.fwRuleMove, "h1", guest, 2, 0, D);
+    await h.call(IPC_ADMIN.fwRuleDelete, "h1", guest, 2, D);
+    expect(h.writes()).toEqual([
+      { m: "PUT", p: "/nodes/pve1/lxc/200/firewall/rules/2", q: { moveto: 0, digest: D } },
+      { m: "DELETE", p: "/nodes/pve1/lxc/200/firewall/rules/2", q: { digest: D } },
+    ]);
+    await expect(h.call(IPC_ADMIN.fwRuleDelete, "h1", guest, 2, "")).rejects.toThrow("digest invalide");
+    await expect(h.call(IPC_ADMIN.fwRuleMove, "h1", guest, 2, "x", D)).rejects.toThrow("position invalide");
+  });
+
+  it("options-set enable=1 at cluster or node needs confirmAccess === true", async () => {
+    const h = fw();
+    await expect(h.call(IPC_ADMIN.fwOptionsSet, "h1", cluster, { enable: true }, [], D, false)).rejects.toThrow(
+      "confirmation d acces requise",
+    );
+    await expect(h.call(IPC_ADMIN.fwOptionsSet, "h1", node, { enable: true }, [], D, undefined)).rejects.toThrow(
+      "confirmation d acces requise",
+    );
+    await expect(h.call(IPC_ADMIN.fwOptionsSet, "h1", cluster, { enable: true }, [], D, "true")).rejects.toThrow(
+      "confirmation d acces requise",
+    );
+    expect(h.writes()).toHaveLength(0);
+    await h.call(IPC_ADMIN.fwOptionsSet, "h1", cluster, { enable: true }, [], D, true);
+    expect(h.writes()).toEqual([{ m: "PUT", p: "/cluster/firewall/options", q: { enable: 1, digest: D } }]);
+  });
+  it("options-set: guest and enable=0 need no confirmation; digest and keys checked", async () => {
+    const h = fw();
+    await h.call(IPC_ADMIN.fwOptionsSet, "h1", guest, { enable: true, policy_in: "DROP" }, ["radv"], D, false);
+    await h.call(IPC_ADMIN.fwOptionsSet, "h1", cluster, { enable: false }, [], D, false);
+    expect(h.writes()[0]).toMatchObject({
+      p: "/nodes/pve1/lxc/200/firewall/options",
+      q: { enable: 1, policy_in: "DROP", delete: "radv", digest: D },
+    });
+    expect(h.writes()[1]?.q).toEqual({ enable: 0, digest: D });
+    await expect(
+      h.call(IPC_ADMIN.fwOptionsSet, "h1", cluster, { policy_in: "DROP" }, [], undefined, false),
+    ).rejects.toThrow("digest invalide");
+    await expect(h.call(IPC_ADMIN.fwOptionsSet, "h1", cluster, { dhcp: true }, [], D, false)).rejects.toThrow(
+      "option inconnue",
+    );
+    await expect(h.call(IPC_ADMIN.fwOptionsSet, "h1", cluster, {}, [], D, false)).rejects.toThrow(
+      "aucune modification",
+    );
+  });
+
+  it("aliases: create, update with digest, delete with digest", async () => {
+    const h = fw();
+    await h.call(
+      IPC_ADMIN.fwAliasSave,
+      "h1",
+      cluster,
+      { name: "lan", cidr: "10.0.0.0/24", comment: "x" },
+      true,
+      undefined,
+    );
+    await h.call(IPC_ADMIN.fwAliasSave, "h1", cluster, { name: "lan", cidr: "10.0.1.0/24" }, false, D);
+    await h.call(IPC_ADMIN.fwAliasDelete, "h1", cluster, "lan", D);
+    expect(h.writes()).toEqual([
+      { m: "POST", p: "/cluster/firewall/aliases", q: { name: "lan", cidr: "10.0.0.0/24", comment: "x" } },
+      { m: "PUT", p: "/cluster/firewall/aliases/lan", q: { cidr: "10.0.1.0/24", digest: D } },
+      { m: "DELETE", p: "/cluster/firewall/aliases/lan", q: { digest: D } },
+    ]);
+    await expect(
+      h.call(IPC_ADMIN.fwAliasSave, "h1", cluster, { name: "lan", cidr: "10.0.1.0/24" }, false, undefined),
+    ).rejects.toThrow("digest invalide");
+    await expect(
+      h.call(IPC_ADMIN.fwAliasSave, "h1", cluster, { name: "1x", cidr: "10.0.0.1" }, true, undefined),
+    ).rejects.toThrow("alias invalide");
+    await expect(
+      h.call(IPC_ADMIN.fwAliasSave, "h1", cluster, { name: "lan", cidr: "10.0.0.1/99" }, true, undefined),
+    ).rejects.toThrow("adresse invalide");
+  });
+
+  it("ipsets: create, entries add and delete (cidr encoded), delete", async () => {
+    const h = fw();
+    await h.call(IPC_ADMIN.fwIpsetSave, "h1", node, "admins", "ops");
+    await h.call(IPC_ADMIN.fwIpsetEntryAdd, "h1", node, "admins", { cidr: "!10.0.0.0/24", nomatch: false });
+    await h.call(IPC_ADMIN.fwIpsetEntryDelete, "h1", node, "admins", "10.0.0.0/24", D);
+    await h.call(IPC_ADMIN.fwIpsetDelete, "h1", node, "admins");
+    expect(h.writes()).toEqual([
+      { m: "POST", p: "/nodes/pve1/firewall/ipset", q: { name: "admins", comment: "ops" } },
+      { m: "POST", p: "/nodes/pve1/firewall/ipset/admins", q: { cidr: "!10.0.0.0/24", nomatch: 0 } },
+      { m: "DELETE", p: "/nodes/pve1/firewall/ipset/admins/10.0.0.0%2F24", q: { digest: D } },
+      { m: "DELETE", p: "/nodes/pve1/firewall/ipset/admins", q: undefined },
+    ]);
+    await expect(
+      h.call(IPC_ADMIN.fwIpsetEntryAdd, "h1", node, "admins", { cidr: "a b", nomatch: false }),
+    ).rejects.toThrow("adresse invalide");
+    await expect(h.call(IPC_ADMIN.fwIpsetEntryDelete, "h1", node, "admins", "10.0.0.0/24", "")).rejects.toThrow(
+      "digest invalide",
+    );
+    await expect(h.call(IPC_ADMIN.fwIpsetSave, "h1", { kind: "group", group: "web" }, "x1", undefined)).rejects.toThrow(
+      "niveau invalide",
+    );
+  });
+
+  it("security groups: cluster only, rules through the group scope", async () => {
+    const h = fw();
+    await h.call(IPC_ADMIN.fwGroupSave, "h1", "web", "front");
+    await h.call(
+      IPC_ADMIN.fwRuleSave,
+      "h1",
+      { kind: "group", group: "web" },
+      { type: "in", action: "ACCEPT", enable: true },
+      undefined,
+      D,
+    );
+    await h.call(IPC_ADMIN.fwGroupDelete, "h1", "web");
+    expect(h.writes().map((w) => `${w.m} ${w.p}`)).toEqual([
+      "POST /cluster/firewall/groups",
+      "POST /cluster/firewall/groups/web/rules",
+      "DELETE /cluster/firewall/groups/web",
+    ]);
+    await expect(h.call(IPC_ADMIN.fwGroupSave, "h1", "bad name", undefined)).rejects.toThrow("groupe invalide");
+  });
+  it("guest rule may reference a security group", async () => {
+    const h = fw();
+    await h.call(IPC_ADMIN.fwRuleSave, "h1", guest, { type: "group", action: "web", enable: true }, undefined, D);
+    expect(h.writes()[0]?.q).toMatchObject({ type: "group", action: "web" });
+  });
+
+  it("macros and log", async () => {
+    const h = fw();
+    expect(await h.call(IPC_ADMIN.fwMacros, "h1")).toEqual([{ macro: "SSH", descr: "Secure Shell" }]);
+    await h.call(IPC_ADMIN.fwLog, "h1", guest, 100, 20);
+    expect(h.requests.at(-1)).toEqual({
+      m: "GET",
+      p: "/nodes/pve1/lxc/200/firewall/log",
+      q: { limit: 100, start: 20 },
+    });
+    await expect(h.call(IPC_ADMIN.fwLog, "h1", cluster, 0, 0)).rejects.toThrow("limite invalide");
+    await expect(h.call(IPC_ADMIN.fwLog, "h1", cluster, 1001, 0)).rejects.toThrow("limite invalide");
+    await expect(h.call(IPC_ADMIN.fwLog, "h1", cluster, 10, -1)).rejects.toThrow("debut invalide");
+  });
+});
+
+describe("NoAccess for the host principal", () => {
+  it("refuses an ACL that adds NoAccess for the host user on /", async () => {
+    const h = harness();
+    await expect(
+      h.call(IPC_ADMIN.accessAclSet, "h1", {
+        path: "/",
+        roles: ["NoAccess"],
+        users: ["freelens@pve"],
+        propagate: true,
+        delete: false,
+      }),
+    ).rejects.toThrow(/couperait l acces de cette connexion/);
+    expect(h.writes()).toHaveLength(0);
+  });
+});

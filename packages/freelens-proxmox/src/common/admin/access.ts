@@ -210,6 +210,15 @@ export function hostIsAdmin(state: AdminState, tokenId: string, now: number = Ma
   const adminRole = (roleid: string): boolean =>
     roleid === "Administrator" ||
     ADMIN_PRIVS.every((p) => state.roles.find((r) => r.roleid === roleid)?.privs.includes(p));
+  const denied = state.acl.some(
+    (e) =>
+      e.path === "/" &&
+      e.roleid === "NoAccess" &&
+      ((e.type === "user" && e.ugid === userid) ||
+        (e.type === "group" && user.groups.includes(e.ugid)) ||
+        (e.type === "token" && e.ugid === tokenId)),
+  );
+  if (denied) return false;
   const adminAcl = state.acl.filter((e) => e.path === "/" && e.propagate && adminRole(e.roleid));
   const userAdmin = adminAcl.some(
     (e) => (e.type === "user" && e.ugid === userid) || (e.type === "group" && user.groups.includes(e.ugid)),

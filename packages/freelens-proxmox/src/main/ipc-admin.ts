@@ -19,6 +19,26 @@ import {
   withToken,
   withUser,
 } from "../common/admin/access";
+import {
+  checkOptions,
+  checkRule,
+  fwBase,
+  isCidr,
+  isDigest,
+  isEntryCidr,
+  isFwComment,
+  isFwName,
+  levelOf,
+  parseAliases,
+  parseFwGroups,
+  parseFwOptions,
+  parseIpsetEntries,
+  parseIpsets,
+  parseLog,
+  parseMacros,
+  parseRules,
+  parseScope,
+} from "../common/admin/firewall";
 import { IPC_ADMIN } from "../common/ipc-admin";
 import { isTokenId } from "../common/validate";
 
@@ -35,6 +55,18 @@ import type {
   TokenOptions,
   UserDraft,
 } from "../common/admin/access";
+import type {
+  FwAlias,
+  FwGroup,
+  FwIpset,
+  FwIpsetEntry,
+  FwLogLine,
+  FwMacro,
+  FwOptions,
+  FwRule,
+  FwRuleDraft,
+  FwScope,
+} from "../common/admin/firewall";
 import type { HostRegistry } from "./hosts/registry";
 import type { PveTransport } from "./pve/client";
 
@@ -340,4 +372,233 @@ export function registerAdminHandlers(on: (ch: string, fn: (...a: any[]) => unkn
     async (hostId: unknown): Promise<AuthDomain[]> =>
       parseDomains(await req<unknown>(knownHost(hostId), "GET", "/access/domains")),
   );
+
+  // Firewall: cluster, node and guest level.
+  const fwScope = (v: unknown, allowGroup = true): FwScope => {
+    const sc = parseScope(v);
+    if (!allowGroup) levelOf(sc);
+    return sc;
+  };
+  const digest = (v: unknown): string => {
+    if (!isDigest(v)) throw new Error("digest invalide");
+    return v;
+  };
+  const position = (v: unknown): number => {
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 10000) throw new Error("position invalide");
+    return v;
+  };
+  const fwName = (label: string, v: unknown): string => {
+    if (!isFwName(v)) throw new Error(`${label} invalide`);
+    return v;
+  };
+  const optComment = (v: unknown): string | undefined => {
+    if (v !== undefined && !isFwComment(v)) throw new Error("commentaire invalide");
+    return v as string | undefined;
+  };
+  const macroNames = async (hostId: string): Promise<string[]> =>
+    parseMacros(await req<unknown>(hostId, "GET", "/cluster/firewall/macros")).map((m) => m.macro);
+
+  on(IPC_ADMIN.fwOptions, async (hostId: unknown, scope: unknown): Promise<{ options: FwOptions; digest?: string }> => {
+    knownHost(hostId);
+    const sc = fwScope(scope, false);
+    return parseFwOptions(await req<unknown>(hostId as string, "GET", `${fwBase(sc)}/options`), levelOf(sc));
+  });
+
+  on(
+    IPC_ADMIN.fwOptionsSet,
+    async (
+      hostId: unknown,
+      scope: unknown,
+      set: unknown,
+      del: unknown,
+      dig: unknown,
+      confirmAccess: unknown,
+    ): Promise<void> => {
+      knownHost(hostId);
+      const sc = fwScope(scope, false);
+      const d = digest(dig);
+      const checked = checkOptions(set as Record<string, unknown>, del as string[], sc);
+      if (Object.keys(checked.params).length === 0 && checked.del.length === 0) throw new Error("aucune modification");
+      if (checked.params.enable === 1 && sc.kind !== "guest" && confirmAccess !== true)
+        throw new Error("confirmation d acces requise");
+      await req(
+        hostId as string,
+        "PUT",
+        `${fwBase(sc)}/options`,
+        compact({ ...checked.params, delete: checked.del.length ? checked.del.join(",") : undefined, digest: d }),
+      );
+    },
+  );
+
+  on(IPC_ADMIN.fwRules, async (hostId: unknown, scope: unknown): Promise<FwRule[]> => {
+    knownHost(hostId);
+    return parseRules(await req<unknown>(hostId as string, "GET", `${fwBase(fwScope(scope))}/rules`));
+  });
+
+  on(
+    IPC_ADMIN.fwRuleSave,
+    async (hostId: unknown, scope: unknown, rule: FwRuleDraft, pos: unknown, dig: unknown): Promise<void> => {
+      knownHost(hostId);
+      const sc = fwScope(scope);
+      const d = digest(dig);
+      const p = pos === undefined ? undefined : position(pos);
+      const macros =
+        typeof rule === "object" && rule !== null && rule.macro !== undefined ? await macroNames(hostId as string) : [];
+      const checked = checkRule(rule, sc, macros);
+      if (p === undefined) await req(hostId as string, "POST", `${fwBase(sc)}/rules`, { ...checked.params, digest: d });
+      else
+        await req(hostId as string, "PUT", `${fwBase(sc)}/rules/${p}`, {
+          ...checked.params,
+          ...(checked.cleared.length ? { delete: checked.cleared.join(",") } : {}),
+          digest: d,
+        });
+    },
+  );
+
+  on(
+    IPC_ADMIN.fwRuleMove,
+    async (hostId: unknown, scope: unknown, pos: unknown, moveto: unknown, dig: unknown): Promise<void> => {
+      knownHost(hostId);
+      const sc = fwScope(scope);
+      await req(hostId as string, "PUT", `${fwBase(sc)}/rules/${position(pos)}`, {
+        moveto: position(moveto),
+        digest: digest(dig),
+      });
+    },
+  );
+
+  on(IPC_ADMIN.fwRuleDelete, async (hostId: unknown, scope: unknown, pos: unknown, dig: unknown): Promise<void> => {
+    knownHost(hostId);
+    const sc = fwScope(scope);
+    await req(hostId as string, "DELETE", `${fwBase(sc)}/rules/${position(pos)}`, { digest: digest(dig) });
+  });
+
+  on(IPC_ADMIN.fwAliases, async (hostId: unknown, scope: unknown): Promise<FwAlias[]> => {
+    knownHost(hostId);
+    return parseAliases(await req<unknown>(hostId as string, "GET", `${fwBase(fwScope(scope, false))}/aliases`));
+  });
+
+  on(
+    IPC_ADMIN.fwAliasSave,
+    async (hostId: unknown, scope: unknown, alias: FwAlias, isNew: unknown, dig: unknown): Promise<void> => {
+      knownHost(hostId);
+      const sc = fwScope(scope, false);
+      if (typeof alias !== "object" || alias === null) throw new Error("alias invalide");
+      const name = fwName("alias", alias.name);
+      if (!isCidr(alias.cidr)) throw new Error("adresse invalide");
+      const comment = optComment(alias.comment);
+      if (bool(isNew)) {
+        await req(hostId as string, "POST", `${fwBase(sc)}/aliases`, compact({ name, cidr: alias.cidr, comment }));
+      } else {
+        await req(
+          hostId as string,
+          "PUT",
+          `${fwBase(sc)}/aliases/${name}`,
+          compact({ cidr: alias.cidr, comment, digest: digest(dig) }),
+        );
+      }
+    },
+  );
+
+  on(IPC_ADMIN.fwAliasDelete, async (hostId: unknown, scope: unknown, name: unknown, dig: unknown): Promise<void> => {
+    knownHost(hostId);
+    const sc = fwScope(scope, false);
+    await req(hostId as string, "DELETE", `${fwBase(sc)}/aliases/${fwName("alias", name)}`, { digest: digest(dig) });
+  });
+
+  on(IPC_ADMIN.fwIpsets, async (hostId: unknown, scope: unknown): Promise<FwIpset[]> => {
+    knownHost(hostId);
+    return parseIpsets(await req<unknown>(hostId as string, "GET", `${fwBase(fwScope(scope, false))}/ipset`));
+  });
+
+  on(IPC_ADMIN.fwIpsetSave, async (hostId: unknown, scope: unknown, name: unknown, comment: unknown): Promise<void> => {
+    knownHost(hostId);
+    const sc = fwScope(scope, false);
+    await req(
+      hostId as string,
+      "POST",
+      `${fwBase(sc)}/ipset`,
+      compact({ name: fwName("ipset", name), comment: optComment(comment) }),
+    );
+  });
+
+  on(IPC_ADMIN.fwIpsetDelete, async (hostId: unknown, scope: unknown, name: unknown): Promise<void> => {
+    knownHost(hostId);
+    const sc = fwScope(scope, false);
+    await req(hostId as string, "DELETE", `${fwBase(sc)}/ipset/${fwName("ipset", name)}`);
+  });
+
+  on(IPC_ADMIN.fwIpsetEntries, async (hostId: unknown, scope: unknown, name: unknown): Promise<FwIpsetEntry[]> => {
+    knownHost(hostId);
+    const sc = fwScope(scope, false);
+    return parseIpsetEntries(
+      await req<unknown>(hostId as string, "GET", `${fwBase(sc)}/ipset/${fwName("ipset", name)}`),
+    );
+  });
+
+  on(
+    IPC_ADMIN.fwIpsetEntryAdd,
+    async (hostId: unknown, scope: unknown, name: unknown, entry: FwIpsetEntry): Promise<void> => {
+      knownHost(hostId);
+      const sc = fwScope(scope, false);
+      const n = fwName("ipset", name);
+      if (typeof entry !== "object" || entry === null || !isEntryCidr(entry.cidr)) throw new Error("adresse invalide");
+      const comment = optComment(entry.comment);
+      await req(
+        hostId as string,
+        "POST",
+        `${fwBase(sc)}/ipset/${n}`,
+        compact({ cidr: entry.cidr, comment, nomatch: bool(entry.nomatch) ? 1 : 0 }),
+      );
+    },
+  );
+
+  on(
+    IPC_ADMIN.fwIpsetEntryDelete,
+    async (hostId: unknown, scope: unknown, name: unknown, cidr: unknown, dig: unknown): Promise<void> => {
+      knownHost(hostId);
+      const sc = fwScope(scope, false);
+      const n = fwName("ipset", name);
+      if (!isCidr(cidr)) throw new Error("adresse invalide");
+      await req(hostId as string, "DELETE", `${fwBase(sc)}/ipset/${n}/${encodeURIComponent(cidr)}`, {
+        digest: digest(dig),
+      });
+    },
+  );
+
+  on(
+    IPC_ADMIN.fwGroups,
+    async (hostId: unknown): Promise<FwGroup[]> =>
+      parseFwGroups(await req<unknown>(knownHost(hostId), "GET", "/cluster/firewall/groups")),
+  );
+
+  on(IPC_ADMIN.fwGroupSave, async (hostId: unknown, name: unknown, comment: unknown): Promise<void> => {
+    knownHost(hostId);
+    await req(
+      hostId as string,
+      "POST",
+      "/cluster/firewall/groups",
+      compact({ group: fwName("groupe", name), comment: optComment(comment) }),
+    );
+  });
+
+  on(IPC_ADMIN.fwGroupDelete, async (hostId: unknown, name: unknown): Promise<void> => {
+    knownHost(hostId);
+    await req(hostId as string, "DELETE", `/cluster/firewall/groups/${fwName("groupe", name)}`);
+  });
+
+  on(
+    IPC_ADMIN.fwMacros,
+    async (hostId: unknown): Promise<FwMacro[]> =>
+      parseMacros(await req<unknown>(knownHost(hostId), "GET", "/cluster/firewall/macros")),
+  );
+
+  on(IPC_ADMIN.fwLog, async (hostId: unknown, scope: unknown, limit: unknown, start: unknown): Promise<FwLogLine[]> => {
+    knownHost(hostId);
+    const sc = fwScope(scope, false);
+    if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 1000)
+      throw new Error("limite invalide");
+    if (typeof start !== "number" || !Number.isInteger(start) || start < 0) throw new Error("debut invalide");
+    return parseLog(await req<unknown>(hostId as string, "GET", `${fwBase(sc)}/log`, { limit, start }));
+  });
 }

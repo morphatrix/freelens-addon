@@ -153,4 +153,26 @@ describe("hostIsAdmin", () => {
     expect(hostIsAdmin(viaRole, TID)).toBe(true);
     expect(hostIsAdmin(withRole(viaRole, "full", ["Sys.Modify"]), TID)).toBe(false);
   });
+  it("NoAccess on / for the token, the user or a group removes admin rights", () => {
+    const b = base(true);
+    const noAccess = (type: "user" | "group" | "token", ugid: string) => ({
+      path: "/",
+      type,
+      ugid,
+      roleid: "NoAccess",
+      propagate: true,
+    });
+    expect(hostIsAdmin({ ...b, acl: [...b.acl, noAccess("token", TID)] }, TID)).toBe(false);
+    expect(hostIsAdmin({ ...b, acl: [...b.acl, noAccess("user", "freelens@pve")] }, TID)).toBe(false);
+    expect(hostIsAdmin({ ...b, acl: [...b.acl, noAccess("group", "ops")] }, TID)).toBe(false);
+    expect(hostIsAdmin({ ...b, acl: [...b.acl, noAccess("group", "other")] }, TID)).toBe(true);
+    const added = withAcl(b, {
+      path: "/",
+      roles: ["NoAccess"],
+      users: ["freelens@pve"],
+      propagate: true,
+      delete: false,
+    });
+    expect(hostIsAdmin(added, TID)).toBe(false);
+  });
 });
