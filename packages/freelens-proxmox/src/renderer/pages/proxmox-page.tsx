@@ -2,6 +2,7 @@ import { Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
 import { useEffect, useRef, useState } from "react";
 import { PROXMOX_ICON } from "../../common/catalog";
+import { AdminPage } from "../components/admin/admin-page";
 import { ConsolePanel } from "../components/console-panel";
 import { CreateCtWizard } from "../components/create-ct-wizard";
 import { CreateVmWizard } from "../components/create-vm-wizard";
@@ -46,6 +47,7 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
   const [tabs, setTabs] = useState<ConsoleTab[]>([]);
   const [activeTab, setActiveTab] = useState<string | null>(null);
   const [jobsOpen, setJobsOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
   const [creating, setCreating] = useState<"vm" | "ct" | null>(null);
 
   useEffect(() => {
@@ -60,6 +62,7 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
   useEffect(() => setTask(null), [store.selectedHostId]);
   // Same for the scheduled jobs panel.
   useEffect(() => setJobsOpen(false), [store.selectedHostId]);
+  useEffect(() => setAdminOpen(false), [store.selectedHostId]);
   useEffect(() => setCreating(null), [store.selectedHostId]);
 
   // Keys of tabs whose session ended on its own: opening them again starts a new session.
@@ -223,6 +226,7 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
             <Button label="Créer une VM" disabled={!host || nodes.length === 0} onClick={() => setCreating("vm")} />
             <Button label="Créer un CT" disabled={!host || nodes.length === 0} onClick={() => setCreating("ct")} />
             <Button label="Sauvegardes planifiées" disabled={!host} onClick={() => setJobsOpen(true)} />
+            <Button label="Administration" disabled={!host} onClick={() => setAdminOpen(true)} />
             <div style={{ flex: "0 1 220px", minWidth: 120 }}>
               <SearchInput value={store.filter} onChange={(v) => store.setFilter(v)} placeholder="Filtrer" />
             </div>
@@ -280,6 +284,13 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
         open={jobsOpen}
         resources={store.resources}
         onClose={() => setJobsOpen(false)}
+      />
+      <AdminPage
+        ipc={ipc}
+        hostId={host?.id}
+        hostTokenId={host?.tokenId}
+        open={adminOpen}
+        onClose={() => setAdminOpen(false)}
       />
       {createProps && creating === "vm" && <CreateVmWizard key={`create-vm:${host.id}`} {...createProps} />}
       {createProps && creating === "ct" && <CreateCtWizard key={`create-ct:${host.id}`} {...createProps} />}
