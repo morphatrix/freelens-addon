@@ -11,8 +11,10 @@ import { CloneDialog, DestroyDialog, MigrateDialog } from "./clone-dialog";
 import { type EditCtx, useGuestConfig } from "./config-dialogs";
 import { confirmAction, confirmTemplate } from "./confirm";
 import { HardwareSection } from "./hardware-section";
+import { NetworkPanel } from "./network-panel";
 import { OptionsSection } from "./options-section";
 import { SnapshotsSection } from "./snapshots-section";
+import { StorageContentPanel } from "./storage-content-panel";
 
 import type { GuestAction, NodeCaps, PveResource, PveTask } from "../../common/types";
 import type { IpcLike } from "../store";
@@ -24,6 +26,8 @@ export interface ResourceDetailsProps {
   ipc: IpcLike;
   /** Selected host, for the snapshot and backup calls. */
   hostId: string | undefined;
+  /** Address of the selected host (name or IP), for the network warning. */
+  hostAddress?: string | undefined;
   /** Resources of the host, for the restore dialog. */
   resources: PveResource[];
   /** Tasks of the host: finished ones refresh the snapshot and backup lists. */
@@ -180,6 +184,7 @@ export function ResourceDetails({
   resource,
   ipc,
   hostId,
+  hostAddress,
   resources,
   tasks,
   onAction,
@@ -285,6 +290,28 @@ export function ResourceDetails({
               ipc={ipc}
               hostId={hostId}
               resource={r}
+              tasks={tasks}
+              onTask={onTask}
+            />
+          )}
+          {hostId !== undefined && r.type === "storage" && (
+            <StorageContentPanel
+              key={`content:${hostId}/${r.id}`}
+              ipc={ipc}
+              hostId={hostId}
+              resource={r}
+              resources={resources}
+              tasks={tasks}
+              onTask={onTask}
+            />
+          )}
+          {hostId !== undefined && r.type === "node" && (
+            <NetworkPanel
+              key={`network:${hostId}/${r.id}`}
+              ipc={ipc}
+              hostId={hostId}
+              resource={r}
+              hostAddress={hostAddress ?? ""}
               tasks={tasks}
               onTask={onTask}
             />

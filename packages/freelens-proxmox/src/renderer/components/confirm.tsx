@@ -184,3 +184,76 @@ export function confirmMigrate(
 /** True once the typed text is the vmid of the guest to destroy, spaces ignored. */
 export const destroyTyped = (vmid: number | undefined, typed: string): boolean =>
   vmid !== undefined && typed.trim() === String(vmid);
+
+/** The question asked before deleting a volume of a storage. */
+export function volumeDeleteMessage(volid: string): string {
+  return `Supprimer le volume ${volid} ? Cette opération est irréversible.`;
+}
+
+export function confirmVolumeDelete(volid: string, run: () => void | Promise<void>, onDismiss?: () => void): void {
+  Renderer.Component.ConfirmDialog.open({
+    message: volumeDeleteMessage(volid),
+    labelOk: "Supprimer",
+    ok: run,
+    cancel: onDismiss,
+  });
+}
+
+/** The question asked before deleting a network interface; the change waits for « Appliquer ». */
+export function netDeleteMessage(iface: string, touchesHost: boolean): string {
+  const head = `Supprimer l’interface ${iface} ? La suppression reste en attente jusqu’à « Appliquer ».`;
+  return touchesHost ? `${head} ${HOST_WARNING}` : head;
+}
+
+export const HOST_WARNING =
+  "Attention : ce changement touche l’interface qui porte l’adresse utilisée par cette connexion, la connexion peut être perdue.";
+
+export function confirmNetDelete(
+  iface: string,
+  touchesHost: boolean,
+  run: () => void | Promise<void>,
+  onDismiss?: () => void,
+): void {
+  Renderer.Component.ConfirmDialog.open({
+    message: netDeleteMessage(iface, touchesHost),
+    labelOk: "Supprimer",
+    ok: run,
+    cancel: onDismiss,
+  });
+}
+
+/** The question asked before applying the pending network configuration: the diff, and the host warning. */
+export function confirmNetApply(
+  node: string,
+  changes: string,
+  touchesHost: boolean,
+  run: () => void | Promise<void>,
+  onDismiss?: () => void,
+): void {
+  Renderer.Component.ConfirmDialog.open({
+    message: (
+      <div style={{ maxWidth: 560 }}>
+        <div>Appliquer la configuration réseau de {node} ?</div>
+        <pre style={{ maxHeight: 240, overflow: "auto", margin: "8px 0" }}>{changes}</pre>
+        {touchesHost && <div style={{ color: "var(--colorError)" }}>{HOST_WARNING}</div>}
+      </div>
+    ),
+    labelOk: "Appliquer",
+    ok: run,
+    cancel: onDismiss,
+  });
+}
+
+/** The question asked before discarding the pending network configuration. */
+export function netRevertMessage(node: string): string {
+  return `Annuler les changements réseau en attente sur ${node} ? Ils seront perdus.`;
+}
+
+export function confirmNetRevert(node: string, run: () => void | Promise<void>, onDismiss?: () => void): void {
+  Renderer.Component.ConfirmDialog.open({
+    message: netRevertMessage(node),
+    labelOk: "Annuler les changements",
+    ok: run,
+    cancel: onDismiss,
+  });
+}
