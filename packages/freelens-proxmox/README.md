@@ -11,6 +11,14 @@ Extension Freelens (API v2, Freelens 2.1.0) pour hotes Proxmox VE.
 - Snapshots, sauvegardes, restauration et jobs planifies (voir ci-dessous).
 - Consoles : shell du noeud et VNC des VM et des CT.
 
+## Administration 0.6.0
+
+- Bouton « Administration » : tiroir a onglets Acces, Pare-feu, HA et Noeud.
+- HA : statut du gestionnaire, ressources (etat, essais), regles d affinite de noeud et de ressource (PVE 9, sans groupes HA).
+- Noeud : resume (CPU, memoire, rootfs, swap, version, uptime), services (toute action demande confirmation, avertissement renforce pour pveproxy, sshd, pvedaemon, pve-cluster, corosync), mises a jour (liste, actualisation en tache, changelog), depots (lecture seule), certificats (expiration en jours, televersement et suppression du certificat personnalise, avec avertissement de coupure de pveproxy), journal pagine avec filtre sur les lignes chargees.
+- Ceph : section visible seulement si le noeud repond a `ceph/status`.
+- La cle privee d un certificat est lue dans le renderer, envoyee une fois a main puis effacee ; jamais journalisee.
+
 ## Snapshots et sauvegardes
 
 - Snapshots d une VM ou d un CT : liste, creation (nom, description, RAM pour une VM en marche), retour au snapshot et suppression, chacun avec confirmation. La liste se rafraichit a la fin de la tache.

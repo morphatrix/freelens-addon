@@ -290,6 +290,7 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
         hostId={host?.id}
         hostTokenId={host?.tokenId}
         nodes={nodes}
+        onTask={(upid, node) => host && setTask({ hostId: host.id, node, upid })}
         open={adminOpen}
         onClose={() => setAdminOpen(false)}
       />

@@ -1,0 +1,35 @@
+import { describe, expect, it } from "vitest";
+import { certExpiry, filterLines, isCriticalService, updatesSummary } from "./node-view";
+
+describe("certExpiry", () => {
+  it("returns 30 days for a certificate expiring in 30 days", () => {
+    const now = 1_700_000_000;
+    expect(certExpiry([{ filename: "pveproxy-ssl.pem", notafter: now + 30 * 86400 }], now)).toEqual([
+      { file: "pveproxy-ssl.pem", daysLeft: 30 },
+    ]);
+  });
+  it("is negative once expired and skips unreadable entries", () => {
+    const now = 1_700_000_000;
+    const r = certExpiry([{ filename: "a.pem", notafter: now - 86400 }, { filename: "b.pem" }, { notafter: 1 }], now);
+    expect(r).toEqual([{ file: "a.pem", daysLeft: -1 }]);
+  });
+});
+
+describe("updatesSummary", () => {
+  it("counts security packages", () => {
+    expect(
+      updatesSummary([{ name: "a", origin: "Debian Security" }, { name: "b", origin: "Proxmox" }, { name: "c" }]),
+    ).toEqual({ count: 3, security: 1 });
+  });
+});
+
+describe("isCriticalService / filterLines", () => {
+  it("flags the connection services", () => {
+    expect(isCriticalService("pveproxy")).toBe(true);
+    expect(isCriticalService("cron")).toBe(false);
+  });
+  it("filters on loaded lines", () => {
+    expect(filterLines(["Foo bar", "baz"], "FOO")).toEqual(["Foo bar"]);
+    expect(filterLines(["a"], " ")).toEqual(["a"]);
+  });
+});
