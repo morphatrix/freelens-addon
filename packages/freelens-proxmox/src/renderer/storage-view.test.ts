@@ -99,7 +99,7 @@ describe("touchesHostAddress", () => {
 });
 
 describe("applyRisk", () => {
-  const quiet = "@@ -1,3 +1,3 @@\n iface vmbr1 inet static\n-\tmtu 1500\n+\tmtu 9000\n";
+  const quiet = "@@ -1,3 +1,3 @@\n iface vmbr1 inet static\n-#old\n+#new\n";
   it("(a) warns when the host IPs are unknown", () => {
     const r = applyRisk(ifaces, quiet, []);
     expect(r).toEqual({ warn: true, reason: "adresse de connexion inconnue" });
@@ -120,13 +120,13 @@ describe("applyRisk", () => {
     ).toBe(true);
   });
   it("(c) warns when the carrier name is a whole token of the diff", () => {
-    expect(applyRisk(ifaces, " iface vmbr0 inet static\n-\tmtu 1500\n+\tmtu 9000\n", IPS).warn).toBe(true);
+    expect(applyRisk(ifaces, " iface vmbr0 inet static\n-#old\n+#new\n", IPS).warn).toBe(true);
   });
   it("(c) warns for a port of the carrier named in the diff", () => {
-    expect(applyRisk(ifaces, " iface eno1 inet manual\n+\tmtu 9000\n", IPS).warn).toBe(true);
+    expect(applyRisk(ifaces, " iface eno1 inet manual\n+#new\n", IPS).warn).toBe(true);
   });
   it("(c) does not match a longer name", () => {
-    expect(applyRisk(ifaces, "+iface eno1.100 inet manual\n+\tmtu 9000\n", IPS).warn).toBe(false);
+    expect(applyRisk(ifaces, " iface eno1.100 inet manual\n+#new\n", IPS).warn).toBe(false);
   });
   it("(d) warns on an address line whatever the stanza", () => {
     expect(
@@ -138,6 +138,19 @@ describe("applyRisk", () => {
   });
   it("does not warn on an unrelated mtu change", () => {
     expect(applyRisk(ifaces, quiet, IPS)).toEqual({ warn: false, reason: "" });
+  });
+  it.each([
+    "+\tmtu 9000",
+    "-\tbridge-vlan-aware yes",
+    "+\tbond-mode 802.3ad",
+    "+\tvlan-id 100",
+    "+\tovs_type OVSBridge",
+    "+\tpost-up ip route add 10.9.0.0/24 via 10.0.0.1",
+  ])("(d) warns on %s whatever the stanza", (line) => {
+    expect(applyRisk(ifaces, `${line}\n`, IPS).warn).toBe(true);
+  });
+  it("(d) ignores comment-only changes", () => {
+    expect(applyRisk(ifaces, "+#address 10.9.0.1/24\n-#old note\n+\tcomments lab uplink\n", IPS).warn).toBe(false);
   });
   it("review: editing the address of vmbr0", () => {
     const edited = ifaces.map((i) => (i.iface === "vmbr0" ? { ...i, cidr: "10.0.0.11/24" } : i));

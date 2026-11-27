@@ -384,6 +384,21 @@ describe("node network", () => {
     const named = harness({ request: () => RAW, hostAddress: () => "pve.home.lan", lookup: async () => ["10.0.0.10"] });
     expect(((await named.call(C.netList, "h1", "pve")) as { hostIps: string[] }).hostIps).toEqual(["10.0.0.10"]);
   });
+  it("netList gives an empty hostIps when the lookup never answers", async () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness({
+        request: () => RAW,
+        hostAddress: () => "pve.home.lan",
+        lookup: () => new Promise<string[]>(() => undefined),
+      });
+      const p = h.call(C.netList, "h1", "pve") as Promise<{ hostIps: string[] }>;
+      await vi.advanceTimersByTimeAsync(3000);
+      expect((await p).hostIps).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("netList gives an empty hostIps when the lookup fails", async () => {
     const h = harness({
       request: () => RAW,

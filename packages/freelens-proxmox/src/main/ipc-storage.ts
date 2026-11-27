@@ -32,6 +32,8 @@ export interface StorageDeps {
   lookup?: (name: string) => Promise<string[]>;
 }
 
+const LOOKUP_TIMEOUT_MS = 3000;
+
 const defaultLookup = async (name: string): Promise<string[]> =>
   (await dnsLookup(name, { all: true })).map((a) => a.address);
 
@@ -46,10 +48,16 @@ export async function resolveHostIps(
   if (isIP(a) !== 0) return [a];
   const bare = a.split("%")[0] ?? "";
   if (isIP(bare) === 6) return [bare];
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return [...new Set(await lookup(a))];
+    const timeout = new Promise<string[]>((resolve) => {
+      timer = setTimeout(() => resolve([]), LOOKUP_TIMEOUT_MS);
+    });
+    return [...new Set(await Promise.race([lookup(a), timeout]))];
   } catch {
     return [];
+  } finally {
+    clearTimeout(timer);
   }
 }
 
