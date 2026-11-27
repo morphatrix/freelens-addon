@@ -4,6 +4,7 @@ import { FW_ACTIONS, FW_LOG_LEVELS, FW_PROTOS } from "../../../common/admin/fire
 import { IPC_ADMIN } from "../../../common/ipc-admin";
 import { draftFromForm, emptyRuleForm, formFromRule, ruleFormProblem } from "../../firewall-view";
 import { Field, FormShell, LoadView, useLoad } from "./access-shared";
+import { useActiveGate } from "./fw-access";
 
 import type { FwGroup, FwMacro, FwRule, FwScope } from "../../../common/admin/firewall";
 import type { RuleForm } from "../../firewall-view";
@@ -32,7 +33,7 @@ export interface RuleDialogProps {
 
 export function RuleDialog({ ipc, hostId, scope, rule, digest, active, onClose, onSaved }: RuleDialogProps) {
   const [form, setForm] = useState<RuleForm>(rule ? formFromRule(rule) : emptyRuleForm());
-  const [confirmed, setConfirmed] = useState(false);
+  const gate = useActiveGate(ipc, hostId, scope, active);
   const lists = useLoad<{ macros: FwMacro[]; groups: FwGroup[] }>(async () => {
     const [macros, groups] = await Promise.all([
       ipc.invoke(IPC_ADMIN.fwMacros, hostId),
@@ -42,8 +43,7 @@ export function RuleDialog({ ipc, hostId, scope, rule, digest, active, onClose, 
   }, [hostId]);
   const set = <K extends keyof RuleForm>(k: K, v: RuleForm[K]) => setForm((f) => ({ ...f, [k]: v }));
   const isGroup = form.type === "group";
-  const problem =
-    ruleFormProblem(form) ?? (active && !confirmed ? "Confirmer la modification d’un pare-feu actif." : null);
+  const problem = ruleFormProblem(form) ?? gate.problem;
   const types = scope.kind === "group" ? ["in", "out"] : ["in", "out", "group"];
   return (
     <FormShell
@@ -123,13 +123,7 @@ export function RuleDialog({ ipc, hostId, scope, rule, digest, active, onClose, 
             <Field label="Commentaire">
               <Input value={form.comment} onChange={(v) => set("comment", v)} />
             </Field>
-            {active && (
-              <Checkbox
-                label="Je confirme la modification sur un pare-feu actif"
-                value={confirmed}
-                onChange={setConfirmed}
-              />
-            )}
+            {gate.node}
           </>
         )}
       </LoadView>

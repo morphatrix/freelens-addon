@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   accessWarning,
+  activeGateProblem,
+  activeMessage,
+  blankToUndefined,
   draftFromForm,
   emptyRuleForm,
   moveTarget,
@@ -119,5 +122,23 @@ describe("draftFromForm", () => {
       action: "mgmt",
       enable: true,
     });
+  });
+});
+
+describe("active firewall confirmation", () => {
+  it("leaves an inactive firewall alone", () => {
+    expect(activeMessage("Supprimer ?", false, "w")).toBe("Supprimer ?");
+    expect(activeGateProblem(false, false)).toBeNull();
+  });
+  it("says so and carries the warning", () => {
+    expect(activeMessage("Supprimer ?", true, null)).toBe("Supprimer ? Le pare-feu est actif.");
+    expect(activeMessage("Supprimer ?", true, "Risque.")).toBe("Supprimer ? Le pare-feu est actif. Risque.");
+    expect(activeGateProblem(true, false)).not.toBeNull();
+    expect(activeGateProblem(true, true)).toBeNull();
+  });
+  it("normalizes a blank select value", () => {
+    expect(blankToUndefined("")).toBeUndefined();
+    expect(blankToUndefined("DROP")).toBe("DROP");
+    expect(blankToUndefined(true)).toBeUndefined();
   });
 });

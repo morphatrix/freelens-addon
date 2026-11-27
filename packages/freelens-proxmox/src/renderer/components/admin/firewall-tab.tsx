@@ -2,8 +2,9 @@ import { Renderer } from "@freelensapp/extensions";
 import { useState } from "react";
 import { isFwName } from "../../../common/admin/firewall";
 import { IPC_ADMIN } from "../../../common/ipc-admin";
-import { cell, Field, FormShell, LoadView, useLoad } from "./access-shared";
-import { confirmDelete, FirewallPanel, RulesView } from "./firewall-section";
+import { cell, Field, FormShell, LoadView } from "./access-shared";
+import { FirewallPanel, RulesView } from "./firewall-section";
+import { confirmDeleteIn, FwProvider, useFwLoad } from "./fw-access";
 
 import type { FwGroup, FwOptions, FwScope } from "../../../common/admin/firewall";
 import type { AdminTabProps } from "./admin-page";
@@ -37,13 +38,14 @@ function GroupForm({ p, onClose, onSaved }: { p: AdminTabProps; onClose: () => v
 
 /** Security groups of the datacenter, with the rules of the selected one. */
 function GroupsView({ p }: { p: AdminTabProps }) {
-  const { load, reload } = useLoad<{ groups: FwGroup[]; digest?: string }>(async () => {
+  const { load, reload } = useFwLoad<{ groups: FwGroup[]; digest?: string; active: boolean }>(async () => {
     const [groups, o] = await Promise.all([
       p.ipc.invoke(IPC_ADMIN.fwGroups, p.hostId),
       p.ipc.invoke(IPC_ADMIN.fwOptions, p.hostId, { kind: "cluster" }),
     ]);
     const digest = (o as { options: FwOptions; digest?: string }).digest;
-    return { groups, ...(digest !== undefined ? { digest } : {}) };
+    const active = (o as { options: FwOptions }).options.enable === true;
+    return { groups, active, ...(digest !== undefined ? { digest } : {}) };
   }, [p.hostId]);
   const [form, setForm] = useState<number | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -51,7 +53,7 @@ function GroupsView({ p }: { p: AdminTabProps }) {
     <div>
       <h5 style={{ margin: "16px 0 8px" }}>Groupes de sécurité</h5>
       <LoadView load={load}>
-        {({ groups, digest }) => (
+        {({ groups, digest, active }) => (
           <>
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <tbody>
@@ -68,7 +70,10 @@ function GroupsView({ p }: { p: AdminTabProps }) {
                         <Button
                           label="Supprimer"
                           onClick={() =>
-                            confirmDelete(
+                            confirmDeleteIn(
+                              p,
+                              { kind: "cluster" },
+                              active,
                               `Supprimer le groupe ${g.group} et ses règles ?`,
                               () => p.ipc.invoke(IPC_ADMIN.fwGroupDelete, p.hostId, g.group),
                               () => {
@@ -93,7 +98,7 @@ function GroupsView({ p }: { p: AdminTabProps }) {
                 p={p}
                 scope={{ kind: "group", group: open }}
                 fallbackDigest={digest}
-                active={false}
+                active={active}
               />
             )}
             {form !== null && (
@@ -130,8 +135,10 @@ export function FirewallTab(p: AdminTabProps) {
           onChange={(o) => o && setLevel(o.value)}
         />
       </Field>
-      <FirewallPanel key={`fw-panel:${p.hostId}:${level}`} ipc={p.ipc} hostId={p.hostId} scope={scope} />
-      {level === DATACENTER && <GroupsView p={p} />}
+      <FwProvider key={`fw-provider:${p.hostId}:${level}`}>
+        <FirewallPanel ipc={p.ipc} hostId={p.hostId} scope={scope} />
+        {level === DATACENTER && <GroupsView p={p} />}
+      </FwProvider>
     </div>
   );
 }

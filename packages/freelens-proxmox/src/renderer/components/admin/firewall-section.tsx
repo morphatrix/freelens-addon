@@ -4,13 +4,21 @@ import { FW_ACTIONS, FW_LOG_LEVELS, isCidr, isEntryCidr, isFwName } from "../../
 import { IPC_ADMIN } from "../../../common/ipc-admin";
 import {
   accessWarning,
+  blankToUndefined,
   moveTarget,
   needsAccessConfirm,
   optionsDiff,
-  referencedGroups,
   ruleSummary,
 } from "../../firewall-view";
-import { cell, Field, FormShell, LoadView, notifyError, useLoad } from "./access-shared";
+import { cell, Field, FormShell, LoadView, useLoad } from "./access-shared";
+import {
+  type AccessContext,
+  confirmDeleteIn,
+  FwProvider,
+  loadAccessContext,
+  useActiveGate,
+  useFwLoad,
+} from "./fw-access";
 import { RuleDialog } from "./fw-rule-dialog";
 
 import type {
@@ -24,27 +32,11 @@ import type {
 } from "../../../common/admin/firewall";
 import type { IpcLike } from "../../store";
 
-const { Button, Checkbox, ConfirmDialog, Input, Select } = Renderer.Component;
+const { Button, Checkbox, Input, Select } = Renderer.Component;
 
 export interface FwProps {
   ipc: IpcLike;
   hostId: string;
-}
-
-/** Asks, then runs; a failure is shown as a notification. */
-export function confirmDelete(message: string, run: () => Promise<void>, done: () => void): void {
-  ConfirmDialog.open({
-    message,
-    labelOk: "Supprimer",
-    ok: async () => {
-      try {
-        await run();
-        done();
-      } catch (e) {
-        notifyError(e);
-      }
-    },
-  });
 }
 
 const table = { width: "100%", borderCollapse: "collapse" } as const;
@@ -88,36 +80,6 @@ const FIELDS: Record<FwLevel, OptionField[]> = {
 
 const levelOf = (s: FwScope): FwLevel => (s.kind === "node" ? "node" : s.kind === "guest" ? "guest" : "cluster");
 
-interface AccessContext {
-  rules: FwRule[];
-  groups: Record<string, FwRule[]>;
-  clusterPolicy: string | undefined;
-}
-
-/** Rules that apply at this level (cluster rules too for a node) and the groups they use. */
-async function loadAccessContext(ipc: IpcLike, hostId: string, scope: FwScope): Promise<AccessContext> {
-  const own: FwRule[] = await ipc.invoke(IPC_ADMIN.fwRules, hostId, scope);
-  let rules = own;
-  let clusterPolicy: string | undefined;
-  if (scope.kind === "node") {
-    const [cr, co] = await Promise.all([
-      ipc.invoke(IPC_ADMIN.fwRules, hostId, { kind: "cluster" }),
-      ipc.invoke(IPC_ADMIN.fwOptions, hostId, { kind: "cluster" }),
-    ]);
-    rules = [...(cr as FwRule[]), ...own];
-    clusterPolicy = (co as { options: FwOptions }).options.policy_in as string | undefined;
-  }
-  const groups: Record<string, FwRule[]> = {};
-  for (const name of referencedGroups(rules)) {
-    try {
-      groups[name] = await ipc.invoke(IPC_ADMIN.fwRules, hostId, { kind: "group", group: name });
-    } catch {
-      // Unresolved group: its rules do not count, so the warning stays.
-    }
-  }
-  return { rules, groups, clusterPolicy };
-}
-
 interface OptionsDialogProps extends FwProps {
   scope: FwScope;
   current: FwOptions;
@@ -138,7 +100,7 @@ function OptionsDialog({ ipc, hostId, scope, current, digest, onClose, onSaved }
   const needs = needsAccessConfirm(level, current, set, del);
   const active = current.enable === true || set.enable === true;
   const gate = needs || (active && (Object.keys(set).length > 0 || del.length > 0));
-  const policy = level === "cluster" ? ((draft.policy_in as string | undefined) ?? undefined) : undefined;
+  const policy = level === "cluster" ? blankToUndefined(draft.policy_in) : undefined;
   const warning =
     needs && ctx.load.status === "ok" && ctx.load.data !== null
       ? accessWarning(
@@ -152,7 +114,7 @@ function OptionsDialog({ ipc, hostId, scope, current, digest, onClose, onSaved }
       ? "Digest absent, recharger."
       : Object.keys(set).length === 0 && del.length === 0
         ? "Aucune modification."
-        : needs && ctx.load.status !== "ok"
+        : needs && ctx.load.status === "loading"
           ? "Vérification de l’accès en cours."
           : gate && !confirmed
             ? needs
@@ -276,27 +238,21 @@ export function RulesView({
   active: boolean;
 }) {
   const key = JSON.stringify(scope);
-  const { load, reload } = useLoad<FwRule[]>(() => p.ipc.invoke(IPC_ADMIN.fwRules, p.hostId, scope), [p.hostId, key]);
+  const { load, reload } = useFwLoad<FwRule[]>(() => p.ipc.invoke(IPC_ADMIN.fwRules, p.hostId, scope), [p.hostId, key]);
   const [form, setForm] = useState<{ key: number; rule?: FwRule } | null>(null);
   const move = (rules: FwRule[], r: FwRule, dir: "up" | "down") => {
     const to = moveTarget(r.pos, dir, rules.length);
     const digest = rules[0]?.digest;
     if (to === null || digest === undefined) return;
-    const run = async () => {
-      try {
-        await p.ipc.invoke(IPC_ADMIN.fwRuleMove, p.hostId, scope, r.pos, to, digest);
-        reload();
-      } catch (e) {
-        notifyError(e);
-      }
-    };
-    if (!active) void run();
-    else
-      ConfirmDialog.open({
-        message: `Déplacer la règle ${r.pos} vers la position ${to} sur un pare-feu actif ?`,
-        labelOk: "Déplacer",
-        ok: run,
-      });
+    confirmDeleteIn(
+      p,
+      scope,
+      active,
+      `Déplacer la règle ${r.pos} vers la position ${to} ?`,
+      () => p.ipc.invoke(IPC_ADMIN.fwRuleMove, p.hostId, scope, r.pos, to, digest),
+      reload,
+      "Déplacer",
+    );
   };
   return (
     <div>
@@ -338,7 +294,10 @@ export function RulesView({
                         <Button
                           label="Supprimer"
                           onClick={() =>
-                            confirmDelete(
+                            confirmDeleteIn(
+                              p,
+                              scope,
+                              active,
                               `Supprimer la règle ${r.pos} (${ruleSummary(r)}) ?`,
                               async () => {
                                 if (digest === undefined) throw new Error("digest absent");
@@ -389,19 +348,22 @@ function AliasForm({
   p,
   scope,
   alias,
+  active,
   onClose,
   onSaved,
 }: {
   p: FwProps;
   scope: FwScope;
   alias?: FwAlias;
+  active: boolean;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const [name, setName] = useState(alias?.name ?? "");
   const [cidr, setCidr] = useState(alias?.cidr ?? "");
   const [comment, setComment] = useState(alias?.comment ?? "");
-  const problem = !isFwName(name) ? "Nom invalide." : !isCidr(cidr.trim()) ? "Adresse ou CIDR invalide." : null;
+  const gate = useActiveGate(p.ipc, p.hostId, scope, active);
+  const problem = !isFwName(name) ? "Nom invalide." : !isCidr(cidr.trim()) ? "Adresse ou CIDR invalide." : gate.problem;
   return (
     <FormShell
       title={alias ? `Alias ${alias.name}` : "Nouvel alias"}
@@ -428,13 +390,14 @@ function AliasForm({
       <Field label="Commentaire">
         <Input value={comment} onChange={setComment} />
       </Field>
+      {gate.node}
     </FormShell>
   );
 }
 
-function AliasesView({ p, scope }: { p: FwProps; scope: FwScope }) {
+function AliasesView({ p, scope, active }: { p: FwProps; scope: FwScope; active: boolean }) {
   const key = JSON.stringify(scope);
-  const { load, reload } = useLoad<FwAlias[]>(
+  const { load, reload } = useFwLoad<FwAlias[]>(
     () => p.ipc.invoke(IPC_ADMIN.fwAliases, p.hostId, scope),
     [p.hostId, key],
   );
@@ -457,7 +420,10 @@ function AliasesView({ p, scope }: { p: FwProps; scope: FwScope }) {
                       <Button
                         label="Supprimer"
                         onClick={() =>
-                          confirmDelete(
+                          confirmDeleteIn(
+                            p,
+                            scope,
+                            active,
                             `Supprimer l’alias ${a.name} ?`,
                             async () => {
                               if (a.digest === undefined) throw new Error("digest absent");
@@ -477,6 +443,7 @@ function AliasesView({ p, scope }: { p: FwProps; scope: FwScope }) {
             </div>
             {form && (
               <AliasForm
+                active={active}
                 key={`fw-alias-form:${form.key}`}
                 p={p}
                 scope={scope}
@@ -532,22 +499,25 @@ function EntryForm({
   p,
   scope,
   name,
+  active,
   onClose,
   onSaved,
 }: {
   p: FwProps;
   scope: FwScope;
   name: string;
+  active: boolean;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const [cidr, setCidr] = useState("");
   const [comment, setComment] = useState("");
   const [nomatch, setNomatch] = useState(false);
+  const gate = useActiveGate(p.ipc, p.hostId, scope, active);
   return (
     <FormShell
       title={`Nouvelle entrée de ${name}`}
-      problem={isEntryCidr(cidr.trim()) ? null : "Adresse ou CIDR invalide."}
+      problem={isEntryCidr(cidr.trim()) ? gate.problem : "Adresse ou CIDR invalide."}
       onClose={onClose}
       onSubmit={async () => {
         await p.ipc.invoke(IPC_ADMIN.fwIpsetEntryAdd, p.hostId, scope, name, {
@@ -565,13 +535,14 @@ function EntryForm({
         <Input value={comment} onChange={setComment} />
       </Field>
       <Checkbox label="Exclure (nomatch)" value={nomatch} onChange={setNomatch} />
+      {gate.node}
     </FormShell>
   );
 }
 
-function IpsetEntries({ p, scope, name }: { p: FwProps; scope: FwScope; name: string }) {
+function IpsetEntries({ p, scope, name, active }: { p: FwProps; scope: FwScope; name: string; active: boolean }) {
   const key = JSON.stringify(scope);
-  const { load, reload } = useLoad<FwIpsetEntry[]>(
+  const { load, reload } = useFwLoad<FwIpsetEntry[]>(
     () => p.ipc.invoke(IPC_ADMIN.fwIpsetEntries, p.hostId, scope, name),
     [p.hostId, key, name],
   );
@@ -592,7 +563,10 @@ function IpsetEntries({ p, scope, name }: { p: FwProps; scope: FwScope; name: st
                       <Button
                         label="Supprimer"
                         onClick={() =>
-                          confirmDelete(
+                          confirmDeleteIn(
+                            p,
+                            scope,
+                            active,
                             `Supprimer l’entrée ${e.cidr} de ${name} ?`,
                             async () => {
                               if (e.digest === undefined) throw new Error("digest absent");
@@ -610,6 +584,7 @@ function IpsetEntries({ p, scope, name }: { p: FwProps; scope: FwScope; name: st
             <Button label="Ajouter une entrée" onClick={() => setForm(Date.now())} />
             {form !== null && (
               <EntryForm
+                active={active}
                 key={`fw-entry-form:${form}`}
                 p={p}
                 scope={scope}
@@ -628,9 +603,12 @@ function IpsetEntries({ p, scope, name }: { p: FwProps; scope: FwScope; name: st
   );
 }
 
-function IpsetsView({ p, scope }: { p: FwProps; scope: FwScope }) {
+function IpsetsView({ p, scope, active }: { p: FwProps; scope: FwScope; active: boolean }) {
   const key = JSON.stringify(scope);
-  const { load, reload } = useLoad<FwIpset[]>(() => p.ipc.invoke(IPC_ADMIN.fwIpsets, p.hostId, scope), [p.hostId, key]);
+  const { load, reload } = useFwLoad<FwIpset[]>(
+    () => p.ipc.invoke(IPC_ADMIN.fwIpsets, p.hostId, scope),
+    [p.hostId, key],
+  );
   const [form, setForm] = useState<number | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   return (
@@ -653,7 +631,10 @@ function IpsetsView({ p, scope }: { p: FwProps; scope: FwScope }) {
                   <Button
                     label="Supprimer"
                     onClick={() =>
-                      confirmDelete(
+                      confirmDeleteIn(
+                        p,
+                        scope,
+                        active,
                         `Supprimer l’IPset ${s.name} et ses entrées ?`,
                         () => p.ipc.invoke(IPC_ADMIN.fwIpsetDelete, p.hostId, scope, s.name),
                         reload,
@@ -661,7 +642,7 @@ function IpsetsView({ p, scope }: { p: FwProps; scope: FwScope }) {
                     }
                   />
                 </div>
-                {open === s.name && <IpsetEntries p={p} scope={scope} name={s.name} />}
+                {open === s.name && <IpsetEntries p={p} scope={scope} name={s.name} active={active} />}
               </div>
             ))}
             <div style={{ marginTop: 8 }}>
@@ -690,7 +671,7 @@ function IpsetsView({ p, scope }: { p: FwProps; scope: FwScope }) {
 export function FirewallPanel({ ipc, hostId, scope }: FwProps & { scope: FwScope }) {
   const key = JSON.stringify(scope);
   const p = { ipc, hostId };
-  const { load, reload } = useLoad<{ options: FwOptions; digest?: string }>(
+  const { load, reload } = useFwLoad<{ options: FwOptions; digest?: string }>(
     () => ipc.invoke(IPC_ADMIN.fwOptions, hostId, scope),
     [hostId, key],
   );
@@ -706,8 +687,8 @@ export function FirewallPanel({ ipc, hostId, scope }: FwProps & { scope: FwScope
             fallbackDigest={o.digest}
             active={o.options.enable === true}
           />
-          <AliasesView p={p} scope={scope} />
-          <IpsetsView p={p} scope={scope} />
+          <AliasesView p={p} scope={scope} active={o.options.enable === true} />
+          <IpsetsView p={p} scope={scope} active={o.options.enable === true} />
         </>
       )}
     </LoadView>
@@ -725,7 +706,9 @@ export function FirewallSection({
   return (
     <div style={{ marginTop: 16 }}>
       <h5 style={{ margin: "0 0 8px" }}>Pare-feu</h5>
-      <FirewallPanel ipc={ipc} hostId={hostId} scope={{ kind: "guest", node, type, vmid }} />
+      <FwProvider>
+        <FirewallPanel ipc={ipc} hostId={hostId} scope={{ kind: "guest", node, type, vmid }} />
+      </FwProvider>
     </div>
   );
 }

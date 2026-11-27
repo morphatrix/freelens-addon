@@ -77,7 +77,7 @@ export function accessWarning(
     return first === undefined || first.action !== "ACCEPT";
   });
   if (missing.length === 0) return null;
-  return `La politique entrante est ${policyIn ?? "DROP (défaut)"} et aucune règle IN ACCEPT active, sans restriction de source, ne couvre ${missing.join(" et ")}. L'accès à l'interface web (8006) ou en SSH (22) risque d'être coupé.`;
+  return `La politique entrante est ${policyIn ?? "DROP (défaut)"} et aucune règle IN ACCEPT active, sans restriction de source, ne couvre ${missing.join(" et ")}. L’accès à l’interface web (8006) ou en SSH (22) risque d'être coupé.`;
 }
 
 /** Names of the security groups that the rules reference, once each. */
@@ -195,3 +195,18 @@ export function ruleFormProblem(f: RuleForm): string | null {
   if (f.comment !== "" && !isFwComment(f.comment)) return "Commentaire invalide.";
   return null;
 }
+
+/** Message of the confirmation before a change; on an active firewall it says so and carries the access warning. */
+export function activeMessage(base: string, active: boolean, warning: string | null): string {
+  if (!active) return base;
+  return `${base} Le pare-feu est actif.${warning !== null ? ` ${warning}` : ""}`;
+}
+
+/** Problem shown while the active-firewall checkbox is required and not ticked; null when not required or ticked. */
+export function activeGateProblem(active: boolean, confirmed: boolean): string | null {
+  return active && !confirmed ? "Confirmer la modification d’un pare-feu actif." : null;
+}
+
+/** An empty select value means the PVE default: no value. */
+export const blankToUndefined = (v: string | boolean | undefined): string | undefined =>
+  typeof v === "string" && v !== "" ? v : undefined;
