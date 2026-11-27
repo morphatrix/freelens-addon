@@ -136,7 +136,7 @@ describe("applyRisk", () => {
     expect(applyRisk(ifaces, "-\tbond-slaves eno3 eno4\n", IPS).warn).toBe(true);
     expect(applyRisk(ifaces, "+\tgateway 10.9.0.1\n", IPS).warn).toBe(true);
   });
-  it("does not warn on an unrelated mtu change", () => {
+  it("does not warn on a comment-only change", () => {
     expect(applyRisk(ifaces, quiet, IPS)).toEqual({ warn: false, reason: "" });
   });
   it.each([
@@ -148,6 +148,10 @@ describe("applyRisk", () => {
     "+\tpost-up ip route add 10.9.0.0/24 via 10.0.0.1",
   ])("(d) warns on %s whatever the stanza", (line) => {
     expect(applyRisk(ifaces, `${line}\n`, IPS).warn).toBe(true);
+  });
+  it("(d) warns on source lines", () => {
+    expect(applyRisk(ifaces, "+source /etc/network/interfaces.d/*\n", IPS).warn).toBe(true);
+    expect(applyRisk(ifaces, "-source-directory /etc/network/interfaces.d\n", IPS).warn).toBe(true);
   });
   it("(d) ignores comment-only changes", () => {
     expect(applyRisk(ifaces, "+#address 10.9.0.1/24\n-#old note\n+\tcomments lab uplink\n", IPS).warn).toBe(false);

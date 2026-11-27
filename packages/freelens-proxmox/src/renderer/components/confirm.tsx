@@ -202,7 +202,7 @@ export function confirmVolumeDelete(volid: string, run: () => void | Promise<voi
 
 /** Warning shown when a network change may cut the connection to the host. */
 export const hostWarning = (risk: NetRisk): string =>
-  `Attention : ce changement touche l’interface qui porte l’adresse utilisée par cette connexion, la connexion peut être perdue (${risk.reason}).`;
+  `Attention : la connexion à l’hôte peut être perdue (${risk.reason}).`;
 
 /** The question asked before deleting a network interface; the change waits for « Appliquer ». */
 export function netDeleteMessage(iface: string, risk: NetRisk): string {

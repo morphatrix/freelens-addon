@@ -131,7 +131,7 @@ export interface NetRisk {
 const NO_WARN: NetRisk = { warn: false, reason: "" };
 const UNKNOWN: NetRisk = { warn: true, reason: "adresse de connexion inconnue" };
 const CHANGE_KEY =
-  /^(iface|auto|allow-[a-z0-9-]+|address6?|netmask|gateway6?|mtu|hwaddress|bridge[-_][a-z0-9_-]+|bond[-_][a-z0-9_-]+|slaves|vlan[-_][a-z0-9_-]+|vlan-raw-device|ovs_[a-z0-9_]+|post-up|pre-up|up|down|pre-down|post-down)$/;
+  /^(source|source-directory|iface|auto|allow-[a-z0-9-]+|address6?|netmask|gateway6?|mtu|hwaddress|bridge[-_][a-z0-9_-]+|bond[-_][a-z0-9_-]+|slaves|vlan[-_][a-z0-9_-]+|vlan-raw-device|ovs_[a-z0-9_]+|post-up|pre-up|up|down|pre-down|post-down)$/;
 
 /** Edit or delete of one interface: warns when it touches the connection, or when the host address is unknown. */
 export function ifaceRisk(ifaces: NetIface[], hostIps: string[], iface: string, addressChanged = false): NetRisk {

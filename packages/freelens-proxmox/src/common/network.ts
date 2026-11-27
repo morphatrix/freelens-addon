@@ -35,6 +35,14 @@ export interface NetDraft {
   autostart: boolean;
   cidr?: string;
   gateway?: string;
+  /** Only with dualStack. */
+  cidr6?: string;
+  gateway6?: string;
+  /**
+   * Update only: cidr/gateway are the IPv4 pair and cidr6/gateway6 the IPv6 pair, each stated in full.
+   * A pair left out is deleted from the interface, the other pair is never touched.
+   */
+  dualStack?: boolean;
   bridgePorts?: string;
   bridgeVlanAware?: boolean;
   vlanId?: number;
@@ -69,6 +77,9 @@ const KEYS: readonly string[] = [
   "autostart",
   "cidr",
   "gateway",
+  "cidr6",
+  "gateway6",
+  "dualStack",
   "bridgePorts",
   "bridgeVlanAware",
   "vlanId",
@@ -167,9 +178,11 @@ function cidrFamily(s: unknown): 4 | 6 | null {
 /** PVE parameters of a draft; address fields go to cidr/gateway for IPv4 and cidr6/gateway6 for IPv6. */
 export function netParams(d: NetUpdateDraft): Record<string, string | number> {
   const p: Record<string, string | number> = { autostart: d.autostart ? 1 : 0 };
-  const v6 = d.cidr !== undefined && cidrFamily(d.cidr) === 6;
+  const v6 = d.dualStack !== true && d.cidr !== undefined && cidrFamily(d.cidr) === 6;
   if (d.cidr !== undefined) p[v6 ? "cidr6" : "cidr"] = d.cidr;
   if (d.gateway !== undefined) p[v6 ? "gateway6" : "gateway"] = d.gateway;
+  if (d.cidr6 !== undefined) p.cidr6 = d.cidr6;
+  if (d.gateway6 !== undefined) p.gateway6 = d.gateway6;
   if (d.bridgePorts !== undefined) p.bridge_ports = d.bridgePorts;
   if (d.bridgeVlanAware === true) p.bridge_vlan_aware = 1;
   if (d.vlanId !== undefined) p["vlan-id"] = d.vlanId;
@@ -184,13 +197,22 @@ export function netParams(d: NetUpdateDraft): Record<string, string | number> {
 /** PVE names of the optional fields set on the existing interface that the draft clears. */
 export function netDeletes(d: NetUpdateDraft, existing: NetIface): string[] {
   const out: string[] = [];
+  if (d.dualStack === true) {
+    // Each family is cleared on its own: a field left out deletes that one only.
+    if (existing.cidr !== undefined && d.cidr === undefined) out.push("cidr");
+    if (existing.gateway !== undefined && d.gateway === undefined) out.push("gateway");
+    if (existing.cidr6 !== undefined && d.cidr6 === undefined) out.push("cidr6");
+    if (existing.gateway6 !== undefined && d.gateway6 === undefined) out.push("gateway6");
+  }
   const v6 = d.cidr !== undefined && cidrFamily(d.cidr) === 6;
   const v4 = d.cidr !== undefined && !v6;
   // An address in one family leaves the other family alone; no address at all clears both.
-  if (existing.cidr !== undefined && !v6 && !v4) out.push("cidr");
-  if (existing.gateway !== undefined && d.gateway === undefined && !v6) out.push("gateway");
-  if (existing.cidr6 !== undefined && !v6 && !v4) out.push("cidr6");
-  if (existing.gateway6 !== undefined && d.gateway === undefined && !v4) out.push("gateway6");
+  if (d.dualStack !== true) {
+    if (existing.cidr !== undefined && !v6 && !v4) out.push("cidr");
+    if (existing.gateway !== undefined && d.gateway === undefined && !v6) out.push("gateway");
+    if (existing.cidr6 !== undefined && !v6 && !v4) out.push("cidr6");
+    if (existing.gateway6 !== undefined && d.gateway === undefined && !v4) out.push("gateway6");
+  }
   if (existing.bridgePorts !== undefined && d.bridgePorts === undefined) out.push("bridge_ports");
   if (existing.bridgeVlanAware && d.bridgeVlanAware !== true) out.push("bridge_vlan_aware");
   if (existing.bondMode !== undefined && d.bondMode === undefined) out.push("bond_mode");
@@ -247,9 +269,13 @@ export function checkNetDraft(raw: unknown, ifaces: NetIface[], mode: "create" |
   const known = new Set(ifaces.map((i) => i.iface));
   const out: NetUpdateDraft = { iface, type: t, autostart: raw.autostart };
 
+  if (raw.dualStack !== undefined && typeof raw.dualStack !== "boolean") throw new Error("option invalide");
+  const dual = raw.dualStack === true;
+  if (dual && mode !== "update") throw new Error("champ non applicable");
+  if (!dual && (raw.cidr6 !== undefined || raw.gateway6 !== undefined)) throw new Error("champ non applicable");
   const fam = raw.cidr === undefined || raw.cidr === "" ? null : cidrFamily(raw.cidr);
   if (raw.cidr !== undefined && raw.cidr !== "") {
-    if (fam === null) throw new Error("adresse invalide");
+    if (fam === null || (dual && fam !== 4)) throw new Error("adresse invalide");
     out.cidr = raw.cidr as string;
   }
   if (raw.gateway !== undefined && raw.gateway !== "") {
@@ -257,6 +283,19 @@ export function checkNetDraft(raw: unknown, ifaces: NetIface[], mode: "create" |
       throw new Error("passerelle invalide");
     }
     out.gateway = raw.gateway;
+  }
+  if (dual) {
+    out.dualStack = true;
+    if (raw.cidr6 !== undefined && raw.cidr6 !== "") {
+      if (cidrFamily(raw.cidr6) !== 6) throw new Error("adresse invalide");
+      out.cidr6 = raw.cidr6 as string;
+    }
+    if (raw.gateway6 !== undefined && raw.gateway6 !== "") {
+      if (typeof raw.gateway6 !== "string" || out.cidr6 === undefined || familyOf(raw.gateway6) !== 6) {
+        throw new Error("passerelle invalide");
+      }
+      out.gateway6 = raw.gateway6;
+    }
   }
   if (raw.mtu !== undefined) {
     if (!Number.isInteger(raw.mtu) || (raw.mtu as number) < 1280 || (raw.mtu as number) > 65520) {

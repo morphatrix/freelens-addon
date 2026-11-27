@@ -61,6 +61,7 @@ export function IsoUploadDialog({ ipc, hostId, node, storage, onClose, onTask }:
     if (pick === null || running) return;
     const id = newUploadId();
     uploadId.current = id;
+    setProgress(null);
     setRunning(true);
     setError(null);
     try {

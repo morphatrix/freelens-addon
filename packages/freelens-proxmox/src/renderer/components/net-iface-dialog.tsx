@@ -39,14 +39,19 @@ export function NetIfaceDialog({ ipc, hostId, node, ifaces, hostIps, existing, o
   const [type, setType] = useState<NetUpdateDraft["type"]>((existing?.type as NetUpdateDraft["type"]) ?? "bridge");
   const [name, setName] = useState(existing?.iface ?? "");
   const [autostart, setAutostart] = useState(existing?.autostart ?? true);
-  const [cidr, setCidr] = useState(existing?.cidr ?? existing?.cidr6 ?? "");
-  const [gateway, setGateway] = useState(existing?.gateway ?? existing?.gateway6 ?? "");
+  // Create: one address field, IPv4 or IPv6. Edit: both families, each cleared on its own.
+  const [cidr, setCidr] = useState(editing ? (existing.cidr ?? "") : "");
+  const [gateway, setGateway] = useState(editing ? (existing.gateway ?? "") : "");
+  const [cidr6, setCidr6] = useState(existing?.cidr6 ?? "");
+  const [gateway6, setGateway6] = useState(existing?.gateway6 ?? "");
   const [ports, setPorts] = useState(existing?.bridgePorts ?? "");
   const [vlanAware, setVlanAware] = useState(existing?.bridgeVlanAware ?? false);
   const [vlanId, setVlanId] = useState(existing?.vlanId !== undefined ? String(existing.vlanId) : "");
   const [rawDev, setRawDev] = useState(existing?.vlanRawDevice ?? "");
   const [slaves, setSlaves] = useState(existing?.slaves ?? "");
   const [bondMode, setBondMode] = useState<BondMode>((existing?.bondMode as BondMode | undefined) ?? "active-backup");
+  // An edited bond that had no mode keeps none unless the user picks one.
+  const [bondTouched, setBondTouched] = useState(!editing || existing.bondMode !== undefined);
   const [mtu, setMtu] = useState(existing?.mtu !== undefined ? String(existing.mtu) : "");
   const [comments, setComments] = useState(existing?.comments ?? "");
   const [running, setRunning] = useState(false);
@@ -56,6 +61,11 @@ export function NetIfaceDialog({ ipc, hostId, node, ifaces, hostIps, existing, o
     const d: NetUpdateDraft = { iface: name.trim(), type, autostart };
     if (cidr.trim() !== "") d.cidr = cidr.trim();
     if (gateway.trim() !== "") d.gateway = gateway.trim();
+    if (editing) {
+      d.dualStack = true;
+      if (cidr6.trim() !== "") d.cidr6 = cidr6.trim();
+      if (gateway6.trim() !== "") d.gateway6 = gateway6.trim();
+    }
     if (type === "bridge") {
       if (ports.trim() !== "") d.bridgePorts = ports.trim();
       if (vlanAware) d.bridgeVlanAware = true;
@@ -66,7 +76,7 @@ export function NetIfaceDialog({ ipc, hostId, node, ifaces, hostIps, existing, o
     }
     if (type === "bond") {
       if (slaves.trim() !== "") d.slaves = slaves.trim();
-      d.bondMode = bondMode;
+      if (bondTouched) d.bondMode = bondMode;
     }
     if (mtu.trim() !== "") d.mtu = Number(mtu);
     if (comments.trim() !== "") d.comments = comments.trim();
@@ -88,8 +98,10 @@ export function NetIfaceDialog({ ipc, hostId, node, ifaces, hostIps, existing, o
     }
   };
 
-  const before = existing?.cidr ?? existing?.cidr6 ?? "";
-  const addressChanged = editing && canonicalIp(cidr.trim()) !== canonicalIp(before);
+  const addressChanged =
+    editing &&
+    (canonicalIp(cidr.trim()) !== canonicalIp(existing.cidr) ||
+      canonicalIp(cidr6.trim()) !== canonicalIp(existing.cidr6));
   const risk = editing ? ifaceRisk(ifaces, hostIps, existing.iface, addressChanged) : { warn: false, reason: "" };
   const known = ifaces.map((i) => i.iface).filter((n) => n !== name);
   return (
@@ -125,12 +137,22 @@ export function NetIfaceDialog({ ipc, hostId, node, ifaces, hostIps, existing, o
                 />
               </Field>
               <Checkbox label="Démarrage automatique" value={autostart} onChange={setAutostart} />
-              <Field label="Adresse (CIDR)">
+              <Field label={editing ? "Adresse IPv4 (CIDR)" : "Adresse (CIDR)"}>
                 <Input value={cidr} onChange={setCidr} placeholder="10.0.0.10/24" />
               </Field>
-              <Field label="Passerelle">
+              <Field label={editing ? "Passerelle IPv4" : "Passerelle"}>
                 <Input value={gateway} onChange={setGateway} />
               </Field>
+              {editing && (
+                <>
+                  <Field label="Adresse IPv6 (CIDR)">
+                    <Input value={cidr6} onChange={setCidr6} placeholder="fd00::2/64" />
+                  </Field>
+                  <Field label="Passerelle IPv6">
+                    <Input value={gateway6} onChange={setGateway6} />
+                  </Field>
+                </>
+              )}
               {type === "bridge" && (
                 <>
                   <Field label="Ports du bridge (séparés par des espaces)">
@@ -155,7 +177,15 @@ export function NetIfaceDialog({ ipc, hostId, node, ifaces, hostIps, existing, o
                     <Input value={slaves} onChange={setSlaves} placeholder="eno1 eno2" />
                   </Field>
                   <Field label="Mode">
-                    <Select value={bondMode} options={BOND_MODES} onChange={(o) => o && setBondMode(o.value)} />
+                    <Select
+                      value={bondMode}
+                      options={BOND_MODES}
+                      onChange={(o) => {
+                        if (!o) return;
+                        setBondMode(o.value);
+                        setBondTouched(true);
+                      }}
+                    />
                   </Field>
                 </>
               )}

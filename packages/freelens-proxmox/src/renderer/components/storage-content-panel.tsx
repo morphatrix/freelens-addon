@@ -29,7 +29,7 @@ export interface StorageContentPanelProps {
 type Load = { status: "loading" } | { status: "error"; message: string } | { status: "ok"; items: StorageItem[] };
 type Dialog = "iso" | "url" | "apl" | null;
 
-const CONTENT_TASK_TYPES = ["imgdel", "download", "vztmpl_download", "imgcopy", "vzdump"] as const;
+const CONTENT_TASK_TYPES = ["imgdel", "download", "imgcopy", "vzdump"] as const;
 const cell = { padding: "4px 8px", textAlign: "left", verticalAlign: "top" } as const;
 const errorStyle = { color: "var(--colorError)" } as const;
 const formatTime = (s: number | undefined) => (s === undefined ? "-" : new Date(s * 1000).toLocaleString("fr-FR"));

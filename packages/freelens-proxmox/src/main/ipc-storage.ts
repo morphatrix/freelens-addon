@@ -318,11 +318,11 @@ export function registerStorageHandlers(
 
   on(IPC_STORAGE.netList, async (hostId: string, node: string): Promise<NetListResult> => {
     const r = nodeRef(hostId, node);
-    const { ifaces, extra } = await readNet(r.hostId, r.base);
-    const out: NetListResult = {
-      ifaces,
-      hostIps: await resolveHostIps(deps.hostAddress?.(r.hostId), deps.lookup),
-    };
+    const [{ ifaces, extra }, hostIps] = await Promise.all([
+      readNet(r.hostId, r.base),
+      resolveHostIps(deps.hostAddress?.(r.hostId), deps.lookup),
+    ]);
+    const out: NetListResult = { ifaces, hostIps };
     if (typeof extra.changes === "string" && extra.changes !== "") out.changes = extra.changes;
     return out;
   });
@@ -355,8 +355,13 @@ export function registerStorageHandlers(
     return null;
   });
 
-  on(IPC_STORAGE.netApply, async (hostId: string, node: string): Promise<string> => {
+  on(IPC_STORAGE.netApply, async (hostId: string, node: string, expectedChanges: string): Promise<string> => {
     const r = nodeRef(hostId, node);
+    if (typeof expectedChanges !== "string") throw new Error("demande invalide");
+    // The diff the user confirmed must be the one that is pending now.
+    const { extra } = await readNet(r.hostId, r.base);
+    const pending = typeof extra.changes === "string" ? extra.changes : "";
+    if (pending !== expectedChanges) throw new Error("refuse : les changements en attente ont change, rechargez");
     return expectUpid(await (await transport(r.hostId)).request<unknown>("PUT", `${r.base}/network`));
   });
 

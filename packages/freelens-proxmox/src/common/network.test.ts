@@ -92,6 +92,47 @@ describe("netDeletes", () => {
   });
 });
 
+describe("dual stack update", () => {
+  const cur = parseNetwork([
+    {
+      iface: "vmbr1",
+      type: "bridge",
+      cidr: "10.1.0.1/24",
+      gateway: "10.1.0.254",
+      cidr6: "fd00::2/64",
+      gateway6: "fd00::1",
+    },
+  ])[0]!;
+  const all = [...ifaces, cur];
+  const draft = (o: object) => checkNetDraft(bridge({ dualStack: true, ...o }), all, "update");
+  it("clearing the IPv4 pair deletes only the IPv4 keys", () => {
+    const d = draft({ cidr6: "fd00::2/64", gateway6: "fd00::1" });
+    expect(netDeletes(d, cur).sort()).toEqual(["cidr", "gateway"]);
+  });
+  it("clearing the IPv6 pair deletes only the IPv6 keys", () => {
+    const d = draft({ cidr: "10.1.0.1/24", gateway: "10.1.0.254" });
+    expect(netDeletes(d, cur).sort()).toEqual(["cidr6", "gateway6"]);
+  });
+  it("keeps both pairs and sends them", () => {
+    const d = draft({ cidr: "10.1.0.1/24", gateway: "10.1.0.254", cidr6: "fd00::2/64", gateway6: "fd00::1" });
+    expect(netDeletes(d, cur)).toEqual([]);
+    expect(netParams(d)).toEqual({
+      autostart: 1,
+      cidr: "10.1.0.1/24",
+      gateway: "10.1.0.254",
+      cidr6: "fd00::2/64",
+      gateway6: "fd00::1",
+    });
+  });
+  it("validates the families", () => {
+    expect(() => draft({ cidr: "fd00::2/64" })).toThrow("adresse invalide");
+    expect(() => draft({ cidr6: "10.1.0.1/24" })).toThrow("adresse invalide");
+    expect(() => draft({ gateway6: "fd00::1" })).toThrow("passerelle invalide");
+    expect(() => checkNetDraft(bridge({ cidr6: "fd00::2/64" }), all, "update")).toThrow("champ non applicable");
+    expect(() => checkNetDraft(bridge({ dualStack: true }), ifaces, "create")).toThrow("champ non applicable");
+  });
+});
+
 describe("checkNetDraft", () => {
   const bad = (d: unknown, msg: string, mode: "create" | "update" = "create") =>
     expect(() => checkNetDraft(d, ifaces, mode)).toThrow(msg);

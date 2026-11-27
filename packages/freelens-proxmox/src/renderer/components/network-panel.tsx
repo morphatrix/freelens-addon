@@ -25,7 +25,7 @@ export interface NetworkPanelProps {
 
 type Load = { status: "loading" } | { status: "error"; message: string } | ({ status: "ok" } & NetListResult);
 
-const NET_TASK_TYPES = ["reloadnetworkconfig", "srvreload"] as const;
+const NET_TASK_TYPES = ["srvreload"] as const;
 const EDITABLE = ["bridge", "vlan", "bond", "eth"];
 const REMOVABLE = ["bridge", "vlan", "bond"];
 const cell = { padding: "4px 8px", textAlign: "left", verticalAlign: "top" } as const;
@@ -49,16 +49,19 @@ export function NetworkPanel({ ipc, hostId, resource: r, tasks, onTask }: Networ
   const [reload, setReload] = useState(0);
   const [dialog, setDialog] = useState<{ existing?: NetIface } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [opError, setOpError] = useState<string | null>(null);
 
   // The key and the counter are triggers only.
   useEffect(() => {
     let current = true;
     setLoad((cur) => (cur.status === "ok" ? cur : { status: "loading" }));
+    setLoading(true);
     ipc
       .invoke(IPC_STORAGE.netList, hostId, node)
       .then((res: NetListResult) => current && setLoad({ status: "ok", ...res }))
-      .catch((e: unknown) => current && setLoad({ status: "error", message: uiError(e) }));
+      .catch((e: unknown) => current && setLoad({ status: "error", message: uiError(e) }))
+      .finally(() => current && setLoading(false));
     return () => {
       current = false;
     };
@@ -91,16 +94,31 @@ export function NetworkPanel({ ipc, hostId, resource: r, tasks, onTask }: Networ
     );
   };
 
-  const apply = () => {
-    if (changes === undefined) return;
+  // The confirmation is built from a fresh read, and main applies only the diff that was confirmed.
+  const apply = async () => {
     setBusy(true);
+    setOpError(null);
+    let fresh: NetListResult;
+    try {
+      fresh = await ipc.invoke(IPC_STORAGE.netList, hostId, node);
+    } catch (e) {
+      setOpError(uiError(e));
+      setBusy(false);
+      return;
+    }
+    setLoad({ status: "ok", ...fresh });
+    const confirmed = fresh.changes;
+    if (confirmed === undefined) {
+      setBusy(false);
+      return;
+    }
     confirmNetApply(
       node,
-      changes,
-      applyRisk(ifaces, changes, hostIps),
+      confirmed,
+      applyRisk(fresh.ifaces, confirmed, fresh.hostIps),
       () =>
         guarded(async () => {
-          const upid: string = await ipc.invoke(IPC_STORAGE.netApply, hostId, node);
+          const upid: string = await ipc.invoke(IPC_STORAGE.netApply, hostId, node, confirmed);
           onTask(upid, node);
         }),
       () => setBusy(false),
@@ -132,7 +150,7 @@ export function NetworkPanel({ ipc, hostId, resource: r, tasks, onTask }: Networ
               <div style={{ color: "var(--colorWarning)" }}>Changements en attente</div>
               <pre style={{ maxHeight: 200, overflow: "auto", margin: "4px 0" }}>{changes}</pre>
               <div style={{ display: "flex", gap: 8 }}>
-                <Button accent label="Appliquer" disabled={busy} onClick={apply} />
+                <Button accent label="Appliquer" disabled={busy || loading} onClick={() => void apply()} />
                 <Button label="Annuler les changements" disabled={busy} onClick={revert} />
               </div>
             </div>

@@ -455,12 +455,23 @@ describe("node network", () => {
       q: { type: "bridge", autostart: 1, bridge_ports: "nic0", cidr: "10.0.0.10/24", delete: "gateway" },
     });
   });
+  it("netApply applies only the diff the user confirmed", async () => {
+    const same = harness({ request: (m) => (m === "GET" ? RAW : UPID), extra: { changes: "+a\n-b" } });
+    expect(await same.call(C.netApply, "h1", "pve", "+a\n-b")).toBe(UPID);
+    expect(same.requests.at(-1)).toMatchObject({ m: "PUT" });
+    const other = harness({ request: (m) => (m === "GET" ? RAW : UPID), extra: { changes: "+a\n-b\n+c" } });
+    await expect(other.call(C.netApply, "h1", "pve", "+a\n-b")).rejects.toThrow("ont change, rechargez");
+    expect(other.requests.some((q) => q.m === "PUT")).toBe(false);
+    const none = harness({ request: (m) => (m === "GET" ? RAW : UPID) });
+    await expect(none.call(C.netApply, "h1", "pve", "+a")).rejects.toThrow("ont change");
+    await expect(none.call(C.netApply, "h1", "pve", undefined)).rejects.toThrow("demande invalide");
+  });
   it("netDelete, netApply and netRevert", async () => {
     const h = harness({ request: (m) => (m === "GET" ? RAW : m === "PUT" ? UPID : null) });
     expect(await h.call(C.netDelete, "h1", "pve", "vmbr0")).toBeNull();
     expect(h.requests[1]).toEqual({ m: "DELETE", p: "/nodes/pve/network/vmbr0", q: undefined });
     await expect(h.call(C.netDelete, "h1", "pve", "nic0")).rejects.toThrow("non supprimable");
-    expect(await h.call(C.netApply, "h1", "pve")).toBe(UPID);
+    expect(await h.call(C.netApply, "h1", "pve", "")).toBe(UPID);
     expect(h.requests.at(-1)).toEqual({ m: "PUT", p: "/nodes/pve/network", q: undefined });
     expect(await h.call(C.netRevert, "h1", "pve")).toBeNull();
     expect(h.requests.at(-1)).toEqual({ m: "DELETE", p: "/nodes/pve/network", q: undefined });
