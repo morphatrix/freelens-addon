@@ -3,7 +3,7 @@ import { useState } from "react";
 import { type AptUpdate, type NodeService, SERVICE_ACTIONS } from "../../../common/admin/node-admin";
 import { IPC_ADMIN } from "../../../common/ipc-admin";
 import { errorMessage, formatBytes, formatPercent, formatUptime } from "../../format";
-import { certExpiry, isCriticalService, updatesSummary } from "../../node-view";
+import { certExpiry, expiryLabel, isCriticalService, updatesSummary } from "../../node-view";
 import { cell, errorStyle, Field, FormShell, LoadView, notifyError, useLoad } from "./access-shared";
 import { JournalView } from "./journal-view";
 
@@ -288,11 +288,12 @@ function CertForm({
       title="Téléverser un certificat personnalisé"
       problem={certificates.trim() === "" ? "Le certificat est requis." : null}
       onClose={close}
-      confirm={(run) =>
+      confirm={(run, cancel) =>
         ConfirmDialog.open({
           message: `Téléverser le certificat sur ${node} ? ${PROXY_WARNING} L’empreinte épinglée de l’hôte ne correspondra plus.`,
           labelOk: "Téléverser",
           ok: run,
+          cancel,
         })
       }
       onSubmit={async () => {
@@ -363,15 +364,7 @@ function Certs({ p, node }: { p: AdminTabProps; node: string }) {
                       <td style={cell}>{text(c.subject)}</td>
                       <td style={cell}>{text(c.issuer)}</td>
                       <td style={{ ...cell, ...(d !== undefined && (expired || d < 30) ? errorStyle : {}) }}>
-                        {d === undefined
-                          ? "-"
-                          : expired
-                            ? d === 0
-                              ? "expiré"
-                              : `expiré depuis ${d} j`
-                            : d === 0
-                              ? "< 1 j"
-                              : `${d} j`}
+                        {end === undefined || d === undefined ? "-" : expiryLabel(d, end, now)}
                       </td>
                     </tr>
                   );

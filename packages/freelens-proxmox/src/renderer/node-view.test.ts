@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { certExpiry, filterLines, isCriticalService, updatesSummary } from "./node-view";
+import { certExpiry, expiryLabel, filterLines, isCriticalService, updatesSummary } from "./node-view";
 
 describe("certExpiry", () => {
   it("returns 30 days for a certificate expiring in 30 days", () => {
@@ -36,5 +36,15 @@ describe("isCriticalService / filterLines", () => {
   it("filters on loaded lines", () => {
     expect(filterLines(["Foo bar", "baz"], "FOO")).toEqual(["Foo bar"]);
     expect(filterLines(["a"], " ")).toEqual(["a"]);
+  });
+});
+
+describe("expiryLabel", () => {
+  const now = 1_700_000_000;
+  it("labels expired, near and distant ends", () => {
+    expect(expiryLabel(-3, now - 3 * 86400, now)).toBe("expiré depuis 3 j");
+    expect(expiryLabel(0, now - 3600, now)).toBe("expiré");
+    expect(expiryLabel(0, now + 3600, now)).toBe("< 1 j");
+    expect(expiryLabel(30, now + 30 * 86400, now)).toBe("30 j");
   });
 });

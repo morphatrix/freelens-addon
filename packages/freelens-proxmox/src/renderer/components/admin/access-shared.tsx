@@ -55,7 +55,7 @@ export interface FormShellProps {
   onSubmit: () => Promise<void>;
   onClose: () => void;
   /** Asks first; the form enters the running state only when run is called, so a dismissed dialog leaves it idle. */
-  confirm?: (run: () => void) => void;
+  confirm?: (run: () => void, cancel: () => void) => void;
   children: ReactNode;
 }
 
@@ -63,6 +63,7 @@ export interface FormShellProps {
 export function FormShell({ title, problem = null, onSubmit, onClose, confirm, children }: FormShellProps) {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const start = async () => {
     setRunning(true);
     setError(null);
@@ -73,7 +74,7 @@ export function FormShell({ title, problem = null, onSubmit, onClose, confirm, c
       setRunning(false);
     }
   };
-  const canRun = problem === null && !running;
+  const canRun = problem === null && !running && !confirming;
   return (
     <Dialog isOpen close={onClose} modal>
       <div style={{ width: 480, maxWidth: "90vw" }}>
@@ -86,8 +87,16 @@ export function FormShell({ title, problem = null, onSubmit, onClose, confirm, c
             waiting={running}
             next={() => {
               if (canRun) {
-                if (confirm) confirm(() => void start());
-                else void start();
+                if (confirm) {
+                  setConfirming(true);
+                  confirm(
+                    () => {
+                      setConfirming(false);
+                      void start();
+                    },
+                    () => setConfirming(false),
+                  );
+                } else void start();
               }
               return false;
             }}

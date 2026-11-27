@@ -30,3 +30,9 @@ export function filterLines(lines: string[], text: string): string[] {
   const t = text.trim().toLowerCase();
   return t === "" ? lines : lines.filter((l) => l.toLowerCase().includes(t));
 }
+
+/** Label of the time left: absolute days once expired, "< 1 j" within the last day. */
+export function expiryLabel(daysLeft: number, notAfter: number, nowSec: number): string {
+  if (notAfter < nowSec) return daysLeft === 0 ? "expiré" : `expiré depuis ${Math.abs(daysLeft)} j`;
+  return daysLeft === 0 ? "< 1 j" : `${daysLeft} j`;
+}
