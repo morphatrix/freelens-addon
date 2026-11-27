@@ -288,31 +288,26 @@ function CertForm({
       title="Téléverser un certificat personnalisé"
       problem={certificates.trim() === "" ? "Le certificat est requis." : null}
       onClose={close}
-      onSubmit={() =>
-        new Promise<void>((resolve, reject) => {
-          ConfirmDialog.open({
-            message: `Téléverser le certificat sur ${node} ? ${PROXY_WARNING} L’empreinte épinglée de l’hôte ne correspondra plus.`,
-            labelOk: "Téléverser",
-            cancel: () => reject(new Error("Téléversement annulé.")),
-            ok: async () => {
-              try {
-                await p.ipc.invoke(IPC_ADMIN.certUpload, p.hostId, node, {
-                  certificates,
-                  ...(key.trim() !== "" ? { key } : {}),
-                  force,
-                });
-                setKey("");
-                Notifications.info("Certificat installé, pveproxy redémarré. Mettre à jour l’empreinte épinglée.");
-                onDone();
-                resolve();
-              } catch (e) {
-                setKey("");
-                reject(e);
-              }
-            },
-          });
+      confirm={(run) =>
+        ConfirmDialog.open({
+          message: `Téléverser le certificat sur ${node} ? ${PROXY_WARNING} L’empreinte épinglée de l’hôte ne correspondra plus.`,
+          labelOk: "Téléverser",
+          ok: run,
         })
       }
+      onSubmit={async () => {
+        try {
+          await p.ipc.invoke(IPC_ADMIN.certUpload, p.hostId, node, {
+            certificates,
+            ...(key.trim() !== "" ? { key } : {}),
+            force,
+          });
+        } finally {
+          setKey("");
+        }
+        Notifications.info("Certificat installé, pveproxy redémarré. Mettre à jour l’empreinte épinglée.");
+        onDone();
+      }}
     >
       <Field label="Certificat (PEM, chaîne complète)">
         <Input multiLine rows={5} value={certificates} onChange={setCertificates} />
@@ -352,21 +347,31 @@ function Certs({ p, node }: { p: AdminTabProps; node: string }) {
   return (
     <LoadView load={load}>
       {(rows) => {
-        const days = certExpiry(rows, Math.floor(Date.now() / 1000));
+        const now = Math.floor(Date.now() / 1000);
         return (
           <div>
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <tbody>
                 {rows.map((c, i) => {
                   const file = text(c.filename);
-                  const d = days.find((x) => x.file === file)?.daysLeft;
+                  const d = certExpiry([c], now)[0]?.daysLeft;
+                  const end = num(c.notafter);
+                  const expired = end !== undefined && end < now;
                   return (
                     <tr key={`node-cert:${file}:${i}`}>
                       <td style={cell}>{file}</td>
                       <td style={cell}>{text(c.subject)}</td>
                       <td style={cell}>{text(c.issuer)}</td>
-                      <td style={{ ...cell, ...(d !== undefined && d < 30 ? errorStyle : {}) }}>
-                        {d === undefined ? "-" : d < 0 ? `expiré depuis ${-d} j` : `${d} j`}
+                      <td style={{ ...cell, ...(d !== undefined && (expired || d < 30) ? errorStyle : {}) }}>
+                        {d === undefined
+                          ? "-"
+                          : expired
+                            ? d === 0
+                              ? "expiré"
+                              : `expiré depuis ${d} j`
+                            : d === 0
+                              ? "< 1 j"
+                              : `${d} j`}
                       </td>
                     </tr>
                   );

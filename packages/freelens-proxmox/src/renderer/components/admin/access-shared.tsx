@@ -54,11 +54,13 @@ export interface FormShellProps {
   problem?: string | null;
   onSubmit: () => Promise<void>;
   onClose: () => void;
+  /** Asks first; the form enters the running state only when run is called, so a dismissed dialog leaves it idle. */
+  confirm?: (run: () => void) => void;
   children: ReactNode;
 }
 
 /** One-step dialog: stays open with the error when the write fails. */
-export function FormShell({ title, problem = null, onSubmit, onClose, children }: FormShellProps) {
+export function FormShell({ title, problem = null, onSubmit, onClose, confirm, children }: FormShellProps) {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const start = async () => {
@@ -83,7 +85,10 @@ export function FormShell({ title, problem = null, onSubmit, onClose, children }
             disabledNext={!canRun}
             waiting={running}
             next={() => {
-              if (canRun) void start();
+              if (canRun) {
+                if (confirm) confirm(() => void start());
+                else void start();
+              }
               return false;
             }}
           >

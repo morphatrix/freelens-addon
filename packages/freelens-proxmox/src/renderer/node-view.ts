@@ -8,14 +8,14 @@ export function updatesSummary(pkgs: AptUpdate[]): { count: number; security: nu
   };
 }
 
-/** Days left (rounded down, negative once expired) of each certificate file with a readable end date. */
+/** Whole days left, rounded toward zero (0 within a day of the end, negative past a day after it) of each certificate file with a readable end date. */
 export function certExpiry(info: Record<string, unknown>[], nowSec: number): { file: string; daysLeft: number }[] {
   const out: { file: string; daysLeft: number }[] = [];
   for (const c of info) {
     const file = typeof c.filename === "string" ? c.filename : undefined;
     const end = c.notafter;
     if (file === undefined || typeof end !== "number" || !Number.isFinite(end)) continue;
-    out.push({ file, daysLeft: Math.floor((end - nowSec) / 86400) });
+    out.push({ file, daysLeft: Math.trunc((end - nowSec) / 86400) + 0 });
   }
   return out;
 }

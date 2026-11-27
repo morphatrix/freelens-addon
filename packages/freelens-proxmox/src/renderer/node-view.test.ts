@@ -13,6 +13,11 @@ describe("certExpiry", () => {
     const r = certExpiry([{ filename: "a.pem", notafter: now - 86400 }, { filename: "b.pem" }, { notafter: 1 }], now);
     expect(r).toEqual([{ file: "a.pem", daysLeft: -1 }]);
   });
+  it("rounds toward zero within a day of the end", () => {
+    const now = 1_700_000_000;
+    expect(certExpiry([{ filename: "a.pem", notafter: now - 3600 }], now)[0]?.daysLeft).toBe(0);
+    expect(certExpiry([{ filename: "a.pem", notafter: now + 3600 }], now)[0]?.daysLeft).toBe(0);
+  });
 });
 
 describe("updatesSummary", () => {
