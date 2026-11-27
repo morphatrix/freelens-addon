@@ -38,7 +38,9 @@ const vm: PveResource = { id: "qemu/101", type: "qemu", node: "pve", name: "web"
 describe("ResourceDetails", () => {
   it("renders one Snapshots and one Sauvegardes section, also after updates", () => {
     const ipc = {
-      invoke: vi.fn(async (ch: string) => (ch === "guest:config" ? { digest: "a".repeat(40), entries: [] } : [])),
+      invoke: vi.fn(async (ch: string) =>
+        ch === "guest:config" ? { digest: "a".repeat(40), entries: [] } : ch === "fw:options" ? { options: {} } : [],
+      ),
       listen: vi.fn(() => () => undefined),
     };
     const props = {
@@ -56,6 +58,30 @@ describe("ResourceDetails", () => {
     for (let i = 0; i < 4; i++) view.rerender(<ResourceDetails resource={{ ...vm, cpu: i }} {...props} />);
     expect(screen.getAllByText("Snapshots")).toHaveLength(1);
     expect(screen.getAllByText("Sauvegardes")).toHaveLength(1);
+  });
+
+  it("shows the Pare-feu section for a guest, not for a template", async () => {
+    const ipc = {
+      invoke: vi.fn(async (ch: string) =>
+        ch === "fw:options" ? { options: {} } : ch === "guest:config" ? { digest: "a".repeat(40), entries: [] } : [],
+      ),
+      listen: vi.fn(() => () => undefined),
+    };
+    const base = {
+      ipc,
+      hostId: "h1",
+      resources: [vm],
+      tasks: [],
+      onAction: async () => "",
+      onTask: () => undefined,
+      onShell: () => undefined,
+      onConsole: () => undefined,
+      onClose: () => undefined,
+    };
+    const view = render(<ResourceDetails resource={vm} {...base} />);
+    expect(screen.getAllByText("Pare-feu")).toHaveLength(1);
+    view.rerender(<ResourceDetails resource={{ ...vm, template: true }} {...base} />);
+    expect(screen.queryAllByText("Pare-feu")).toHaveLength(0);
   });
 
   const props = (ipc: unknown) => ({
@@ -77,7 +103,9 @@ describe("ResourceDetails", () => {
     ],
   };
   const ipcWith = () => ({
-    invoke: vi.fn(async (ch: string) => (ch === "guest:config" ? config : ch === "node:caps" ? null : [])),
+    invoke: vi.fn(async (ch: string) =>
+      ch === "guest:config" ? config : ch === "node:caps" ? null : ch === "fw:options" ? { options: {} } : [],
+    ),
     listen: vi.fn(() => () => undefined),
   });
 

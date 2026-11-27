@@ -1,6 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import { useState } from "react";
 import { AccessTab } from "./access-tab";
+import { FirewallTab } from "./firewall-tab";
 
 import type { ReactNode } from "react";
 
@@ -13,6 +14,8 @@ export interface AdminTabProps {
   hostId: string;
   /** Token id of the connection (user@realm!name). */
   hostTokenId: string;
+  /** Names of the nodes of the host. */
+  nodes: string[];
 }
 
 export interface AdminTabDef {
@@ -22,18 +25,22 @@ export interface AdminTabDef {
 }
 
 /** Tab container: later tasks append their tab here (firewall, HA, node). */
-export const ADMIN_TABS: AdminTabDef[] = [{ key: "access", label: "Accès", render: (p) => <AccessTab {...p} /> }];
+export const ADMIN_TABS: AdminTabDef[] = [
+  { key: "access", label: "Accès", render: (p) => <AccessTab {...p} /> },
+  { key: "firewall", label: "Pare-feu", render: (p) => <FirewallTab {...p} /> },
+];
 
 export interface AdminPageProps {
   ipc: IpcLike;
   hostId: string | undefined;
   hostTokenId: string | undefined;
+  nodes: string[];
   open: boolean;
   onClose: () => void;
 }
 
 /** Administration of the selected host, in a drawer. */
-export function AdminPage({ ipc, hostId, hostTokenId, open, onClose }: AdminPageProps) {
+export function AdminPage({ ipc, hostId, hostTokenId, nodes, open, onClose }: AdminPageProps) {
   const [active, setActive] = useState(ADMIN_TABS[0]?.key ?? "");
   const tab = ADMIN_TABS.find((t) => t.key === active) ?? ADMIN_TABS[0];
   return (
@@ -50,7 +57,7 @@ export function AdminPage({ ipc, hostId, hostTokenId, open, onClose }: AdminPage
               />
             ))}
           </div>
-          <div key={`${hostId}:${tab.key}`}>{tab.render({ ipc, hostId, hostTokenId: hostTokenId ?? "" })}</div>
+          <div key={`${hostId}:${tab.key}`}>{tab.render({ ipc, hostId, hostTokenId: hostTokenId ?? "", nodes })}</div>
         </div>
       )}
     </Drawer>

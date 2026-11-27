@@ -5,6 +5,7 @@ import { DESTRUCTIVE_ACTIONS, IPC } from "../../common/types";
 import { availableActions } from "../../common/validate";
 import { actionLabel, errorMessage, formatBytes, formatPercent, formatUptime, stateColor, stateLabel } from "../format";
 import { destroyBlocker } from "../guest-forms";
+import { FirewallSection } from "./admin/firewall-section";
 import { BackupNowButton } from "./backup-now-dialog";
 import { BackupsSection } from "./backups-section";
 import { CloneDialog, DestroyDialog, MigrateDialog } from "./clone-dialog";
@@ -287,6 +288,16 @@ export function ResourceDetails({
               resource={r}
               tasks={tasks}
               onTask={onTask}
+            />
+          )}
+          {guest && hostId !== undefined && r.vmid !== undefined && (
+            <FirewallSection
+              key={`firewall:${hostId}/${r.id}`}
+              ipc={ipc}
+              hostId={hostId}
+              node={r.node}
+              type={r.type === "lxc" ? "lxc" : "qemu"}
+              vmid={r.vmid}
             />
           )}
           {hostId !== undefined && (guest || (r.type === "storage" && r.content?.split(",").includes("backup"))) && (
