@@ -153,63 +153,97 @@ describe("contentList", () => {
 });
 
 describe("contentDelete", () => {
-  const guestsReply =
-    (cfg: unknown = {}, extra: (p: string) => unknown = () => undefined) =>
+  const ISO = { volid: "local:iso/a.iso", content: "iso" };
+  const BACKUP = { volid: "local:backup/vzdump-qemu-100.vma.zst", content: "backup" };
+  /** Storage listing, cluster guests and guest configs; every DELETE answers a UPID. */
+  const cluster =
+    (listing: object[], guests: { vmid: number; node?: string }[] = [], cfg: unknown = {}) =>
     (m: string, p: string) => {
-      const x = extra(p);
-      if (x !== undefined) return x;
       if (m === "DELETE") return UPID;
-      if (p === "/cluster/resources") return [{ type: "qemu", node: "pve2", vmid: 100 }];
+      if (p.endsWith("/content")) return listing;
+      if (p === "/cluster/resources") return guests.map((g) => ({ type: "qemu", node: g.node ?? "pve", vmid: g.vmid }));
       if (p.endsWith("/config")) return cfg;
-      return [];
+      return null;
     };
+  const del = (h: ReturnType<typeof harness>, volid: string, storage = "local") =>
+    h.call(C.contentDelete, "h1", "pve", storage, volid);
+  const deleted = (h: ReturnType<typeof harness>) => h.requests.some((q) => q.m === "DELETE");
+
   it("encodes the volid and returns the upid or null", async () => {
-    const h = harness({ request: guestsReply() });
-    expect(await h.call(C.contentDelete, "h1", "pve", "local", "local:iso/a.iso")).toBe(UPID);
+    const h = harness({ request: cluster([ISO]) });
+    expect(await del(h, "local:iso/a.iso")).toBe(UPID);
     expect(h.requests.at(-1)?.p).toBe("/nodes/pve/storage/local/content/local%3Aiso%2Fa.iso");
-    const n = harness({ request: (m, p) => (p === "/cluster/resources" ? [] : null) });
-    expect(await n.call(C.contentDelete, "h1", "pve", "local", "local:iso/a.iso")).toBeNull();
+    expect(h.requests[0]).toEqual({ m: "GET", p: "/nodes/pve/storage/local/content", q: undefined });
+    const n = harness({ request: (m, p) => (m === "DELETE" ? null : cluster([ISO])(m, p)) });
+    expect(await del(n, "local:iso/a.iso")).toBeNull();
   });
   it("refuses traversal and foreign storages", async () => {
     const h = harness();
-    await expect(h.call(C.contentDelete, "h1", "pve", "local", "local:iso/../x")).rejects.toThrow("volid invalide");
-    await expect(h.call(C.contentDelete, "h1", "pve", "local", "other:iso/a.iso")).rejects.toThrow("volid invalide");
+    await expect(del(h, "local:iso/../x")).rejects.toThrow("volid invalide");
+    await expect(del(h, "other:iso/a.iso")).rejects.toThrow("volid invalide");
     expect(h.requests).toEqual([]);
   });
+  it("refuses a volid that the listing does not contain", async () => {
+    const h = harness({ request: cluster([ISO]) });
+    await expect(del(h, "local:iso/b.iso")).rejects.toThrow("refuse : volume introuvable");
+    expect(deleted(h)).toBe(false);
+  });
   it("refuses an iso used by a guest, even on another node", async () => {
-    const h = harness({ request: guestsReply({ ide2: "local:iso/a.iso,media=cdrom" }) });
-    await expect(h.call(C.contentDelete, "h1", "pve", "local", "local:iso/a.iso")).rejects.toThrow(
-      "refuse : volume utilise par 100",
-    );
-    expect(h.requests.some((q) => q.m === "DELETE")).toBe(false);
+    const h = harness({
+      request: cluster([ISO], [{ vmid: 100, node: "pve2" }], { ide2: "local:iso/a.iso,media=cdrom" }),
+    });
+    await expect(del(h, "local:iso/a.iso")).rejects.toThrow("refuse : volume utilise par 100");
+    expect(deleted(h)).toBe(false);
+  });
+  it("accepts an unused iso", async () => {
+    const h = harness({ request: cluster([ISO], [{ vmid: 100 }], { ide2: "none,media=cdrom" }) });
+    expect(await del(h, "local:iso/a.iso")).toBe(UPID);
   });
   it("refuses when the usage is unknown", async () => {
     const h = harness({
-      request: guestsReply({}, (p) => {
+      request: (m, p) => {
         if (p === "/cluster/resources") throw new Error("500");
-        return undefined;
-      }),
+        return cluster([ISO])(m, p);
+      },
     });
-    await expect(h.call(C.contentDelete, "h1", "pve", "local", "local:iso/a.iso")).rejects.toThrow(
-      "refuse : utilisation inconnue",
-    );
-    expect(h.requests.some((q) => q.m === "DELETE")).toBe(false);
+    await expect(del(h, "local:iso/a.iso")).rejects.toThrow("refuse : utilisation inconnue");
+    expect(deleted(h)).toBe(false);
   });
-  it("refuses the disk of an existing guest and accepts an orphan one", async () => {
-    const disk = { volid: "local:images/vm-101-disk-0.raw", content: "images", vmid: 101 };
-    const reply = (vmids: number[]) =>
-      guestsReply({}, (p) => {
-        if (p.endsWith("/content")) return [disk];
-        if (p === "/cluster/resources") return vmids.map((vmid) => ({ type: "qemu", node: "pve", vmid }));
-        return undefined;
-      });
-    const used = harness({ request: reply([101]) });
-    await expect(used.call(C.contentDelete, "h1", "pve", "local", "local:images/vm-101-disk-0.raw")).rejects.toThrow(
-      "refuse : volume utilise par 101",
-    );
-    expect(used.requests.some((q) => q.m === "DELETE")).toBe(false);
-    const orphan = harness({ request: reply([102]) });
-    expect(await orphan.call(C.contentDelete, "h1", "pve", "local", "local:images/vm-101-disk-0.raw")).toBe(UPID);
+  it.each([
+    ["a null config", null],
+    ["a non-object config", "x"],
+  ])("fails closed on %s", async (_n, cfg) => {
+    const h = harness({
+      request: (m, p) => (p.endsWith("/config") ? cfg : cluster([ISO], [{ vmid: 100 }])(m, p)),
+    });
+    await expect(del(h, "local:iso/a.iso")).rejects.toThrow("refuse : utilisation inconnue");
+    expect(deleted(h)).toBe(false);
+  });
+  it.each([
+    ["lvm-thin disk", "local-lvm", "local-lvm:vm-100-disk-0", "images", 100],
+    ["file disk without prefix", "local", "local:100/vm-100-disk-0.qcow2", "images", 100],
+    ["base volume of a template", "local-lvm", "local-lvm:base-102-disk-0", "images", 102],
+    ["container volume", "local-lvm", "local-lvm:subvol-103-disk-0", "rootdir", 103],
+  ])("refuses the %s of an existing guest", async (_n, storage, volid, content, vmid) => {
+    const h = harness({ request: cluster([{ volid, content, vmid }], [{ vmid }]) });
+    await expect(del(h, volid, storage)).rejects.toThrow(`refuse : disque de l invite ${vmid}`);
+    expect(deleted(h)).toBe(false);
+  });
+  it("accepts an orphan disk and a backup", async () => {
+    const disk = { volid: "local-lvm:vm-100-disk-0", content: "images", vmid: 100 };
+    const h = harness({ request: cluster([disk, BACKUP], [{ vmid: 101 }]) });
+    expect(await del(h, "local-lvm:vm-100-disk-0", "local-lvm")).toBe(UPID);
+    expect(await del(h, "local:backup/vzdump-qemu-100.vma.zst")).toBe(UPID);
+  });
+  it("refuses a disk when the guest list cannot be read", async () => {
+    const disk = { volid: "local-lvm:vm-100-disk-0", content: "images", vmid: 100 };
+    const h = harness({
+      request: (m, p) => {
+        if (p === "/cluster/resources") throw new Error("500");
+        return cluster([disk])(m, p);
+      },
+    });
+    await expect(del(h, "local-lvm:vm-100-disk-0", "local-lvm")).rejects.toThrow("refuse : utilisation inconnue");
   });
 });
 
