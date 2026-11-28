@@ -144,6 +144,7 @@ const UI_ERRORS: Record<string, string> = {
   "vlan invalide": "VLAN invalide.",
   "vmid invalide": "VMID invalide.",
   "volid invalide": "Volume invalide.",
+  "refuse : utilisation inconnue": "Refusé : utilisation du volume inconnue.",
   "adresse invalide": "Adresse invalide.",
   "algorithme invalide": "Algorithme invalide.",
   "autostart invalide": "Démarrage automatique invalide.",
@@ -183,6 +184,7 @@ const UI_ERRORS: Record<string, string> = {
 };
 
 const UI_PATTERNS: [RegExp, (m: RegExpMatchArray) => string][] = [
+  [/^refuse : volume utilise par (.+)$/, (m) => `Refusé : volume utilisé par ${m[1]}.`],
   [/^valeur invalide pour (.+)$/, (m) => `Valeur invalide pour ${m[1]}.`],
   [/^cle de configuration non autorisee: (.+)$/, (m) => `Clé de configuration non autorisée : ${m[1]}.`],
   [/^suppression non autorisee: (.+)$/, (m) => `Suppression non autorisée : ${m[1]}.`],
