@@ -1,5 +1,6 @@
 import { Renderer } from "@freelensapp/extensions";
 import { PROXMOX_ICON, PROXMOX_PAGE_ID, ProxmoxCategory, setProxmoxPageOpener } from "../common/catalog";
+import { PROXMOX_MARK_SVG, svgDataUri } from "../common/logo";
 import { ErrorBoundary, withPageErrorBoundary } from "./components/error-boundary";
 import { ProxmoxIpcRenderer } from "./ipc";
 import { ProxmoxPage } from "./pages/proxmox-page";
@@ -45,7 +46,7 @@ export default class ProxmoxRenderer extends Renderer.LensExtension {
         Item: () => (
           <ErrorBoundary extension={this} fallback="nothing">
             <div className="flex items-center gaps hover-highlight" onClick={() => void this.navigate(PROXMOX_PAGE_ID)}>
-              <Renderer.Component.Icon material={PROXMOX_ICON} smallest />
+              <img src={svgDataUri(PROXMOX_MARK_SVG)} width={14} height={14} alt="" />
               <span>Proxmox</span>
             </div>
           </ErrorBoundary>

@@ -42,8 +42,8 @@ Extension Freelens (API v2, Freelens 2.1.0) pour hotes Proxmox VE.
 
 ## Installation
 
-1. `pnpm install && pnpm build && pnpm pack` produit `freelens-proxmox-0.6.2.tgz`.
-2. Dans Freelens, ouvrir Extensions, installer le tgz depuis le chemin `freelens-proxmox-0.6.2.tgz`.
+1. `pnpm install && pnpm build && pnpm pack` produit `freelens-proxmox-0.6.3.tgz`.
+2. Dans Freelens, ouvrir Extensions, installer le tgz depuis le chemin `freelens-proxmox-0.6.3.tgz`.
 3. Cliquer sur Enable (tarball local, sans checksum).
 
 ## Creer le jeton

@@ -1,4 +1,5 @@
 import { Common } from "@freelensapp/extensions";
+import { PROXMOX_TILE_SVG, svgDataUri } from "./logo";
 
 export const PROXMOX_CATALOG_GROUP = "freelens.app";
 export const PROXMOX_CATALOG_VERSION = "v1alpha1";
@@ -38,7 +39,7 @@ export function proxmoxEntity(): ProxmoxEntity {
   return new ProxmoxEntity({
     metadata: { uid: PROXMOX_ENTITY_UID, name: "Proxmox", source: "freelens-proxmox", labels: {} },
     status: { phase: "available" },
-    spec: { icon: { material: PROXMOX_ICON, background: PROXMOX_ICON_BACKGROUND } },
+    spec: { icon: { src: svgDataUri(PROXMOX_TILE_SVG), background: PROXMOX_ICON_BACKGROUND } },
   });
 }
 

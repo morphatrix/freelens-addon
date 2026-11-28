@@ -1,7 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
 import { useEffect, useRef, useState } from "react";
-import { PROXMOX_ICON } from "../../common/catalog";
+import { PROXMOX_MARK_SVG, svgDataUri } from "../../common/logo";
 import { AdminPage } from "../components/admin/admin-page";
 import { ConsolePanel } from "../components/console-panel";
 import { CreateCtWizard } from "../components/create-ct-wizard";
@@ -178,7 +178,7 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
   if (store.hosts.length === 0) {
     return (
       <div style={centered}>
-        <Icon material={PROXMOX_ICON} big />
+        <img src={svgDataUri(PROXMOX_MARK_SVG)} width={32} height={32} alt="" />
         <p>Aucun hôte Proxmox</p>
         <Button primary label="Ajouter" onClick={() => openHostForm()} />
         {hostFormDialog}

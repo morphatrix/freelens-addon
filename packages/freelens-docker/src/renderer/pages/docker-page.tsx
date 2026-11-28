@@ -1,7 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
 import { useEffect, useState } from "react";
-import { DOCKER_ICON } from "../../common/catalog";
+import { DOCKER_MARK_SVG, svgDataUri } from "../../common/logo";
 import { ContainerDetails } from "../components/container-details";
 import { ContainersTable } from "../components/containers-table";
 import { ExecForm, ExecPanel } from "../components/exec-terminal";
@@ -135,7 +135,7 @@ export const DockerPage = observer(({ ipc }: DockerPageProps) => {
   if (store.hosts.length === 0) {
     return (
       <div style={{ ...root, flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 16 }}>
-        <Icon material={DOCKER_ICON} big />
+        <img src={svgDataUri(DOCKER_MARK_SVG)} width={32} height={32} alt="" />
         <p>Aucun hôte Docker.</p>
         <Button primary label="Ajouter un hôte" onClick={() => openHostForm()} />
         {hostFormDialog}

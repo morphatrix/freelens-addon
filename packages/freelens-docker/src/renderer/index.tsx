@@ -1,5 +1,6 @@
 import { Renderer } from "@freelensapp/extensions";
 import { DOCKER_ICON, DOCKER_PAGE_ID, DockerCategory, setDockerPageOpener } from "../common/catalog";
+import { DOCKER_MARK_SVG, svgDataUri } from "../common/logo";
 import { ErrorBoundary, withPageErrorBoundary } from "./components/error-boundary";
 import { DockerIpcRenderer } from "./ipc";
 import { DockerPage } from "./pages/docker-page";
@@ -45,7 +46,7 @@ export default class DockerRenderer extends Renderer.LensExtension {
         Item: () => (
           <ErrorBoundary extension={this} fallback="nothing">
             <div className="flex items-center gaps hover-highlight" onClick={() => void this.navigate(DOCKER_PAGE_ID)}>
-              <Renderer.Component.Icon material={DOCKER_ICON} smallest />
+              <img src={svgDataUri(DOCKER_MARK_SVG)} width={14} height={14} alt="" />
               <span>Docker</span>
             </div>
           </ErrorBoundary>

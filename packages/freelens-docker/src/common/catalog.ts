@@ -1,4 +1,5 @@
 import { Common } from "@freelensapp/extensions";
+import { DOCKER_TILE_SVG, svgDataUri } from "./logo";
 
 export const DOCKER_CATALOG_GROUP = "freelens.app";
 export const DOCKER_CATALOG_VERSION = "v1alpha1";
@@ -38,7 +39,7 @@ export function dockerEntity(): DockerEntity {
   return new DockerEntity({
     metadata: { uid: DOCKER_ENTITY_UID, name: "Docker", source: "freelens-docker", labels: {} },
     status: { phase: "available" },
-    spec: { icon: { material: DOCKER_ICON, background: DOCKER_ICON_BACKGROUND } },
+    spec: { icon: { src: svgDataUri(DOCKER_TILE_SVG), background: DOCKER_ICON_BACKGROUND } },
   });
 }
 
