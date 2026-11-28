@@ -566,7 +566,9 @@ function AclForm({ p, onClose, onSaved }: { p: P; onClose: () => void; onSaved: 
         ? "Rôle requis."
         : kind === "group" && groupsLoad.load.status === "loading"
           ? "Vérification du groupe en cours."
-          : null;
+          : kind === "group" && groupsLoad.load.status === "error"
+            ? "Groupes illisibles : vérification impossible."
+            : null;
   return (
     <FormShell
       title="Nouvelle permission"
