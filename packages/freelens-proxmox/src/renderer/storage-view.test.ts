@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { applyRisk, canonicalIp, deletable, groupContent, ifaceRisk, touchesHostAddress } from "./storage-view";
+import {
+  applyRisk,
+  canonicalIp,
+  deletable,
+  deleteBlocker,
+  groupContent,
+  ifaceRisk,
+  pickDownloadKind,
+  touchesHostAddress,
+} from "./storage-view";
 
 import type { NetIface } from "../common/network";
 import type { StorageItem } from "../common/storage-content";
@@ -174,4 +183,37 @@ describe("ifaceRisk", () => {
   it("warns when the address of an edited interface changes", () =>
     expect(ifaceRisk(ifaces, IPS, "vmbr1", true).warn).toBe(true));
   it("warns when the host IPs are unknown", () => expect(ifaceRisk(ifaces, [], "vmbr1").warn).toBe(true));
+});
+
+describe("usage by a guest", () => {
+  const iso = item({ volid: "local:iso/a.iso", content: "iso" });
+  it("blocks an iso used by a guest and says by which", () => {
+    const used = { ...iso, usedBy: [100] };
+    expect(deletable(used, new Set())).toBe(false);
+    expect(deleteBlocker(used, new Set())).toBe("Utilisé par 100");
+  });
+  it("allows an unused iso", () => expect(deletable({ ...iso, usedBy: [] }, new Set())).toBe(true));
+  it("blocks when the usage could not be read", () => {
+    expect(deletable({ ...iso, usedUnknown: true }, new Set())).toBe(false);
+  });
+});
+
+describe("pickDownloadKind", () => {
+  const both: ("iso" | "vztmpl")[] = ["iso", "vztmpl"];
+  it("picks iso from the extension or the mime type", () => {
+    expect(pickDownloadKind("mini.iso", undefined, both)).toBe("iso");
+    expect(pickDownloadKind("disk.IMG", undefined, both)).toBe("iso");
+    expect(pickDownloadKind("mini", "application/x-iso9660-image", both)).toBe("iso");
+  });
+  it("picks vztmpl from a tar archive", () => {
+    for (const n of ["a.tar.gz", "a.tar.xz", "a.tar.zst"]) expect(pickDownloadKind(n, undefined, both)).toBe("vztmpl");
+  });
+  it("leaves the choice alone when nothing matches", () =>
+    expect(pickDownloadKind("a.bin", "x/y", both)).toBeUndefined());
+  it("defaults to the only kind the storage has", () => {
+    expect(pickDownloadKind("a.bin", undefined, ["vztmpl"])).toBe("vztmpl");
+    expect(pickDownloadKind("a.tar.gz", undefined, ["iso"])).toBe("iso");
+  });
+  it("ignores a guess the storage cannot hold", () =>
+    expect(pickDownloadKind("a.iso", undefined, ["vztmpl"])).toBe("vztmpl"));
 });

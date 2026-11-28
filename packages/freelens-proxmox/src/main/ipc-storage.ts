@@ -5,7 +5,7 @@ import { isIP } from "node:net";
 import { basename } from "node:path";
 import { IPC_STORAGE } from "../common/ipc-storage";
 import { checkNetDelete, checkNetDraft, netDeletes, netParams, parseNetwork } from "../common/network";
-import { parseAplinfo, parseContent } from "../common/storage-content";
+import { configReferences, parseAplinfo, parseContent } from "../common/storage-content";
 import { isStorageName } from "../common/validate";
 
 import type { DownloadUrlRequest, IsoPick, NetListResult, UploadProgress, UrlMetadata } from "../common/ipc-storage";
@@ -147,14 +147,43 @@ export function registerStorageHandlers(
     for (const [k, v] of files) if (v.expires <= t) files.delete(k);
   };
 
+  /** Marks the iso and vztmpl volumes that a guest of the node references; any read failure marks them unknown. */
+  const annotateUsage = async (t: PveTransport, base: string, items: StorageItem[]): Promise<void> => {
+    const media = items.filter((i) => i.content === "iso" || i.content === "vztmpl");
+    if (media.length === 0) return;
+    try {
+      const guests: { kind: string; vmid: number }[] = [];
+      for (const kind of ["qemu", "lxc"]) {
+        const list = await t.request<unknown>("GET", `${base}/${kind}`);
+        for (const g of Array.isArray(list) ? list : []) {
+          const vmid = isObject(g) ? g.vmid : undefined;
+          if (typeof vmid === "number" && Number.isInteger(vmid)) guests.push({ kind, vmid });
+        }
+      }
+      const configs = await Promise.all(
+        guests.map(async (g) => ({
+          vmid: g.vmid,
+          config: await t.request<unknown>("GET", `${base}/${g.kind}/${g.vmid}/config`),
+        })),
+      );
+      for (const m of media) {
+        m.usedBy = configs.filter((c) => configReferences(c.config, m.volid)).map((c) => c.vmid);
+      }
+    } catch {
+      for (const m of media) m.usedUnknown = true;
+    }
+  };
+
   on(
     IPC_STORAGE.contentList,
     async (hostId: string, node: string, storage: string, content?: string): Promise<StorageItem[]> => {
       const r = nodeRef(hostId, node);
       const s = storageName(storage);
       const params = content === undefined ? undefined : { content: contentKind(content) };
-      const raw = await (await transport(r.hostId)).request<unknown>("GET", `${r.base}/storage/${s}/content`, params);
-      return parseContent(raw);
+      const t = await transport(r.hostId);
+      const items = parseContent(await t.request<unknown>("GET", `${r.base}/storage/${s}/content`, params));
+      await annotateUsage(t, r.base, items);
+      return items;
     },
   );
 

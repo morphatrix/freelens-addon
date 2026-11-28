@@ -2,6 +2,7 @@ import { Renderer } from "@freelensapp/extensions";
 import { useState } from "react";
 import { IPC_STORAGE } from "../../common/ipc-storage";
 import { formatBytes, uiError } from "../format";
+import { pickDownloadKind } from "../storage-view";
 import { column, Errors, Field } from "./guest-fields";
 
 import type { DownloadUrlRequest, UrlMetadata } from "../../common/ipc-storage";
@@ -43,6 +44,8 @@ export function UrlDownloadDialog({ ipc, hostId, node, storage, contents, onClos
       const m: UrlMetadata = await ipc.invoke(IPC_STORAGE.urlMetadata, hostId, node, url.trim(), verify);
       setMeta(m);
       if (m.filename !== undefined && filename === "") setFilename(m.filename);
+      const k = pickDownloadKind(m.filename ?? filename, m.mimetype, kinds);
+      if (k !== undefined) setKind(k);
     } catch (e) {
       setMeta(null);
       setError(uiError(e));

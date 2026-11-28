@@ -30,13 +30,35 @@ export function groupContent(items: StorageItem[]): ContentGroup[] {
   return out;
 }
 
-/** A volume may be deleted unless it is protected or a disk of a guest that still exists. */
-export function deletable(item: StorageItem, vmids: Set<number>): boolean {
-  if (item.protected) return false;
+/** Why a volume cannot be deleted, or null when it can. */
+export function deleteBlocker(item: StorageItem, vmids: Set<number>): string | null {
+  if (item.protected) return "Protégé";
   if ((item.content === "images" || item.content === "rootdir") && item.vmid !== undefined && vmids.has(item.vmid)) {
-    return false;
+    return `Disque de l’invité ${item.vmid}`;
   }
-  return true;
+  if (item.usedBy !== undefined && item.usedBy.length > 0) return `Utilisé par ${item.usedBy.join(", ")}`;
+  if (item.usedUnknown === true) return "Utilisation inconnue";
+  return null;
+}
+
+/** A volume may be deleted unless it is protected, a disk of an existing guest, or in use by a guest. */
+export const deletable = (item: StorageItem, vmids: Set<number>): boolean => deleteBlocker(item, vmids) === null;
+
+/** Content kind to download to, from the file name and mime type; the only kind the storage has wins. */
+export function pickDownloadKind(
+  filename: string | undefined,
+  mimetype: string | undefined,
+  kinds: ("iso" | "vztmpl")[],
+): "iso" | "vztmpl" | undefined {
+  if (kinds.length === 1) return kinds[0];
+  const name = (filename ?? "").toLowerCase();
+  const guess =
+    /\.(iso|img)$/.test(name) || (mimetype ?? "").toLowerCase().includes("iso9660")
+      ? "iso"
+      : /\.tar\.(gz|xz|zst)$/.test(name)
+        ? "vztmpl"
+        : undefined;
+  return guess !== undefined && kinds.includes(guess) ? guess : undefined;
 }
 
 const IPV4 = /^\d{1,3}(\.\d{1,3}){3}$/;

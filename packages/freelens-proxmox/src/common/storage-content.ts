@@ -7,6 +7,10 @@ export interface StorageItem {
   vmid?: number;
   notes?: string;
   protected: boolean;
+  /** iso and vztmpl only: vmids of the guests that reference the volume. */
+  usedBy?: number[];
+  /** iso and vztmpl only: the guest configurations could not be read, so the usage is unknown. */
+  usedUnknown?: boolean;
 }
 
 export interface AplEntry {
@@ -63,4 +67,10 @@ export function parseAplinfo(raw: unknown): AplEntry[] {
     });
   }
   return out.sort((a, b) => a.template.localeCompare(b.template));
+}
+
+/** True when the config value references the volume: its first comma field is the volid. */
+export function configReferences(config: unknown, volid: string): boolean {
+  if (typeof config !== "object" || config === null) return false;
+  return Object.values(config).some((v) => typeof v === "string" && v.split(",", 1)[0] === volid);
 }

@@ -18,6 +18,7 @@ export function confirmAction(
   Renderer.Component.ConfirmDialog.open({
     message: confirmMessage(r, act),
     labelOk: actionLabel(act),
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });
@@ -44,6 +45,7 @@ export function confirmSnapshot(
   Renderer.Component.ConfirmDialog.open({
     message: snapshotConfirmMessage(r, op, snapshot),
     labelOk: op === "rollback" ? "Revenir" : "Supprimer",
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });
@@ -58,6 +60,7 @@ export function confirmBackupDelete(volid: string, run: () => void | Promise<voi
   Renderer.Component.ConfirmDialog.open({
     message: backupDeleteMessage(volid),
     labelOk: "Supprimer",
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });
@@ -84,6 +87,7 @@ export function confirmRestore(s: RestoreSummary, run: () => void | Promise<void
   Renderer.Component.ConfirmDialog.open({
     message: restoreConfirmMessage(s),
     labelOk: "Restaurer",
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });
@@ -103,6 +107,7 @@ export function confirmJobDelete(
   Renderer.Component.ConfirmDialog.open({
     message: jobDeleteMessage(id, schedule),
     labelOk: "Supprimer",
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });
@@ -122,6 +127,7 @@ export function confirmDetach(
   Renderer.Component.ConfirmDialog.open({
     message: detachMessage(r, key),
     labelOk: "Détacher",
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });
@@ -142,6 +148,7 @@ export function confirmDeleteUnused(
   Renderer.Component.ConfirmDialog.open({
     message: deleteUnusedMessage(r, key, volume),
     labelOk: "Supprimer",
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });
@@ -156,6 +163,7 @@ export function confirmTemplate(r: PveResource, run: () => void | Promise<void>,
   Renderer.Component.ConfirmDialog.open({
     message: templateMessage(r),
     labelOk: "Convertir",
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });
@@ -177,6 +185,7 @@ export function confirmMigrate(
   Renderer.Component.ConfirmDialog.open({
     message: migrateMessage(r, target, online),
     labelOk: "Migrer",
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });
@@ -195,6 +204,7 @@ export function confirmVolumeDelete(volid: string, run: () => void | Promise<voi
   Renderer.Component.ConfirmDialog.open({
     message: volumeDeleteMessage(volid),
     labelOk: "Supprimer",
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });
@@ -219,6 +229,7 @@ export function confirmNetDelete(
   Renderer.Component.ConfirmDialog.open({
     message: netDeleteMessage(iface, risk),
     labelOk: "Supprimer",
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });
@@ -241,6 +252,7 @@ export function confirmNetApply(
       </div>
     ),
     labelOk: "Appliquer",
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });
@@ -255,6 +267,7 @@ export function confirmNetRevert(node: string, run: () => void | Promise<void>, 
   Renderer.Component.ConfirmDialog.open({
     message: netRevertMessage(node),
     labelOk: "Annuler les changements",
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });

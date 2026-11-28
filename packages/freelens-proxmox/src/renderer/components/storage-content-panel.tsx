@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { IPC_STORAGE } from "../../common/ipc-storage";
 import { formatBytes, uiError } from "../format";
 import { relatedTaskKey } from "../related-tasks";
-import { deletable, groupContent } from "../storage-view";
+import { deleteBlocker, groupContent } from "../storage-view";
 import { confirmVolumeDelete } from "./confirm";
 import { IsoUploadDialog } from "./iso-upload-dialog";
 import { TemplatesDialog } from "./templates-dialog";
@@ -119,9 +119,17 @@ export function StorageContentPanel({ ipc, hostId, resource: r, resources, tasks
                       <td style={cell}>{formatBytes(it.size)}</td>
                       <td style={cell}>{formatTime(it.ctime)}</td>
                       <td style={{ ...cell, whiteSpace: "nowrap" }}>
-                        {deletable(it, vmids) && (
-                          <Button label="Supprimer" disabled={busy !== null} onClick={() => remove(it)} />
-                        )}
+                        {(() => {
+                          const blocker = deleteBlocker(it, vmids);
+                          return (
+                            <Button
+                              label="Supprimer"
+                              disabled={busy !== null || blocker !== null}
+                              tooltip={blocker ?? undefined}
+                              onClick={() => remove(it)}
+                            />
+                          );
+                        })()}
                       </td>
                     </tr>
                   ))}

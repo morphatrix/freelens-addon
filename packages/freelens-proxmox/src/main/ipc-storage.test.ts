@@ -59,6 +59,42 @@ function harness(
   return { call, requests, events, tick: (ms: number) => void (clock += ms) };
 }
 
+describe("contentList usage", () => {
+  const ISO = { volid: "local:iso/a.iso", content: "iso" };
+  const reply = (cfg: unknown) => (m: string, p: string) => {
+    if (p.endsWith("/content")) return [ISO, { volid: "local:backup/x", content: "backup" }];
+    if (p === "/nodes/pve/qemu") return [{ vmid: 100 }, { vmid: 101 }];
+    if (p === "/nodes/pve/lxc") return [];
+    if (p === "/nodes/pve/qemu/100/config") return cfg;
+    if (p === "/nodes/pve/qemu/101/config") return { ide2: "local:iso/other.iso,media=cdrom", name: "b" };
+    return null;
+  };
+  it("marks an iso attached as a cdrom", async () => {
+    const h = harness({ request: reply({ ide2: "local:iso/a.iso,media=cdrom", name: "a" }) });
+    const r = (await h.call(C.contentList, "h1", "pve", "local")) as { content: string; usedBy?: number[] }[];
+    expect(r.find((i) => i.content === "iso")?.usedBy).toEqual([100]);
+    expect(r.find((i) => i.content === "backup")).not.toHaveProperty("usedBy");
+  });
+  it("marks an unused iso with an empty list", async () => {
+    const h = harness({ request: reply({ name: "a, local:iso/a.iso" }) });
+    const r = (await h.call(C.contentList, "h1", "pve", "local")) as { content: string; usedBy?: number[] }[];
+    expect(r.find((i) => i.content === "iso")?.usedBy).toEqual([]);
+  });
+  it("falls back to unknown usage when a config cannot be read", async () => {
+    const h = harness({
+      request: (m, p) => {
+        if (p.endsWith("/content")) return [ISO];
+        if (p === "/nodes/pve/qemu") return [{ vmid: 100 }];
+        if (p === "/nodes/pve/lxc") return [];
+        throw new Error("500");
+      },
+    });
+    const r = (await h.call(C.contentList, "h1", "pve", "local")) as { usedUnknown?: boolean }[];
+    expect(r[0]).toMatchObject({ usedUnknown: true });
+    expect(r[0]).not.toHaveProperty("usedBy");
+  });
+});
+
 describe("contentList", () => {
   it("lists and parses, with an optional content filter", async () => {
     const h = harness({ request: () => [{ volid: "local:iso/a.iso", content: "iso" }] });
