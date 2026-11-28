@@ -6,7 +6,7 @@ import { basename } from "node:path";
 import { IPC_STORAGE } from "../common/ipc-storage";
 import { checkNetDelete, checkNetDraft, netDeletes, netParams, parseNetwork } from "../common/network";
 import { configReferences, parseAplinfo, parseContent } from "../common/storage-content";
-import { isStorageName } from "../common/validate";
+import { isNodeName, isStorageName } from "../common/validate";
 
 import type { DownloadUrlRequest, IsoPick, NetListResult, UploadProgress, UrlMetadata } from "../common/ipc-storage";
 import type { AplEntry, StorageItem } from "../common/storage-content";
@@ -68,6 +68,7 @@ const URL_RE = /^https?:\/\/[^\s\u0000-\u001F\u007F-\u009F]+$/;
 const HEX = /^[0-9a-fA-F]{32,128}$/;
 const ALGORITHMS: readonly string[] = ["md5", "sha1", "sha224", "sha256", "sha384", "sha512"];
 const CONTENTS: readonly string[] = ["iso", "vztmpl", "backup", "images", "rootdir", "snippets", "import"];
+const SCAN_CONCURRENCY = 8;
 const TOKEN_TTL_MS = 10 * 60 * 1000;
 const PROGRESS_INTERVAL_MS = 250;
 const URL_MAX = 2048;
@@ -147,30 +148,81 @@ export function registerStorageHandlers(
     for (const [k, v] of files) if (v.expires <= t) files.delete(k);
   };
 
-  /** Marks the iso and vztmpl volumes that a guest of the node references; any read failure marks them unknown. */
-  const annotateUsage = async (t: PveTransport, base: string, items: StorageItem[]): Promise<void> => {
+  /**
+   * Every guest of the cluster with its current configuration. Throws on any request or shape failure, so
+   * callers fail closed. Snapshot sections and pending changes are not read.
+   */
+  const scanGuests = async (t: PveTransport): Promise<{ vmid: number; config: unknown }[]> => {
+    const list = await t.request<unknown>("GET", "/cluster/resources", { type: "vm" });
+    if (!Array.isArray(list)) throw new Error("reponse inattendue de Proxmox");
+    const guests = list.map((g) => {
+      if (
+        !isObject(g) ||
+        (g.type !== "qemu" && g.type !== "lxc") ||
+        typeof g.vmid !== "number" ||
+        !Number.isInteger(g.vmid) ||
+        !isNodeName(g.node)
+      ) {
+        throw new Error("reponse inattendue de Proxmox");
+      }
+      return { type: g.type, node: g.node, vmid: g.vmid };
+    });
+    const out: { vmid: number; config: unknown }[] = new Array(guests.length);
+    let next = 0;
+    const worker = async () => {
+      for (let i = next++; i < guests.length; i = next++) {
+        const g = guests[i] as (typeof guests)[number];
+        out[i] = {
+          vmid: g.vmid,
+          config: await t.request<unknown>("GET", `/nodes/${g.node}/${g.type}/${g.vmid}/config`),
+        };
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(SCAN_CONCURRENCY, guests.length) }, worker));
+    return out;
+  };
+
+  /** Marks the iso and vztmpl volumes that a guest of the cluster references; any failure marks them unknown. */
+  const annotateUsage = async (t: PveTransport, items: StorageItem[]): Promise<void> => {
     const media = items.filter((i) => i.content === "iso" || i.content === "vztmpl");
     if (media.length === 0) return;
     try {
-      const guests: { kind: string; vmid: number }[] = [];
-      for (const kind of ["qemu", "lxc"]) {
-        const list = await t.request<unknown>("GET", `${base}/${kind}`);
-        for (const g of Array.isArray(list) ? list : []) {
-          const vmid = isObject(g) ? g.vmid : undefined;
-          if (typeof vmid === "number" && Number.isInteger(vmid)) guests.push({ kind, vmid });
-        }
-      }
-      const configs = await Promise.all(
-        guests.map(async (g) => ({
-          vmid: g.vmid,
-          config: await t.request<unknown>("GET", `${base}/${g.kind}/${g.vmid}/config`),
-        })),
-      );
+      const configs = await scanGuests(t);
       for (const m of media) {
         m.usedBy = configs.filter((c) => configReferences(c.config, m.volid)).map((c) => c.vmid);
       }
     } catch {
       for (const m of media) m.usedUnknown = true;
+    }
+  };
+
+  /** Refuses the deletion of a volume that a guest uses; throws when the usage cannot be established. */
+  const checkDeletable = async (t: PveTransport, base: string, storage: string, volid: string): Promise<void> => {
+    const kind = volid.slice(volid.indexOf(":") + 1).split("/", 1)[0];
+    if (kind === "iso" || kind === "vztmpl") {
+      let configs: { vmid: number; config: unknown }[];
+      try {
+        configs = await scanGuests(t);
+      } catch {
+        throw new Error("refuse : utilisation inconnue");
+      }
+      const users = configs.filter((c) => configReferences(c.config, volid)).map((c) => c.vmid);
+      if (users.length > 0) throw new Error(`refuse : volume utilise par ${users.join(", ")}`);
+    } else if (kind === "images" || kind === "rootdir") {
+      let vmid: number | undefined;
+      let guests: { vmid: number }[];
+      try {
+        const item = parseContent(
+          await t.request<unknown>("GET", `${base}/storage/${storage}/content`, { content: kind }),
+        ).find((i) => i.volid === volid);
+        vmid = item?.vmid;
+        guests = await scanGuests(t);
+      } catch {
+        throw new Error("refuse : utilisation inconnue");
+      }
+      if (vmid !== undefined && guests.some((g) => g.vmid === vmid)) {
+        throw new Error(`refuse : volume utilise par ${vmid}`);
+      }
     }
   };
 
@@ -182,7 +234,7 @@ export function registerStorageHandlers(
       const params = content === undefined ? undefined : { content: contentKind(content) };
       const t = await transport(r.hostId);
       const items = parseContent(await t.request<unknown>("GET", `${r.base}/storage/${s}/content`, params));
-      await annotateUsage(t, r.base, items);
+      await annotateUsage(t, items);
       return items;
     },
   );
@@ -193,10 +245,9 @@ export function registerStorageHandlers(
       const r = nodeRef(hostId, node);
       const s = storageName(storage);
       const v = volidOf(volid, s);
-      const res = await (await transport(r.hostId)).request<unknown>(
-        "DELETE",
-        `${r.base}/storage/${s}/content/${encodeURIComponent(v)}`,
-      );
+      const t = await transport(r.hostId);
+      await checkDeletable(t, r.base, s, v);
+      const res = await t.request<unknown>("DELETE", `${r.base}/storage/${s}/content/${encodeURIComponent(v)}`);
       return res === null || res === undefined ? null : expectUpid(res);
     },
   );

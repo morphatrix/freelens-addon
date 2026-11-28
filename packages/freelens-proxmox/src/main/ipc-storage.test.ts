@@ -63,10 +63,14 @@ describe("contentList usage", () => {
   const ISO = { volid: "local:iso/a.iso", content: "iso" };
   const reply = (cfg: unknown) => (m: string, p: string) => {
     if (p.endsWith("/content")) return [ISO, { volid: "local:backup/x", content: "backup" }];
-    if (p === "/nodes/pve/qemu") return [{ vmid: 100 }, { vmid: 101 }];
-    if (p === "/nodes/pve/lxc") return [];
+    if (p === "/cluster/resources") {
+      return [
+        { type: "qemu", node: "pve", vmid: 100 },
+        { type: "qemu", node: "pve2", vmid: 101 },
+      ];
+    }
     if (p === "/nodes/pve/qemu/100/config") return cfg;
-    if (p === "/nodes/pve/qemu/101/config") return { ide2: "local:iso/other.iso,media=cdrom", name: "b" };
+    if (p === "/nodes/pve2/qemu/101/config") return { ide2: "local:iso/other.iso,media=cdrom", name: "b" };
     return null;
   };
   it("marks an iso attached as a cdrom", async () => {
@@ -84,14 +88,56 @@ describe("contentList usage", () => {
     const h = harness({
       request: (m, p) => {
         if (p.endsWith("/content")) return [ISO];
-        if (p === "/nodes/pve/qemu") return [{ vmid: 100 }];
-        if (p === "/nodes/pve/lxc") return [];
+        if (p === "/cluster/resources") return [{ type: "qemu", node: "pve", vmid: 100 }];
         throw new Error("500");
       },
     });
     const r = (await h.call(C.contentList, "h1", "pve", "local")) as { usedUnknown?: boolean }[];
     expect(r[0]).toMatchObject({ usedUnknown: true });
     expect(r[0]).not.toHaveProperty("usedBy");
+  });
+  it("sees a guest of another node on a shared storage", async () => {
+    const h = harness({
+      request: (m, p) => {
+        if (p.endsWith("/content")) return [ISO];
+        if (p === "/cluster/resources") return [{ type: "qemu", node: "pve2", vmid: 7 }];
+        return { ide2: "local:iso/a.iso,media=cdrom" };
+      },
+    });
+    const r = (await h.call(C.contentList, "h1", "pve", "local")) as { usedBy?: number[] }[];
+    expect(r[0]?.usedBy).toEqual([7]);
+    expect(h.requests.some((q) => q.p === "/nodes/pve2/qemu/7/config")).toBe(true);
+  });
+  it.each([
+    ["a non-array list", () => ({ not: "array" })],
+    ["a guest without an integer vmid", () => [{ type: "qemu", node: "pve", vmid: "100" }]],
+    ["a guest with a bad node", () => [{ type: "qemu", node: "../x", vmid: 100 }]],
+    ["a guest of unknown type", () => [{ type: "storage", node: "pve", vmid: 100 }]],
+  ])("fails closed on %s", async (_n, list) => {
+    const h = harness({
+      request: (m, p) => (p.endsWith("/content") ? [ISO] : p === "/cluster/resources" ? list() : {}),
+    });
+    const r = (await h.call(C.contentList, "h1", "pve", "local")) as { usedUnknown?: boolean }[];
+    expect(r[0]).toMatchObject({ usedUnknown: true });
+  });
+  it("caps the config reads at 8 in flight", async () => {
+    let live = 0;
+    let peak = 0;
+    const guests = Array.from({ length: 30 }, (_x, i) => ({ type: "qemu", node: "pve", vmid: 100 + i }));
+    const h = harness({
+      request: async (m, p) => {
+        if (p.endsWith("/content")) return [ISO];
+        if (p === "/cluster/resources") return guests;
+        live++;
+        peak = Math.max(peak, live);
+        await new Promise((r) => setTimeout(r, 1));
+        live--;
+        return {};
+      },
+    });
+    const r = (await h.call(C.contentList, "h1", "pve", "local")) as { usedBy?: number[] }[];
+    expect(r[0]?.usedBy).toEqual([]);
+    expect(peak).toBeLessThanOrEqual(8);
   });
 });
 
@@ -107,11 +153,21 @@ describe("contentList", () => {
 });
 
 describe("contentDelete", () => {
+  const guestsReply =
+    (cfg: unknown = {}, extra: (p: string) => unknown = () => undefined) =>
+    (m: string, p: string) => {
+      const x = extra(p);
+      if (x !== undefined) return x;
+      if (m === "DELETE") return UPID;
+      if (p === "/cluster/resources") return [{ type: "qemu", node: "pve2", vmid: 100 }];
+      if (p.endsWith("/config")) return cfg;
+      return [];
+    };
   it("encodes the volid and returns the upid or null", async () => {
-    const h = harness();
+    const h = harness({ request: guestsReply() });
     expect(await h.call(C.contentDelete, "h1", "pve", "local", "local:iso/a.iso")).toBe(UPID);
-    expect(h.requests[0]?.p).toBe("/nodes/pve/storage/local/content/local%3Aiso%2Fa.iso");
-    const n = harness({ request: () => null });
+    expect(h.requests.at(-1)?.p).toBe("/nodes/pve/storage/local/content/local%3Aiso%2Fa.iso");
+    const n = harness({ request: (m, p) => (p === "/cluster/resources" ? [] : null) });
     expect(await n.call(C.contentDelete, "h1", "pve", "local", "local:iso/a.iso")).toBeNull();
   });
   it("refuses traversal and foreign storages", async () => {
@@ -119,6 +175,41 @@ describe("contentDelete", () => {
     await expect(h.call(C.contentDelete, "h1", "pve", "local", "local:iso/../x")).rejects.toThrow("volid invalide");
     await expect(h.call(C.contentDelete, "h1", "pve", "local", "other:iso/a.iso")).rejects.toThrow("volid invalide");
     expect(h.requests).toEqual([]);
+  });
+  it("refuses an iso used by a guest, even on another node", async () => {
+    const h = harness({ request: guestsReply({ ide2: "local:iso/a.iso,media=cdrom" }) });
+    await expect(h.call(C.contentDelete, "h1", "pve", "local", "local:iso/a.iso")).rejects.toThrow(
+      "refuse : volume utilise par 100",
+    );
+    expect(h.requests.some((q) => q.m === "DELETE")).toBe(false);
+  });
+  it("refuses when the usage is unknown", async () => {
+    const h = harness({
+      request: guestsReply({}, (p) => {
+        if (p === "/cluster/resources") throw new Error("500");
+        return undefined;
+      }),
+    });
+    await expect(h.call(C.contentDelete, "h1", "pve", "local", "local:iso/a.iso")).rejects.toThrow(
+      "refuse : utilisation inconnue",
+    );
+    expect(h.requests.some((q) => q.m === "DELETE")).toBe(false);
+  });
+  it("refuses the disk of an existing guest and accepts an orphan one", async () => {
+    const disk = { volid: "local:images/vm-101-disk-0.raw", content: "images", vmid: 101 };
+    const reply = (vmids: number[]) =>
+      guestsReply({}, (p) => {
+        if (p.endsWith("/content")) return [disk];
+        if (p === "/cluster/resources") return vmids.map((vmid) => ({ type: "qemu", node: "pve", vmid }));
+        return undefined;
+      });
+    const used = harness({ request: reply([101]) });
+    await expect(used.call(C.contentDelete, "h1", "pve", "local", "local:images/vm-101-disk-0.raw")).rejects.toThrow(
+      "refuse : volume utilise par 101",
+    );
+    expect(used.requests.some((q) => q.m === "DELETE")).toBe(false);
+    const orphan = harness({ request: reply([102]) });
+    expect(await orphan.call(C.contentDelete, "h1", "pve", "local", "local:images/vm-101-disk-0.raw")).toBe(UPID);
   });
 });
 
