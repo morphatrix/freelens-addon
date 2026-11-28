@@ -2,7 +2,7 @@
 
 Extension Freelens (API v2, Freelens 2.1.0) pour hotes Proxmox VE.
 
-## Fonctionnalites 0.5.0
+## Fonctionnalites 0.5.1
 
 - Hotes Proxmox ajoutes par jeton API.
 - Arbre et tableau : noeuds, VM, CT, stockages, avec CPU, memoire, disque et uptime (rafraichis toutes les 5 s).
@@ -34,8 +34,8 @@ Extension Freelens (API v2, Freelens 2.1.0) pour hotes Proxmox VE.
 
 ## Installation
 
-1. `pnpm install && pnpm build && pnpm pack` produit `freelens-proxmox-0.5.0.tgz`.
-2. Dans Freelens, ouvrir Extensions, installer le tgz depuis le chemin `freelens-proxmox-0.5.0.tgz`.
+1. `pnpm install && pnpm build && pnpm pack` produit `freelens-proxmox-0.5.1.tgz`.
+2. Dans Freelens, ouvrir Extensions, installer le tgz depuis le chemin `freelens-proxmox-0.5.1.tgz`.
 3. Cliquer sur Enable (tarball local, sans checksum).
 
 ## Creer le jeton
