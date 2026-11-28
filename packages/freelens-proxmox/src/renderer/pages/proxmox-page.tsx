@@ -23,6 +23,18 @@ import type { IpcLike, TypeFilter } from "../store";
 
 const { Button, Icon, Notifications, SearchInput, Spinner } = Renderer.Component;
 
+/**
+ * Opens a drawer from a button. The Freelens drawer closes on any window click
+ * outside of it unless the click is default-prevented; without that, the click
+ * that opens it would close it at once.
+ */
+function openWith(set: (open: boolean) => void) {
+  return (e?: { preventDefault(): void }) => {
+    e?.preventDefault();
+    set(true);
+  };
+}
+
 export interface ProxmoxPageProps {
   ipc: IpcLike;
 }
@@ -225,8 +237,8 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
             ))}
             <Button label="Créer une VM" disabled={!host || nodes.length === 0} onClick={() => setCreating("vm")} />
             <Button label="Créer un CT" disabled={!host || nodes.length === 0} onClick={() => setCreating("ct")} />
-            <Button label="Sauvegardes planifiées" disabled={!host} onClick={() => setJobsOpen(true)} />
-            <Button label="Administration" disabled={!host} onClick={() => setAdminOpen(true)} />
+            <Button label="Sauvegardes planifiées" disabled={!host} onClick={openWith(setJobsOpen)} />
+            <Button label="Administration" disabled={!host} onClick={openWith(setAdminOpen)} />
             <div style={{ flex: "0 1 220px", minWidth: 120 }}>
               <SearchInput value={store.filter} onChange={(v) => store.setFilter(v)} placeholder="Filtrer" />
             </div>
