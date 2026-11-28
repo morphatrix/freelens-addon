@@ -5,6 +5,7 @@ import { IPC_ADMIN } from "../../../common/ipc-admin";
 import {
   accessWarning,
   blankToUndefined,
+  fwEffectiveActive,
   moveTarget,
   needsAccessConfirm,
   optionsDiff,
@@ -18,6 +19,7 @@ import {
   loadAccessContext,
   useActiveGate,
   useFwLoad,
+  useFwWrite,
 } from "./fw-access";
 import { RuleDialog } from "./fw-rule-dialog";
 
@@ -78,18 +80,26 @@ const FIELDS: Record<FwLevel, OptionField[]> = {
   ],
 };
 
+const boolLabel = (scope: FwScope, key: string, v: unknown, effective: boolean): string => {
+  if (scope.kind === "node" && key === "enable" && v === undefined) return effective ? "Oui (défaut)" : "Non";
+  return v === true ? "Oui" : "Non";
+};
+
 const levelOf = (s: FwScope): FwLevel => (s.kind === "node" ? "node" : s.kind === "guest" ? "guest" : "cluster");
 
 interface OptionsDialogProps extends FwProps {
   scope: FwScope;
   current: FwOptions;
+  /** The firewall of this level is in effect (a node option left unset counts as on). */
+  effective: boolean;
   digest: string | undefined;
   onClose: () => void;
   onSaved: () => void;
 }
 
-function OptionsDialog({ ipc, hostId, scope, current, digest, onClose, onSaved }: OptionsDialogProps) {
+function OptionsDialog({ ipc, hostId, scope, current, effective, digest, onClose, onSaved }: OptionsDialogProps) {
   const level = levelOf(scope);
+  const write = useFwWrite();
   const [draft, setDraft] = useState<FwOptions>({ ...current });
   const [confirmed, setConfirmed] = useState(false);
   const ctx = useLoad<AccessContext | null>(
@@ -98,7 +108,7 @@ function OptionsDialog({ ipc, hostId, scope, current, digest, onClose, onSaved }
   );
   const { set, del } = optionsDiff(current, draft);
   const needs = needsAccessConfirm(level, current, set, del);
-  const active = current.enable === true || set.enable === true;
+  const active = effective || set.enable === true;
   const gate = needs || (active && (Object.keys(set).length > 0 || del.length > 0));
   const policy = level === "cluster" ? blankToUndefined(draft.policy_in) : undefined;
   const warning =
@@ -128,7 +138,7 @@ function OptionsDialog({ ipc, hostId, scope, current, digest, onClose, onSaved }
       problem={problem}
       onClose={onClose}
       onSubmit={async () => {
-        await ipc.invoke(IPC_ADMIN.fwOptionsSet, hostId, scope, set, del, digest, needs && confirmed);
+        await write(() => ipc.invoke(IPC_ADMIN.fwOptionsSet, hostId, scope, set, del, digest, needs && confirmed));
         onSaved();
       }}
     >
@@ -179,12 +189,14 @@ function OptionsView({
   p,
   scope,
   options,
+  effective,
   digest,
   reload,
 }: {
   p: FwProps;
   scope: FwScope;
   options: FwOptions;
+  effective: boolean;
   digest: string | undefined;
   reload: () => void;
 }) {
@@ -199,7 +211,9 @@ function OptionsView({
             return (
               <tr key={`fw-optrow:${f.key}`}>
                 <td style={cell}>{f.label}</td>
-                <td style={cell}>{f.kind === "bool" ? (v === true ? "Oui" : "Non") : ((v as string) ?? "-")}</td>
+                <td style={cell}>
+                  {f.kind === "bool" ? boolLabel(scope, f.key, v, effective) : ((v as string) ?? "-")}
+                </td>
               </tr>
             );
           })}
@@ -212,6 +226,7 @@ function OptionsView({
           {...p}
           scope={scope}
           current={options}
+          effective={effective}
           digest={digest}
           onClose={() => setForm(null)}
           onSaved={() => {
@@ -363,6 +378,7 @@ function AliasForm({
   const [cidr, setCidr] = useState(alias?.cidr ?? "");
   const [comment, setComment] = useState(alias?.comment ?? "");
   const gate = useActiveGate(p.ipc, p.hostId, scope, active);
+  const write = useFwWrite();
   const problem = !isFwName(name) ? "Nom invalide." : !isCidr(cidr.trim()) ? "Adresse ou CIDR invalide." : gate.problem;
   return (
     <FormShell
@@ -370,13 +386,15 @@ function AliasForm({
       problem={problem}
       onClose={onClose}
       onSubmit={async () => {
-        await p.ipc.invoke(
-          IPC_ADMIN.fwAliasSave,
-          p.hostId,
-          scope,
-          { name, cidr: cidr.trim(), ...(comment !== "" ? { comment } : {}) },
-          alias === undefined,
-          alias?.digest,
+        await write(() =>
+          p.ipc.invoke(
+            IPC_ADMIN.fwAliasSave,
+            p.hostId,
+            scope,
+            { name, cidr: cidr.trim(), ...(comment !== "" ? { comment } : {}) },
+            alias === undefined,
+            alias?.digest,
+          ),
         );
         onSaved();
       }}
@@ -447,7 +465,7 @@ function AliasesView({ p, scope, active }: { p: FwProps; scope: FwScope; active:
                 key={`fw-alias-form:${form.key}`}
                 p={p}
                 scope={scope}
-                {...(form.alias ? { alias: form.alias } : {})}
+                {...(form.alias ? { alias: aliases.find((x) => x.name === form.alias?.name) ?? form.alias } : {})}
                 onClose={() => setForm(null)}
                 onSaved={() => {
                   setForm(null);
@@ -671,24 +689,30 @@ function IpsetsView({ p, scope, active }: { p: FwProps; scope: FwScope; active: 
 export function FirewallPanel({ ipc, hostId, scope }: FwProps & { scope: FwScope }) {
   const key = JSON.stringify(scope);
   const p = { ipc, hostId };
-  const { load, reload } = useFwLoad<{ options: FwOptions; digest?: string }>(
-    () => ipc.invoke(IPC_ADMIN.fwOptions, hostId, scope),
-    [hostId, key],
-  );
+  const { load, reload } = useFwLoad<{ options: FwOptions; digest?: string; effective: boolean }>(async () => {
+    const own = (await ipc.invoke(IPC_ADMIN.fwOptions, hostId, scope)) as { options: FwOptions; digest?: string };
+    const cluster =
+      scope.kind === "node"
+        ? ((await ipc.invoke(IPC_ADMIN.fwOptions, hostId, { kind: "cluster" })) as { options: FwOptions }).options
+        : undefined;
+    const level: FwLevel = levelOf(scope);
+    return { ...own, effective: fwEffectiveActive(level, own.options, cluster) };
+  }, [hostId, key]);
   return (
     <LoadView load={load}>
       {(o) => (
         <>
-          <OptionsView p={p} scope={scope} options={o.options} digest={o.digest} reload={reload} />
-          <RulesView
-            key={`fw-rules:${key}`}
+          <OptionsView
             p={p}
             scope={scope}
-            fallbackDigest={o.digest}
-            active={o.options.enable === true}
+            options={o.options}
+            effective={o.effective}
+            digest={o.digest}
+            reload={reload}
           />
-          <AliasesView p={p} scope={scope} active={o.options.enable === true} />
-          <IpsetsView p={p} scope={scope} active={o.options.enable === true} />
+          <RulesView key={`fw-rules:${key}`} p={p} scope={scope} fallbackDigest={o.digest} active={o.effective} />
+          <AliasesView p={p} scope={scope} active={o.effective} />
+          <IpsetsView p={p} scope={scope} active={o.effective} />
         </>
       )}
     </LoadView>

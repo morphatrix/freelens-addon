@@ -210,3 +210,12 @@ export function activeGateProblem(active: boolean, confirmed: boolean): string |
 /** An empty select value means the PVE default: no value. */
 export const blankToUndefined = (v: string | boolean | undefined): string | undefined =>
   typeof v === "string" && v !== "" ? v : undefined;
+
+/**
+ * Whether the firewall of a level is in effect. A node firewall runs when the datacenter one is on
+ * and the node option is not explicitly off: PVE omits it, meaning on, when it is unset.
+ */
+export function fwEffectiveActive(level: FwLevel, own: FwOptions, cluster: FwOptions | undefined): boolean {
+  if (level === "node") return cluster?.enable === true && own.enable !== false;
+  return own.enable === true;
+}

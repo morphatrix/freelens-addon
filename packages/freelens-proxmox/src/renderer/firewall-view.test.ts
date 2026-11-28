@@ -6,6 +6,7 @@ import {
   blankToUndefined,
   draftFromForm,
   emptyRuleForm,
+  fwEffectiveActive,
   moveTarget,
   needsAccessConfirm,
   optionsDiff,
@@ -140,5 +141,22 @@ describe("active firewall confirmation", () => {
     expect(blankToUndefined("")).toBeUndefined();
     expect(blankToUndefined("DROP")).toBe("DROP");
     expect(blankToUndefined(true)).toBeUndefined();
+  });
+});
+
+describe("fwEffectiveActive", () => {
+  it("treats a node firewall as active when the node option is unset and the datacenter is on", () => {
+    expect(fwEffectiveActive("node", {}, { enable: true })).toBe(true);
+    expect(fwEffectiveActive("node", { enable: true }, { enable: true })).toBe(true);
+  });
+  it("is inactive on a node with enable off or a datacenter that is off", () => {
+    expect(fwEffectiveActive("node", { enable: false }, { enable: true })).toBe(false);
+    expect(fwEffectiveActive("node", {}, { enable: false })).toBe(false);
+    expect(fwEffectiveActive("node", {}, undefined)).toBe(false);
+  });
+  it("uses the own option at the other levels", () => {
+    expect(fwEffectiveActive("cluster", { enable: true }, undefined)).toBe(true);
+    expect(fwEffectiveActive("cluster", {}, undefined)).toBe(false);
+    expect(fwEffectiveActive("guest", { enable: true }, undefined)).toBe(true);
   });
 });

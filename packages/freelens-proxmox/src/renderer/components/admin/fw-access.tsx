@@ -1,6 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import { createContext, useContext, useMemo, useState } from "react";
 import { IPC_ADMIN } from "../../../common/ipc-admin";
+import { isStaleDigest, STALE_MESSAGE } from "../../config-edit";
 import { accessWarning, activeGateProblem, activeMessage, referencedGroups } from "../../firewall-view";
 import { notifyError, useLoad } from "./access-shared";
 
@@ -9,7 +10,7 @@ import type { ReactNode } from "react";
 import type { FwOptions, FwRule, FwScope } from "../../../common/admin/firewall";
 import type { IpcLike } from "../../store";
 
-const { Checkbox, ConfirmDialog } = Renderer.Component;
+const { Checkbox, ConfirmDialog, Notifications } = Renderer.Component;
 
 interface FwReload {
   gen: number;
@@ -26,6 +27,25 @@ export function FwProvider({ children }: { children: ReactNode }) {
   const [gen, setGen] = useState(0);
   const value = useMemo(() => ({ gen, bump: () => setGen((g) => g + 1) }), [gen]);
   return <FwCtx.Provider value={value}>{children}</FwCtx.Provider>;
+}
+
+/**
+ * Wraps a firewall write: a stale digest reloads every view of the scope and is reported as
+ * STALE_MESSAGE, so the dialog stays open with its input and gets the new digest.
+ */
+export function useFwWrite(): <T>(run: () => Promise<T>) => Promise<T> {
+  const { bump } = useContext(FwCtx);
+  return async <T,>(run: () => Promise<T>): Promise<T> => {
+    try {
+      return await run();
+    } catch (e) {
+      if (isStaleDigest(e)) {
+        bump();
+        throw new Error(STALE_MESSAGE);
+      }
+      throw e;
+    }
+  };
 }
 
 /** useLoad that follows the shared counter; reload bumps it for all views. */
@@ -119,6 +139,11 @@ export function confirmDeleteIn(
           await run();
           done();
         } catch (e) {
+          if (isStaleDigest(e)) {
+            done();
+            Notifications.error(STALE_MESSAGE);
+            return;
+          }
           notifyError(e);
         }
       },

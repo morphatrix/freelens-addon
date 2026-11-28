@@ -4,7 +4,7 @@ import { FW_ACTIONS, FW_LOG_LEVELS, FW_PROTOS } from "../../../common/admin/fire
 import { IPC_ADMIN } from "../../../common/ipc-admin";
 import { draftFromForm, emptyRuleForm, formFromRule, ruleFormProblem } from "../../firewall-view";
 import { Field, FormShell, LoadView, useLoad } from "./access-shared";
-import { useActiveGate } from "./fw-access";
+import { useActiveGate, useFwWrite } from "./fw-access";
 
 import type { FwGroup, FwMacro, FwRule, FwScope } from "../../../common/admin/firewall";
 import type { RuleForm } from "../../firewall-view";
@@ -34,6 +34,7 @@ export interface RuleDialogProps {
 export function RuleDialog({ ipc, hostId, scope, rule, digest, active, onClose, onSaved }: RuleDialogProps) {
   const [form, setForm] = useState<RuleForm>(rule ? formFromRule(rule) : emptyRuleForm());
   const gate = useActiveGate(ipc, hostId, scope, active);
+  const write = useFwWrite();
   const lists = useLoad<{ macros: FwMacro[]; groups: FwGroup[] }>(async () => {
     const [macros, groups] = await Promise.all([
       ipc.invoke(IPC_ADMIN.fwMacros, hostId),
@@ -51,7 +52,7 @@ export function RuleDialog({ ipc, hostId, scope, rule, digest, active, onClose, 
       problem={problem}
       onClose={onClose}
       onSubmit={async () => {
-        await ipc.invoke(IPC_ADMIN.fwRuleSave, hostId, scope, draftFromForm(form), rule?.pos, digest);
+        await write(() => ipc.invoke(IPC_ADMIN.fwRuleSave, hostId, scope, draftFromForm(form), rule?.pos, digest));
         onSaved();
       }}
     >
