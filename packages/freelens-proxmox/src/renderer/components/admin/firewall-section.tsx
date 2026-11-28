@@ -711,8 +711,8 @@ export function FirewallPanel({ ipc, hostId, scope }: FwProps & { scope: FwScope
             reload={reload}
           />
           <RulesView key={`fw-rules:${key}`} p={p} scope={scope} fallbackDigest={o.digest} active={o.effective} />
-          <AliasesView p={p} scope={scope} active={o.effective} />
-          <IpsetsView p={p} scope={scope} active={o.effective} />
+          {scope.kind !== "node" && <AliasesView p={p} scope={scope} active={o.effective} />}
+          {scope.kind !== "node" && <IpsetsView p={p} scope={scope} active={o.effective} />}
         </>
       )}
     </LoadView>

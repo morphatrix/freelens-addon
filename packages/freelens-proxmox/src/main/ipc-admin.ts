@@ -399,6 +399,11 @@ export function registerAdminHandlers(on: (ch: string, fn: (...a: any[]) => unkn
     if (!allowGroup) levelOf(sc);
     return sc;
   };
+  const objectScope = (v: unknown): FwScope => {
+    const sc = fwScope(v, false);
+    if (sc.kind === "node") throw new Error("alias et ipset absents au niveau noeud");
+    return sc;
+  };
   const digest = (v: unknown): string => {
     if (!isDigest(v)) throw new Error("digest invalide");
     return v;
@@ -502,14 +507,14 @@ export function registerAdminHandlers(on: (ch: string, fn: (...a: any[]) => unkn
 
   on(IPC_ADMIN.fwAliases, async (hostId: unknown, scope: unknown): Promise<FwAlias[]> => {
     knownHost(hostId);
-    return parseAliases(await req<unknown>(hostId as string, "GET", `${fwBase(fwScope(scope, false))}/aliases`));
+    return parseAliases(await req<unknown>(hostId as string, "GET", `${fwBase(objectScope(scope))}/aliases`));
   });
 
   on(
     IPC_ADMIN.fwAliasSave,
     async (hostId: unknown, scope: unknown, alias: FwAlias, isNew: unknown, dig: unknown): Promise<void> => {
       knownHost(hostId);
-      const sc = fwScope(scope, false);
+      const sc = objectScope(scope);
       if (typeof alias !== "object" || alias === null) throw new Error("alias invalide");
       const name = fwName("alias", alias.name);
       if (!isCidr(alias.cidr)) throw new Error("adresse invalide");
@@ -529,18 +534,18 @@ export function registerAdminHandlers(on: (ch: string, fn: (...a: any[]) => unkn
 
   on(IPC_ADMIN.fwAliasDelete, async (hostId: unknown, scope: unknown, name: unknown, dig: unknown): Promise<void> => {
     knownHost(hostId);
-    const sc = fwScope(scope, false);
+    const sc = objectScope(scope);
     await req(hostId as string, "DELETE", `${fwBase(sc)}/aliases/${fwName("alias", name)}`, { digest: digest(dig) });
   });
 
   on(IPC_ADMIN.fwIpsets, async (hostId: unknown, scope: unknown): Promise<FwIpset[]> => {
     knownHost(hostId);
-    return parseIpsets(await req<unknown>(hostId as string, "GET", `${fwBase(fwScope(scope, false))}/ipset`));
+    return parseIpsets(await req<unknown>(hostId as string, "GET", `${fwBase(objectScope(scope))}/ipset`));
   });
 
   on(IPC_ADMIN.fwIpsetSave, async (hostId: unknown, scope: unknown, name: unknown, comment: unknown): Promise<void> => {
     knownHost(hostId);
-    const sc = fwScope(scope, false);
+    const sc = objectScope(scope);
     await req(
       hostId as string,
       "POST",
@@ -551,13 +556,13 @@ export function registerAdminHandlers(on: (ch: string, fn: (...a: any[]) => unkn
 
   on(IPC_ADMIN.fwIpsetDelete, async (hostId: unknown, scope: unknown, name: unknown): Promise<void> => {
     knownHost(hostId);
-    const sc = fwScope(scope, false);
+    const sc = objectScope(scope);
     await req(hostId as string, "DELETE", `${fwBase(sc)}/ipset/${fwName("ipset", name)}`);
   });
 
   on(IPC_ADMIN.fwIpsetEntries, async (hostId: unknown, scope: unknown, name: unknown): Promise<FwIpsetEntry[]> => {
     knownHost(hostId);
-    const sc = fwScope(scope, false);
+    const sc = objectScope(scope);
     return parseIpsetEntries(
       await req<unknown>(hostId as string, "GET", `${fwBase(sc)}/ipset/${fwName("ipset", name)}`),
     );
@@ -567,7 +572,7 @@ export function registerAdminHandlers(on: (ch: string, fn: (...a: any[]) => unkn
     IPC_ADMIN.fwIpsetEntryAdd,
     async (hostId: unknown, scope: unknown, name: unknown, entry: FwIpsetEntry): Promise<void> => {
       knownHost(hostId);
-      const sc = fwScope(scope, false);
+      const sc = objectScope(scope);
       const n = fwName("ipset", name);
       if (typeof entry !== "object" || entry === null || !isEntryCidr(entry.cidr)) throw new Error("adresse invalide");
       const comment = optComment(entry.comment);
@@ -584,7 +589,7 @@ export function registerAdminHandlers(on: (ch: string, fn: (...a: any[]) => unkn
     IPC_ADMIN.fwIpsetEntryDelete,
     async (hostId: unknown, scope: unknown, name: unknown, cidr: unknown, dig: unknown): Promise<void> => {
       knownHost(hostId);
-      const sc = fwScope(scope, false);
+      const sc = objectScope(scope);
       const n = fwName("ipset", name);
       if (!isCidr(cidr)) throw new Error("adresse invalide");
       await req(hostId as string, "DELETE", `${fwBase(sc)}/ipset/${n}/${encodeURIComponent(cidr)}`, {

@@ -580,25 +580,44 @@ describe("firewall", () => {
 
   it("ipsets: create, entries add and delete (cidr encoded), delete", async () => {
     const h = fw();
-    await h.call(IPC_ADMIN.fwIpsetSave, "h1", node, "admins", "ops");
-    await h.call(IPC_ADMIN.fwIpsetEntryAdd, "h1", node, "admins", { cidr: "!10.0.0.0/24", nomatch: false });
-    await h.call(IPC_ADMIN.fwIpsetEntryDelete, "h1", node, "admins", "10.0.0.0/24", D);
-    await h.call(IPC_ADMIN.fwIpsetDelete, "h1", node, "admins");
+    await h.call(IPC_ADMIN.fwIpsetSave, "h1", guest, "admins", "ops");
+    await h.call(IPC_ADMIN.fwIpsetEntryAdd, "h1", guest, "admins", { cidr: "!10.0.0.0/24", nomatch: false });
+    await h.call(IPC_ADMIN.fwIpsetEntryDelete, "h1", guest, "admins", "10.0.0.0/24", D);
+    await h.call(IPC_ADMIN.fwIpsetDelete, "h1", guest, "admins");
     expect(h.writes()).toEqual([
-      { m: "POST", p: "/nodes/pve1/firewall/ipset", q: { name: "admins", comment: "ops" } },
-      { m: "POST", p: "/nodes/pve1/firewall/ipset/admins", q: { cidr: "!10.0.0.0/24", nomatch: 0 } },
-      { m: "DELETE", p: "/nodes/pve1/firewall/ipset/admins/10.0.0.0%2F24", q: { digest: D } },
-      { m: "DELETE", p: "/nodes/pve1/firewall/ipset/admins", q: undefined },
+      { m: "POST", p: "/nodes/pve1/lxc/200/firewall/ipset", q: { name: "admins", comment: "ops" } },
+      { m: "POST", p: "/nodes/pve1/lxc/200/firewall/ipset/admins", q: { cidr: "!10.0.0.0/24", nomatch: 0 } },
+      { m: "DELETE", p: "/nodes/pve1/lxc/200/firewall/ipset/admins/10.0.0.0%2F24", q: { digest: D } },
+      { m: "DELETE", p: "/nodes/pve1/lxc/200/firewall/ipset/admins", q: undefined },
     ]);
     await expect(
-      h.call(IPC_ADMIN.fwIpsetEntryAdd, "h1", node, "admins", { cidr: "a b", nomatch: false }),
+      h.call(IPC_ADMIN.fwIpsetEntryAdd, "h1", guest, "admins", { cidr: "a b", nomatch: false }),
     ).rejects.toThrow("adresse invalide");
-    await expect(h.call(IPC_ADMIN.fwIpsetEntryDelete, "h1", node, "admins", "10.0.0.0/24", "")).rejects.toThrow(
+    await expect(h.call(IPC_ADMIN.fwIpsetEntryDelete, "h1", guest, "admins", "10.0.0.0/24", "")).rejects.toThrow(
       "digest invalide",
     );
     await expect(h.call(IPC_ADMIN.fwIpsetSave, "h1", { kind: "group", group: "web" }, "x1", undefined)).rejects.toThrow(
       "niveau invalide",
     );
+  });
+
+  it("aliases and ipsets are refused at node level, where PVE has none", async () => {
+    const h = fw();
+    const calls: [string, unknown[]][] = [
+      [IPC_ADMIN.fwAliases, []],
+      [IPC_ADMIN.fwAliasSave, [{ name: "lan", cidr: "10.0.0.0/24" }, true, undefined]],
+      [IPC_ADMIN.fwAliasDelete, ["lan", D]],
+      [IPC_ADMIN.fwIpsets, []],
+      [IPC_ADMIN.fwIpsetSave, ["admins", undefined]],
+      [IPC_ADMIN.fwIpsetDelete, ["admins"]],
+      [IPC_ADMIN.fwIpsetEntries, ["admins"]],
+      [IPC_ADMIN.fwIpsetEntryAdd, ["admins", { cidr: "10.0.0.1", nomatch: false }]],
+      [IPC_ADMIN.fwIpsetEntryDelete, ["admins", "10.0.0.1", D]],
+    ];
+    for (const [ch, args] of calls) {
+      await expect(h.call(ch, "h1", node, ...args)).rejects.toThrow("absents au niveau noeud");
+    }
+    expect(h.writes()).toEqual([]);
   });
 
   it("security groups: cluster only, rules through the group scope", async () => {
