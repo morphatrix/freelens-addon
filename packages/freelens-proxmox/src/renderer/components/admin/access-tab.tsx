@@ -5,10 +5,12 @@ import { IPC_ADMIN } from "../../../common/ipc-admin";
 import {
   aclEntryIsSelf,
   aclRows,
+  aclSelfWarning,
   dateFromExpire,
   expireFromDate,
   expireToSend,
   groupHasSelf,
+  groupsToSend,
   isSelfPrincipal,
   roleUsedBySelf,
   SELF_REASON,
@@ -54,11 +56,13 @@ function UserForm({ p, user, onClose, onSaved }: { p: P; user?: PveUser; onClose
   const [enable, setEnable] = useState(user?.enable ?? true);
   const [email, setEmail] = useState(user?.email ?? "");
   const [comment, setComment] = useState(user?.comment ?? "");
-  const [groups, setGroups] = useState((user?.groups ?? []).join(","));
+  const initialGroups = (user?.groups ?? []).join(",");
+  const [groups, setGroups] = useState(initialGroups);
   const initialExpire = dateFromExpire(user?.expire);
   const [expire, setExpire] = useState(initialExpire);
   const exp = expireFromDate(expire);
   const sent = expireToSend(initialExpire, expire, user === undefined);
+  const sentGroups = groupsToSend(initialGroups, groups, user === undefined);
   const self = user !== undefined && isSelfPrincipal(p.hostTokenId, user.userid);
   const problem = !isUserId(userid)
     ? "Identifiant invalide (nom@realm)."
@@ -83,7 +87,7 @@ function UserForm({ p, user, onClose, onSaved }: { p: P; user?: PveUser; onClose
             ...(sent !== undefined ? { expire: sent } : {}),
             email,
             comment,
-            groups: splitList(groups),
+            ...(sentGroups !== undefined ? { groups: sentGroups } : {}),
           },
           user === undefined,
         );
@@ -547,18 +551,39 @@ function AclForm({ p, onClose, onSaved }: { p: P; onClose: () => void; onSaved: 
   const [who, setWho] = useState("");
   const [role, setRole] = useState("");
   const [propagate, setPropagate] = useState(true);
+  const groupsLoad = useLoad<PveGroup[]>(() => p.ipc.invoke(IPC_ADMIN.accessGroups, p.hostId), [p.hostId]);
+  const selfWarning = aclSelfWarning(
+    p.hostTokenId,
+    kind,
+    who,
+    groupsLoad.load.status === "ok" ? groupsLoad.load.data : [],
+  );
   const problem = !isAclPath(path)
     ? "Chemin invalide."
     : who.trim() === ""
       ? "Bénéficiaire requis."
       : role === ""
         ? "Rôle requis."
-        : null;
+        : kind === "group" && groupsLoad.load.status === "loading"
+          ? "Vérification du groupe en cours."
+          : null;
   return (
     <FormShell
       title="Nouvelle permission"
       problem={problem}
       onClose={onClose}
+      {...(selfWarning !== null
+        ? {
+            confirm: (run: () => void, cancel: () => void) =>
+              Renderer.Component.ConfirmDialog.open({
+                message: selfWarning,
+                labelOk: "Ajouter la permission",
+                labelCancel: "Annuler",
+                ok: run,
+                cancel,
+              }),
+          }
+        : {})}
       onSubmit={async () => {
         await p.ipc.invoke(IPC_ADMIN.accessAclSet, p.hostId, {
           path,

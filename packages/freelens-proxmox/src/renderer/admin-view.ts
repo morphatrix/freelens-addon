@@ -74,3 +74,29 @@ export function expireToSend(initial: string, current: string, isNew: boolean): 
   if (current === initial) return undefined;
   return expireFromDate(current) ?? (isNew ? undefined : 0);
 }
+
+/**
+ * Warning when an ACL entry targets the connection: an entry on a more specific path replaces the
+ * rights inherited for that principal. Null for any other principal.
+ */
+export function aclSelfWarning(
+  hostTokenId: string,
+  kind: AclEntry["type"],
+  who: string,
+  groups: PveGroup[],
+): string | null {
+  const e: AclEntry = { path: "", type: kind, ugid: who.trim(), roleid: "", propagate: true };
+  return aclEntryIsSelf(hostTokenId, e, groups)
+    ? "Cette permission s’applique à la connexion : sur ce chemin, elle remplace les droits hérités de la connexion et peut les réduire."
+    : null;
+}
+
+/** Groups to send on a user save: only when the field changed, and on a create only when not empty. */
+export function groupsToSend(initial: string, current: string, isNew: boolean): string[] | undefined {
+  const list = current
+    .split(",")
+    .map((x) => x.trim())
+    .filter((x) => x !== "");
+  if (isNew) return list.length > 0 ? list : undefined;
+  return current === initial ? undefined : list;
+}

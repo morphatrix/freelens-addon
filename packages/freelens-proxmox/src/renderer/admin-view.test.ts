@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   aclEntryIsSelf,
   aclRows,
+  aclSelfWarning,
   dateFromExpire,
   expireFromDate,
   expireToSend,
   groupHasSelf,
+  groupsToSend,
   isSelfPrincipal,
   roleUsedBySelf,
 } from "./admin-view";
@@ -84,5 +86,33 @@ describe("expireToSend", () => {
     expect(expireToSend("", "2027-01-31", false)).toBe(expireFromDate("2027-01-31"));
     expect(expireToSend("2027-01-31", "", false)).toBe(0);
     expect(expireToSend("2027-01-31", "", true)).toBeUndefined();
+  });
+});
+
+describe("aclSelfWarning", () => {
+  it("warns for the user, the token and a group of the connection", () => {
+    expect(aclSelfWarning(H, "user", "freelens@pve", groups)).toMatch(/remplace/);
+    expect(aclSelfWarning(H, "token", H, groups)).toMatch(/remplace/);
+    expect(aclSelfWarning(H, "group", "adm", groups)).toMatch(/remplace/);
+  });
+  it("is silent for another principal", () => {
+    expect(aclSelfWarning(H, "user", "x@pve", groups)).toBeNull();
+    expect(aclSelfWarning(H, "group", "other", groups)).toBeNull();
+  });
+});
+
+describe("groupsToSend", () => {
+  it("sends nothing on a create without groups", () => {
+    expect(groupsToSend("", "", true)).toBeUndefined();
+  });
+  it("sends the list on a create with groups", () => {
+    expect(groupsToSend("", "a, b", true)).toEqual(["a", "b"]);
+  });
+  it("sends nothing on an edit that did not touch the field", () => {
+    expect(groupsToSend("a,b", "a,b", false)).toBeUndefined();
+  });
+  it("sends the list, possibly empty, on an edit that changed it", () => {
+    expect(groupsToSend("a,b", "a", false)).toEqual(["a"]);
+    expect(groupsToSend("a", "", false)).toEqual([]);
   });
 });
