@@ -172,10 +172,9 @@ export function registerStorageHandlers(
     const worker = async () => {
       for (let i = next++; i < guests.length; i = next++) {
         const g = guests[i] as (typeof guests)[number];
-        out[i] = {
-          vmid: g.vmid,
-          config: await t.request<unknown>("GET", `/nodes/${g.node}/${g.type}/${g.vmid}/config`),
-        };
+        const config = await t.request<unknown>("GET", `/nodes/${g.node}/${g.type}/${g.vmid}/config`);
+        if (!isObject(config) || Array.isArray(config)) throw new Error("reponse inattendue de Proxmox");
+        out[i] = { vmid: g.vmid, config };
       }
     };
     await Promise.all(Array.from({ length: Math.min(SCAN_CONCURRENCY, guests.length) }, worker));
@@ -196,10 +195,31 @@ export function registerStorageHandlers(
     }
   };
 
-  /** Refuses the deletion of a volume that a guest uses; throws when the usage cannot be established. */
+  /**
+   * Refuses the deletion of a volume that a guest uses. Content kind and vmid come from the storage listing,
+   * never from the volid. Throws when the usage cannot be established.
+   */
   const checkDeletable = async (t: PveTransport, base: string, storage: string, volid: string): Promise<void> => {
-    const kind = volid.slice(volid.indexOf(":") + 1).split("/", 1)[0];
-    if (kind === "iso" || kind === "vztmpl") {
+    let item: StorageItem | undefined;
+    try {
+      item = parseContent(await t.request<unknown>("GET", `${base}/storage/${storage}/content`)).find(
+        (i) => i.volid === volid,
+      );
+    } catch {
+      throw new Error("refuse : utilisation inconnue");
+    }
+    if (item === undefined) throw new Error("refuse : volume introuvable");
+    if (item.content === "images" || item.content === "rootdir") {
+      let guests: { vmid: number }[];
+      try {
+        guests = await scanGuests(t);
+      } catch {
+        throw new Error("refuse : utilisation inconnue");
+      }
+      if (item.vmid !== undefined && guests.some((g) => g.vmid === item.vmid)) {
+        throw new Error(`refuse : disque de l invite ${item.vmid}`);
+      }
+    } else if (item.content === "iso" || item.content === "vztmpl") {
       let configs: { vmid: number; config: unknown }[];
       try {
         configs = await scanGuests(t);
@@ -208,21 +228,6 @@ export function registerStorageHandlers(
       }
       const users = configs.filter((c) => configReferences(c.config, volid)).map((c) => c.vmid);
       if (users.length > 0) throw new Error(`refuse : volume utilise par ${users.join(", ")}`);
-    } else if (kind === "images" || kind === "rootdir") {
-      let vmid: number | undefined;
-      let guests: { vmid: number }[];
-      try {
-        const item = parseContent(
-          await t.request<unknown>("GET", `${base}/storage/${storage}/content`, { content: kind }),
-        ).find((i) => i.volid === volid);
-        vmid = item?.vmid;
-        guests = await scanGuests(t);
-      } catch {
-        throw new Error("refuse : utilisation inconnue");
-      }
-      if (vmid !== undefined && guests.some((g) => g.vmid === vmid)) {
-        throw new Error(`refuse : volume utilise par ${vmid}`);
-      }
     }
   };
 
