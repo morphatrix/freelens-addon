@@ -1,6 +1,6 @@
 import { Renderer } from "@freelensapp/extensions";
 import { useCallback, useEffect, useState } from "react";
-import { errorMessage } from "../../format";
+import { uiError } from "../../format";
 
 import type { ReactNode } from "react";
 
@@ -10,7 +10,7 @@ export const cell = { padding: "4px 8px", textAlign: "left", verticalAlign: "top
 export const errorStyle = { color: "var(--colorError)" } as const;
 
 export const notifyError = (e: unknown): void => {
-  Notifications.error(errorMessage(e));
+  Notifications.error(uiError(e));
 };
 
 export type Load<T> = { status: "loading" } | { status: "error"; message: string } | { status: "ok"; data: T };
@@ -25,7 +25,7 @@ export function useLoad<T>(fetch: () => Promise<T>, deps: unknown[]): { load: Lo
     setLoad((c) => (c.status === "ok" ? c : { status: "loading" }));
     fetch().then(
       (data) => current && setLoad({ status: "ok", data }),
-      (e: unknown) => current && setLoad({ status: "error", message: errorMessage(e) }),
+      (e: unknown) => current && setLoad({ status: "error", message: uiError(e) }),
     );
     return () => {
       current = false;
@@ -70,7 +70,7 @@ export function FormShell({ title, problem = null, onSubmit, onClose, confirm, c
     try {
       await onSubmit();
     } catch (e) {
-      setError(errorMessage(e));
+      setError(uiError(e));
       setRunning(false);
     }
   };

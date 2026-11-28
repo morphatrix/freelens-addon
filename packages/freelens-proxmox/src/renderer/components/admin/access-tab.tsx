@@ -37,6 +37,7 @@ function confirmThen(message: string, run: () => Promise<void>, done: () => void
   Renderer.Component.ConfirmDialog.open({
     message,
     labelOk: "Supprimer",
+    labelCancel: "Annuler",
     ok: async () => {
       try {
         await run();

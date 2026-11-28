@@ -2,7 +2,7 @@ import { Renderer } from "@freelensapp/extensions";
 import { useState } from "react";
 import { type AptUpdate, type NodeService, SERVICE_ACTIONS } from "../../../common/admin/node-admin";
 import { IPC_ADMIN } from "../../../common/ipc-admin";
-import { errorMessage, formatBytes, formatPercent, formatUptime } from "../../format";
+import { formatBytes, formatPercent, formatUptime, uiError } from "../../format";
 import { certExpiry, expiryLabel, isCriticalService, updatesSummary } from "../../node-view";
 import { cell, errorStyle, Field, FormShell, LoadView, notifyError, useLoad } from "./access-shared";
 import { JournalView } from "./journal-view";
@@ -100,6 +100,7 @@ function Services({ p, node }: { p: AdminTabProps; node: string }) {
         </div>
       ),
       labelOk: ACTION_LABELS[action] ?? action,
+      labelCancel: "Annuler",
       ok: async () => {
         try {
           const upid = (await p.ipc.invoke(IPC_ADMIN.nodeServiceAction, p.hostId, node, s.name, action)) as string;
@@ -149,6 +150,7 @@ function Updates({ p, node }: { p: AdminTabProps; node: string }) {
     ConfirmDialog.open({
       message: `Actualiser la liste des paquets sur ${node} (apt update, tâche longue) ?`,
       labelOk: "Actualiser",
+      labelCancel: "Annuler",
       ok: async () => {
         try {
           const upid = (await p.ipc.invoke(IPC_ADMIN.aptRefresh, p.hostId, node)) as string;
@@ -164,7 +166,7 @@ function Updates({ p, node }: { p: AdminTabProps; node: string }) {
       const body = (await p.ipc.invoke(IPC_ADMIN.aptChangelog, p.hostId, node, u.name, u.version)) as string;
       setChangelog({ name: u.name, body });
     } catch (e) {
-      setChangelog({ name: u.name, error: errorMessage(e) });
+      setChangelog({ name: u.name, error: uiError(e) });
     }
   };
   return (
@@ -292,6 +294,7 @@ function CertForm({
         ConfirmDialog.open({
           message: `Téléverser le certificat sur ${node} ? ${PROXY_WARNING} L’empreinte épinglée de l’hôte ne correspondra plus.`,
           labelOk: "Téléverser",
+          labelCancel: "Annuler",
           ok: run,
           cancel,
         })
@@ -336,6 +339,7 @@ function Certs({ p, node }: { p: AdminTabProps; node: string }) {
     ConfirmDialog.open({
       message: `Supprimer le certificat personnalisé de ${node} ? ${PROXY_WARNING}`,
       labelOk: "Supprimer",
+      labelCancel: "Annuler",
       ok: async () => {
         try {
           await p.ipc.invoke(IPC_ADMIN.certDeleteCustom, p.hostId, node);

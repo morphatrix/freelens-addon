@@ -113,6 +113,7 @@ export function confirmDeleteIn(
     ConfirmDialog.open({
       message: activeMessage(message, active, warning),
       labelOk,
+      labelCancel: "Annuler",
       ok: async () => {
         try {
           await run();
