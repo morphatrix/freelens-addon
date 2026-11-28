@@ -36,3 +36,14 @@ export function expiryLabel(daysLeft: number, notAfter: number, nowSec: number):
   if (notAfter < nowSec) return daysLeft === 0 ? "expiré" : `expiré depuis ${Math.abs(daysLeft)} j`;
   return daysLeft === 0 ? "< 1 j" : `${daysLeft} j`;
 }
+
+const CURSOR = /^s=[0-9a-f]+;i=[0-9a-f]+;b=[0-9a-f]+;m=[0-9a-f]+;t=[0-9a-f]+;x=[0-9a-f]+$/;
+
+/** PVE puts the start and end cursors of the journal as the first and last lines: they are not log lines. */
+export function stripJournalCursors(lines: string[]): string[] {
+  let from = 0;
+  let to = lines.length;
+  if (to > 0 && CURSOR.test(lines[0] ?? "")) from = 1;
+  if (to > from && CURSOR.test(lines[to - 1] ?? "")) to -= 1;
+  return lines.slice(from, to);
+}

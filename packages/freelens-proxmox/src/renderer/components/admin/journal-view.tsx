@@ -1,7 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import { useState } from "react";
 import { IPC_ADMIN } from "../../../common/ipc-admin";
-import { filterLines } from "../../node-view";
+import { filterLines, stripJournalCursors } from "../../node-view";
 import { LoadView, useLoad } from "./access-shared";
 
 import type { AdminTabProps } from "./admin-page";
@@ -30,11 +30,12 @@ export function JournalView({ p, node }: { p: AdminTabProps; node: string }) {
       </div>
       <LoadView load={load}>
         {(lines) => {
-          const shown = filterLines(lines, filter);
+          const logLines = stripJournalCursors(lines);
+          const shown = filterLines(logLines, filter);
           return (
             <>
               <div style={{ color: "var(--textColorSecondary)", marginBottom: 4 }}>
-                {shown.length} / {lines.length} lignes chargées
+                {shown.length} / {logLines.length} lignes chargées
               </div>
               <pre
                 style={{

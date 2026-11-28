@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { certExpiry, expiryLabel, filterLines, isCriticalService, updatesSummary } from "./node-view";
+import {
+  certExpiry,
+  expiryLabel,
+  filterLines,
+  isCriticalService,
+  stripJournalCursors,
+  updatesSummary,
+} from "./node-view";
 
 describe("certExpiry", () => {
   it("returns 30 days for a certificate expiring in 30 days", () => {
@@ -46,5 +53,16 @@ describe("expiryLabel", () => {
     expect(expiryLabel(0, now - 3600, now)).toBe("expiré");
     expect(expiryLabel(0, now + 3600, now)).toBe("< 1 j");
     expect(expiryLabel(30, now + 30 * 86400, now)).toBe("30 j");
+  });
+});
+
+describe("stripJournalCursors", () => {
+  const cur = "s=0123abcd;i=4f2;b=9c8e;m=1a2b3c;t=60a1b2;x=ff00";
+  it("drops the cursor lines at the start and at the end", () => {
+    expect(stripJournalCursors([cur, "line one", "line two", cur])).toEqual(["line one", "line two"]);
+  });
+  it("keeps ordinary lines, even when they resemble a cursor in the middle", () => {
+    expect(stripJournalCursors(["a", cur, "b"])).toEqual(["a", cur, "b"]);
+    expect(stripJournalCursors([])).toEqual([]);
   });
 });
