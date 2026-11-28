@@ -2,7 +2,7 @@ import { Renderer } from "@freelensapp/extensions";
 import { useEffect, useState } from "react";
 import { IPC } from "../../common/types";
 import { isBackupVolid } from "../../common/validate";
-import { errorMessage, formatBytes } from "../format";
+import { formatBytes, uiError } from "../format";
 import { BACKUP_TASK_TYPES, relatedTaskKey } from "../related-tasks";
 import { confirmBackupDelete } from "./confirm";
 import { RestoreButton } from "./restore-dialog";
@@ -51,7 +51,7 @@ async function fetchBackups(
   const list: BackupEntry[] = [];
   settled.forEach((res, i) => {
     if (res.status === "fulfilled") list.push(...res.value);
-    else failed.push(`${storages[i]?.storage ?? "?"} (${errorMessage(res.reason)})`);
+    else failed.push(`${storages[i]?.storage ?? "?"} (${uiError(res.reason)})`);
   });
   return {
     list: list
@@ -79,7 +79,7 @@ export function BackupsSection({ ipc, hostId, resource: r, resources, tasks, onT
     setLoad((cur) => (cur.status === "ok" ? cur : { status: "loading" }));
     fetchBackups(ipc, hostId, node, type, vmid, storage)
       .then((res) => current && setLoad({ status: "ok", ...res }))
-      .catch((e: unknown) => current && setLoad({ status: "error", message: errorMessage(e) }));
+      .catch((e: unknown) => current && setLoad({ status: "error", message: uiError(e) }));
     return () => {
       current = false;
     };
@@ -97,7 +97,7 @@ export function BackupsSection({ ipc, hostId, resource: r, resources, tasks, onT
           if (upid === null) setReload((n) => n + 1);
           else onTask(upid, node);
         } catch (e) {
-          setOpError(errorMessage(e));
+          setOpError(uiError(e));
         } finally {
           setBusy(null);
         }

@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { netInfos, parseConfig } from "../common/config";
 import { checkConfigChange } from "../common/config-keys";
 import {
+  agentEnabledValue,
+  agentIsOn,
+  alreadyNotified,
   cpuChange,
   cpuModelList,
   displayRow,
@@ -10,6 +14,7 @@ import {
   nextFreeKey,
   pendingLabel,
   runningConfig,
+  STALE_MESSAGE,
 } from "./config-edit";
 
 import type { GuestConfig, NetInfo } from "../common/types";
@@ -257,5 +262,105 @@ describe("changes sent by the dialogs pass checkConfigChange", () => {
     ])
       ok("qemu", { set: {}, del: [k] });
     ok("lxc", { set: { hostname: "ct1" }, del: [] });
+  });
+});
+
+describe("round trip of real PVE lines", () => {
+  const roundTripNet = (type: "qemu" | "lxc", line: string) => {
+    const c = parseConfig({ digest: "a".repeat(40), net0: line }, undefined);
+    const info = netInfos(c, type)[0] as NetInfo;
+    const out = netChange(
+      type,
+      info,
+      type === "lxc"
+        ? {
+            name: info.options.name ?? "eth0",
+            bridge: info.bridge ?? "",
+            firewall: info.firewall,
+            ...(info.tag === undefined ? {} : { tag: info.tag }),
+          }
+        : { bridge: info.bridge ?? "", firewall: info.firewall, ...(info.tag === undefined ? {} : { tag: info.tag }) },
+    );
+    return { out, problem: checkConfigChange(type, { net0: out }, []) };
+  };
+
+  it.each([
+    ["lxc", "name=eth0,bridge=vmbr0,hwaddr=BC:24:11:AA:BB:CC,ip=dhcp,type=veth"],
+    ["lxc", "name=eth0,bridge=vmbr0,firewall=1,gw=10.0.0.1,hwaddr=BC:24:11:AA:BB:CC,ip=10.0.0.5/24,tag=20,type=veth"],
+    ["lxc", "name=eth0,bridge=vmbr0,hwaddr=BC:24:11:AA:BB:CC,ip=dhcp,ip6=auto,link_down=1,rate=10,type=veth"],
+    ["qemu", "virtio=BC:24:11:90:52:1C,bridge=vmbr0,queues=4,trunks=10;20"],
+    ["qemu", "virtio=BC:24:11:90:52:1C,bridge=vmbr0,firewall=1,link_down=1,mtu=1500,rate=5,tag=30"],
+    ["qemu", "e1000=BC:24:11:90:52:1C,bridge=vmbr0"],
+  ] as const)("net %s %s is accepted unchanged", (type, line) => {
+    const { out, problem } = roundTripNet(type, line);
+    expect(problem).toBeNull();
+    expect(out.split(",").sort()).toEqual(line.split(",").sort());
+  });
+
+  it.each([
+    ["lxc", "name=eth0,bridge=vmbr0,type=bridge"],
+    ["qemu", "virtio=BC:24:11:90:52:1C,bridge=vmbr0,queues=65"],
+    ["qemu", "virtio=BC:24:11:90:52:1C,bridge=vmbr0,queues=0"],
+    ["qemu", "virtio=BC:24:11:90:52:1C,bridge=vmbr0,trunks=10;4095"],
+    ["qemu", "virtio=BC:24:11:90:52:1C,bridge=vmbr0,trunks=10;x"],
+  ] as const)("net %s %s is still refused", (type, line) => {
+    expect(roundTripNet(type, line).problem).not.toBeNull();
+  });
+
+  it.each([
+    ["qemu", "scsi0", "local-lvm:vm-101-disk-0,discard=on,iothread=1,size=32G,ssd=1"],
+    ["qemu", "scsi1", "local:101/vm-101-disk-1.qcow2,cache=writeback,format=qcow2,size=8G"],
+    ["qemu", "virtio0", "local-lvm:vm-101-disk-2,backup=0,replicate=0,aio=native,size=4G"],
+    ["qemu", "ide2", "local:iso/debian-12.iso,media=cdrom,size=632M"],
+    ["qemu", "ide0", "local-lvm:vm-101-cloudinit,media=cdrom,size=4M"],
+    ["lxc", "mp0", "local-lvm:vm-100-disk-1,mp=/mnt/data,backup=1,size=8G"],
+    [
+      "lxc",
+      "mp1",
+      "local-lvm:vm-100-disk-2,acl=1,mp=/srv,mountoptions=noatime;nodev,quota=1,replicate=0,ro=1,shared=1,size=2G",
+    ],
+    ["qemu", "agent", "1"],
+    ["qemu", "agent", "enabled=1,fstrim_cloned_disks=1,type=virtio"],
+    ["qemu", "agent", "enabled=1,freeze-fs-on-backup=0"],
+    ["qemu", "startup", "order=1,up=30,down=60"],
+    ["lxc", "startup", "order=2"],
+    ["lxc", "features", "keyctl=1,nesting=1"],
+  ] as const)("%s %s %s is accepted unchanged", (type, key, line) => {
+    expect(checkConfigChange(type, { [key]: line }, [])).toBeNull();
+  });
+});
+
+describe("agent toggle", () => {
+  it.each([
+    [undefined, false],
+    ["0", false],
+    ["1", true],
+    ["enabled=1", true],
+    ["enabled=1,fstrim_cloned_disks=1", true],
+    ["enabled=0,fstrim_cloned_disks=1", false],
+    ["fstrim_cloned_disks=1", false],
+  ] as const)("agentIsOn(%s) is %s", (v, on) => {
+    expect(agentIsOn(v)).toBe(on);
+  });
+
+  it.each([
+    [undefined, "1"],
+    ["0", "1"],
+    ["1", "1"],
+    ["enabled=0", "1"],
+    ["enabled=0,fstrim_cloned_disks=1,type=virtio", "enabled=1,fstrim_cloned_disks=1,type=virtio"],
+    ["fstrim_cloned_disks=1,type=isa", "enabled=1,fstrim_cloned_disks=1,type=isa"],
+    ["0,type=isa", "enabled=1,type=isa"],
+  ] as const)("agentEnabledValue(%s) is %s", (v, out) => {
+    expect(agentEnabledValue(v)).toBe(out);
+    expect(checkConfigChange("qemu", { agent: agentEnabledValue(v) }, [])).toBeNull();
+  });
+});
+
+describe("alreadyNotified", () => {
+  it("is true only for the stale-digest error applyChange throws", () => {
+    expect(alreadyNotified(new Error(STALE_MESSAGE))).toBe(true);
+    expect(alreadyNotified(new Error("valeur invalide pour cores"))).toBe(false);
+    expect(alreadyNotified(STALE_MESSAGE)).toBe(false);
   });
 });

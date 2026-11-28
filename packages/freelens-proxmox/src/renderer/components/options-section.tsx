@@ -1,6 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import { useState } from "react";
 import { effective } from "../../common/config";
+import { agentIsOn } from "../config-edit";
 import { type EditCtx, FieldDialog, type FieldSpec, guestType } from "./config-dialogs";
 import { Pending, Row } from "./hardware-section";
 
@@ -32,8 +33,6 @@ const OPTIONS = (type: "qemu" | "lxc"): Option[] => [
   { key: "startup", label: "Ordre de démarrage", kind: "text", optional: true, hint: "Ex. order=1,up=30,down=60" },
 ];
 
-const isOn = (v: string | undefined) => v !== undefined && /^(1|enabled=1)/.test(v);
-
 export function OptionsSection({ ctx, readOnly }: OptionsSectionProps) {
   const type = guestType(ctx.resource);
   const [spec, setSpec] = useState<FieldSpec | null>(null);
@@ -52,7 +51,7 @@ export function OptionsSection({ ctx, readOnly }: OptionsSectionProps) {
               actions={readOnly ? undefined : <Button label="Modifier" onClick={() => setSpec(o)} />}
             >
               <span style={{ whiteSpace: "pre-wrap" }}>
-                {o.kind === "bool" ? (isOn(v) ? "Oui" : "Non") : v === undefined || v === "" ? "-" : v}
+                {o.kind === "bool" ? (agentIsOn(v) ? "Oui" : "Non") : v === undefined || v === "" ? "-" : v}
               </span>
               <Pending entry={entry} />
             </Row>

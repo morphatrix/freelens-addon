@@ -1,7 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import { useState } from "react";
 import { DEFAULT_PVE_PORT, IPC } from "../../common/types";
-import { errorMessage } from "../format";
+import { uiError } from "../format";
 
 import type { ReactNode } from "react";
 
@@ -84,7 +84,7 @@ export function HostForm({ ipc, host, onClose, onSaved }: HostFormProps) {
       setTested({ sig: signature(fields), result });
     } catch (e) {
       setTested(null);
-      setError(errorMessage(e));
+      setError(uiError(e));
     } finally {
       setTesting(false);
     }
@@ -105,7 +105,7 @@ export function HostForm({ ipc, host, onClose, onSaved }: HostFormProps) {
       const saved: HostConfig = await ipc.invoke(IPC.hostsSave, toDraft(f, host));
       onSaved(saved);
     } catch (e) {
-      setError(errorMessage(e));
+      setError(uiError(e));
       setSaving(false);
     }
   };

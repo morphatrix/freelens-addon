@@ -8,6 +8,7 @@ import {
   formatUptime,
   splitUtf8,
   stateLabel,
+  uiError,
 } from "./format";
 
 describe("format", () => {
@@ -137,5 +138,42 @@ describe("splitUtf8", () => {
     expect(parts.length).toBeGreaterThan(1);
     expect(parts.join("")).toBe(text);
     for (const p of parts) expect(bytes(p)).toBeLessThanOrEqual(64 * 1024);
+  });
+});
+
+describe("uiError", () => {
+  it.each([
+    ["valeur invalide pour net0", "Valeur invalide pour net0."],
+    ["cle de configuration non autorisee: x", "Clé de configuration non autorisée : x."],
+    ["suppression non autorisee: unused0", "Suppression non autorisée : unused0."],
+    ["cle a la fois modifiee et supprimee: cores", "Clé à la fois modifiée et supprimée : cores."],
+    ["suppression en double: cores", "Suppression en double : cores."],
+    ["aucune modification", "Aucune modification."],
+    ["modification invalide", "Modification invalide."],
+    ["type invalide", "Type invalide."],
+    ["mot de passe invalide", "Mot de passe invalide."],
+    ["cles ssh invalides", "Clés SSH invalides."],
+    ["nom d hote invalide", "Nom d’hôte invalide."],
+    ["modele de conteneur invalide", "Modèle de conteneur invalide."],
+    ["nombre de coeurs invalide", "Nombre de cœurs invalide."],
+    ["memoire invalide", "Mémoire invalide."],
+    ["pont invalide", "Pont invalide."],
+    ["adresse ip invalide", "Adresse IP invalide."],
+    ["passerelle invalide", "Passerelle invalide."],
+    ["vmid invalide", "VMID invalide."],
+    ["brouillon invalide", "Brouillon invalide."],
+  ])("maps %s", (raw, fr) => {
+    expect(uiError(new Error(raw))).toBe(fr);
+  });
+
+  it("strips the electron prefix before mapping", () => {
+    expect(uiError(new Error("Error invoking remote method 'x': Error: valeur invalide pour cores"))).toBe(
+      "Valeur invalide pour cores.",
+    );
+  });
+
+  it("keeps an unknown message as is", () => {
+    expect(uiError(new Error("HTTP 500"))).toBe("HTTP 500");
+    expect(uiError("boom")).toBe("boom");
   });
 });

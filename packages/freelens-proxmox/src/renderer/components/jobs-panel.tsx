@@ -2,7 +2,7 @@ import { Renderer } from "@freelensapp/extensions";
 import { useEffect, useState } from "react";
 import { IPC } from "../../common/types";
 import { RETENTION_KEYS } from "../../common/validate";
-import { errorMessage } from "../format";
+import { uiError } from "../format";
 import { MODES } from "./backup-now-dialog";
 import { confirmJobDelete } from "./confirm";
 import { JobForm, RETENTION_LABELS } from "./job-form";
@@ -69,7 +69,7 @@ function JobsContent({ ipc, hostId, resources }: { ipc: IpcLike; hostId: string;
     ipc
       .invoke(IPC.jobsList, hostId)
       .then((list: BackupJob[]) => current && setLoad({ status: "ok", list }))
-      .catch((e: unknown) => current && setLoad({ status: "error", message: errorMessage(e) }));
+      .catch((e: unknown) => current && setLoad({ status: "error", message: uiError(e) }));
     return () => {
       current = false;
     };
@@ -87,7 +87,7 @@ function JobsContent({ ipc, hostId, resources }: { ipc: IpcLike; hostId: string;
           await ipc.invoke(IPC.jobDelete, hostId, j.id);
           setReload((n) => n + 1);
         } catch (e) {
-          setOpError(errorMessage(e));
+          setOpError(uiError(e));
         } finally {
           setBusy(null);
         }

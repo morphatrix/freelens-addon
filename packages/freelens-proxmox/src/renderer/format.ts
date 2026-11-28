@@ -99,6 +99,110 @@ export function errorMessage(e: unknown): string {
   return text.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, "");
 }
 
+/** Main's messages carry no accent; the UI shows them in French with accents. */
+const UI_ERRORS: Record<string, string> = {
+  "action invalide": "Action invalide.",
+  "adresse ip invalide": "Adresse IP invalide.",
+  "adresse requise": "Adresse requise.",
+  "aucun invite selectionne": "Aucun invité sélectionné.",
+  "aucune modification": "Aucune modification.",
+  "ballooning invalide": "Ballooning invalide.",
+  "bios invalide": "BIOS invalide.",
+  "brouillon invalide": "Brouillon invalide.",
+  "cles ssh invalides": "Clés SSH invalides.",
+  "commentaire invalide": "Commentaire invalide.",
+  "controleur scsi invalide": "Contrôleur SCSI invalide.",
+  "description invalide": "Description invalide.",
+  "digest invalide": "Digest invalide.",
+  "disque invalide": "Disque invalide.",
+  "hote inconnu": "Hôte inconnu.",
+  "image iso invalide": "Image ISO invalide.",
+  "machine invalide": "Machine invalide.",
+  "memoire invalide": "Mémoire invalide.",
+  "modele de conteneur invalide": "Modèle de conteneur invalide.",
+  "modele de cpu invalide": "Modèle de CPU invalide.",
+  "modification invalide": "Modification invalide.",
+  "mot de passe invalide": "Mot de passe invalide.",
+  "noeud cible invalide": "Nœud cible invalide.",
+  "noeud invalide": "Nœud invalide.",
+  "nom d hote invalide": "Nom d’hôte invalide.",
+  "nom invalide": "Nom invalide.",
+  "nombre de coeurs invalide": "Nombre de cœurs invalide.",
+  "nombre de sockets invalide": "Nombre de sockets invalide.",
+  "notes invalides": "Notes invalides.",
+  "notes trop longues": "Notes trop longues.",
+  "options invalides": "Options invalides.",
+  "passerelle invalide": "Passerelle invalide.",
+  "pont invalide": "Pont invalide.",
+  "reponse inattendue de Proxmox": "Réponse inattendue de Proxmox.",
+  "stockage invalide": "Stockage invalide.",
+  "swap invalide": "Swap invalide.",
+  "taille de disque invalide": "Taille de disque invalide.",
+  "taille invalide": "Taille invalide.",
+  "type de systeme invalide": "Type de système invalide.",
+  "type invalide": "Type invalide.",
+  "vlan invalide": "VLAN invalide.",
+  "vmid invalide": "VMID invalide.",
+  "volid invalide": "Volume invalide.",
+  "adresse invalide": "Adresse invalide.",
+  "algorithme invalide": "Algorithme invalide.",
+  "autostart invalide": "Démarrage automatique invalide.",
+  "champ inconnu": "Champ inconnu.",
+  "champ non applicable": "Champ non applicable.",
+  "contenu invalide": "Contenu invalide.",
+  "demande invalide": "Demande invalide.",
+  "envoi annule": "Envoi annulé.",
+  "envoi deja en cours": "Envoi déjà en cours.",
+  "fichier introuvable": "Fichier introuvable.",
+  "fichier modifie pendant l envoi": "Fichier modifié pendant l’envoi.",
+  "identifiant d envoi invalide": "Identifiant d’envoi invalide.",
+  "interface deja existante": "Interface déjà existante.",
+  "interface inconnue": "Interface inconnue.",
+  "interface invalide": "Interface invalide.",
+  "mode de bond invalide": "Mode de bond invalide.",
+  "mtu invalide": "MTU invalide.",
+  "nom d interface invalide": "Nom d’interface invalide.",
+  "nom de bond invalide": "Nom de bond invalide.",
+  "nom de bridge invalide": "Nom de bridge invalide.",
+  "nom de fichier invalide": "Nom de fichier invalide.",
+  "nom de vlan invalide": "Nom de VLAN invalide.",
+  "option invalide": "Option invalide.",
+  "peripherique du vlan invalide": "Périphérique du VLAN invalide.",
+  "slaves invalide": "Esclaves invalides.",
+  "somme de controle invalide": "Somme de contrôle invalide.",
+  "template inconnu": "Template inconnu.",
+  "type d interface invalide": "Type d’interface invalide.",
+  "type d interface non modifiable": "Type d’interface non modifiable.",
+  "type d interface non supprimable": "Type d’interface non supprimable.",
+  "url invalide": "URL invalide.",
+  "vlan incoherent avec le nom": "VLAN incohérent avec le nom.",
+  "vlan-id invalide": "Identifiant VLAN invalide.",
+  "ports invalide": "Ports invalides.",
+  "refuse : les changements en attente ont change, rechargez":
+    "Refusé : les changements en attente ont changé, rechargez.",
+};
+
+const UI_PATTERNS: [RegExp, (m: RegExpMatchArray) => string][] = [
+  [/^valeur invalide pour (.+)$/, (m) => `Valeur invalide pour ${m[1]}.`],
+  [/^cle de configuration non autorisee: (.+)$/, (m) => `Clé de configuration non autorisée : ${m[1]}.`],
+  [/^suppression non autorisee: (.+)$/, (m) => `Suppression non autorisée : ${m[1]}.`],
+  [/^cle a la fois modifiee et supprimee: (.+)$/, (m) => `Clé à la fois modifiée et supprimée : ${m[1]}.`],
+  [/^suppression en double: (.+)$/, (m) => `Suppression en double : ${m[1]}.`],
+  [/^option (.+) invalide$/, (m) => `Option ${m[1]} invalide.`],
+];
+
+/** The message to show in a dialog: main's text without the IPC prefix, in accented French when it is known. */
+export function uiError(e: unknown): string {
+  const text = errorMessage(e);
+  const known = Object.hasOwn(UI_ERRORS, text) ? UI_ERRORS[text] : undefined;
+  if (known !== undefined) return known;
+  for (const [re, fn] of UI_PATTERNS) {
+    const m = text.match(re);
+    if (m) return fn(m);
+  }
+  return text;
+}
+
 /**
  * Splits text into pieces of at most maxBytes UTF-8 bytes, in order, never inside a character
  * (a surrogate pair stays whole). maxBytes must be at least 4.

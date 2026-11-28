@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { modeWarning } from "../../common/backups";
 import { IPC } from "../../common/types";
 import { notesTemplate } from "../../common/validate";
-import { errorMessage, formatBytes } from "../format";
+import { formatBytes, uiError } from "../format";
 
 import type { BackupCompress, BackupMode, BackupNowOptions, BackupStorage, PveResource } from "../../common/types";
 import type { IpcLike } from "../store";
@@ -64,7 +64,7 @@ export function BackupNowDialog({ ipc, hostId, resource: r, storages, onClose, o
       onClose();
     } catch (e) {
       // The dialog stays open with the error, and the button is usable again.
-      setError(errorMessage(e));
+      setError(uiError(e));
       setRunning(false);
     }
   };
@@ -150,7 +150,7 @@ export function BackupNowButton({ ipc, hostId, resource: r, onTask }: BackupNowB
     ipc
       .invoke(IPC.backupStorages, hostId, node)
       .then((list: BackupStorage[]) => current && setStorages(list))
-      .catch((e: unknown) => current && setError(errorMessage(e)));
+      .catch((e: unknown) => current && setError(uiError(e)));
     return () => {
       current = false;
     };

@@ -2,7 +2,7 @@ import { Renderer } from "@freelensapp/extensions";
 import { useState } from "react";
 import { IPC } from "../../common/types";
 import { isJobComment, isSchedule, isStorageName, isVmid, parseRetention, RETENTION_KEYS } from "../../common/validate";
-import { errorMessage } from "../format";
+import { uiError } from "../format";
 
 import type { BackupCompress, BackupJob, BackupJobDraft, BackupMode, PveResource, Retention } from "../../common/types";
 import type { IpcLike } from "../store";
@@ -141,7 +141,7 @@ export function JobForm({ ipc, hostId, job, resources, onClose, onSaved }: JobFo
       onSaved();
     } catch (e) {
       // The dialog stays open with the error, and the button is usable again.
-      setError(errorMessage(e));
+      setError(uiError(e));
       setRunning(false);
     }
   };

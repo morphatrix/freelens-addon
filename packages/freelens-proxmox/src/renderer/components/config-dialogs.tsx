@@ -4,6 +4,8 @@ import { effective } from "../../common/config";
 import { checkConfigChange, isBridgeName, isCpuModel } from "../../common/config-keys";
 import { IPC } from "../../common/types";
 import {
+  agentEnabledValue,
+  agentIsOn,
   type ConfigDelta,
   cpuChange,
   cpuModelList,
@@ -13,7 +15,7 @@ import {
   nextFreeKey,
   STALE_MESSAGE,
 } from "../config-edit";
-import { errorMessage } from "../format";
+import { uiError } from "../format";
 import { CONFIG_TASK_TYPES, relatedTaskKey } from "../related-tasks";
 
 import type { DiskInfo, GuestConfig, NetInfo, NodeCaps, PveResource, PveTask } from "../../common/types";
@@ -57,7 +59,7 @@ export function useGuestConfig(ipc: IpcLike, hostId: string, r: PveResource, tas
     ipc
       .invoke(IPC.guestConfig, hostId, node, type, vmid)
       .then((config: GuestConfig) => current && setLoad({ status: "ok", config }))
-      .catch((e: unknown) => current && setLoad({ status: "error", message: errorMessage(e) }));
+      .catch((e: unknown) => current && setLoad({ status: "error", message: uiError(e) }));
     return () => {
       current = false;
     };
@@ -120,6 +122,8 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 interface ShellProps {
   title: string;
   problem?: string | null;
+  /** Nothing to apply yet: the button is disabled and no message is shown. */
+  unchanged?: boolean;
   submitLabel?: string;
   onSubmit: () => Promise<void>;
   onClose: () => void;
@@ -127,7 +131,15 @@ interface ShellProps {
 }
 
 /** One-step dialog: it stays open with the error and its input when the write fails. */
-function DialogShell({ title, problem = null, submitLabel = "Appliquer", onSubmit, onClose, children }: ShellProps) {
+function DialogShell({
+  title,
+  problem = null,
+  unchanged = false,
+  submitLabel = "Appliquer",
+  onSubmit,
+  onClose,
+  children,
+}: ShellProps) {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const start = async () => {
@@ -137,11 +149,11 @@ function DialogShell({ title, problem = null, submitLabel = "Appliquer", onSubmi
       await onSubmit();
       onClose();
     } catch (e) {
-      setError(errorMessage(e));
+      setError(uiError(e));
       setRunning(false);
     }
   };
-  const canRun = problem === null && !running;
+  const canRun = problem === null && !unchanged && !running;
   return (
     <Dialog isOpen close={onClose} modal>
       <div style={{ width: 480, maxWidth: "90vw" }}>
@@ -160,7 +172,7 @@ function DialogShell({ title, problem = null, submitLabel = "Appliquer", onSubmi
           >
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               {children}
-              {problem !== null && <div style={errorStyle}>{problem}</div>}
+              {problem !== null && <div style={errorStyle}>{uiError(problem)}</div>}
               {error !== null && <div style={errorStyle}>{error}</div>}
             </div>
           </WizardStep>
@@ -181,9 +193,16 @@ interface ChangeProps {
 }
 
 function ChangeDialog({ ctx, title, delta, problem: own, onClose, children }: ChangeProps) {
-  const problem = own ?? checkConfigChange(guestType(ctx.resource), delta.set, delta.del);
+  const unchanged = Object.keys(delta.set).length === 0 && delta.del.length === 0;
+  const problem = own ?? (unchanged ? null : checkConfigChange(guestType(ctx.resource), delta.set, delta.del));
   return (
-    <DialogShell title={title} problem={problem} onSubmit={() => applyChange(ctx, delta)} onClose={onClose}>
+    <DialogShell
+      title={title}
+      problem={problem}
+      unchanged={unchanged}
+      onSubmit={() => applyChange(ctx, delta)}
+      onClose={onClose}
+    >
       {children}
     </DialogShell>
   );
@@ -425,17 +444,18 @@ export interface FieldSpec {
   hint?: string;
 }
 
-const isOn = (v: string | undefined): boolean => v !== undefined && /^(1|enabled=1)/.test(v);
+const isOn = (key: string, v: string | undefined): boolean =>
+  key === "agent" ? agentIsOn(v) : v !== undefined && /^1$/.test(v);
 
 /** One dialog for every single-key field of the Options section and the qemu hardware selects. */
 export function FieldDialog({ ctx, spec, onClose }: { ctx: EditCtx; spec: FieldSpec; onClose: () => void }) {
   const current = effective(ctx.config, spec.key);
   const [text, setText] = useState(current ?? "");
-  const [on, setOn] = useState(isOn(current));
+  const [on, setOn] = useState(isOn(spec.key, current));
   const d: ConfigDelta = { set: {}, del: [] };
   if (spec.kind === "bool") {
     if (on) {
-      if (!isOn(current)) d.set[spec.key] = "1";
+      if (!isOn(spec.key, current)) d.set[spec.key] = spec.key === "agent" ? agentEnabledValue(current) : "1";
     } else if (current !== undefined) d.del.push(spec.key);
   } else if (text === "") {
     if (current !== undefined) d.del.push(spec.key);

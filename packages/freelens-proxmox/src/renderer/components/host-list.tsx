@@ -1,7 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
 import { useState } from "react";
-import { errorMessage, hostStatusColor } from "../format";
+import { hostStatusColor, uiError } from "../format";
 
 import type { HostConfig, HostState } from "../../common/types";
 import type { ProxmoxStore } from "../store";
@@ -71,7 +71,8 @@ export const HostList = observer(({ store, onAdd, onEdit }: HostListProps) => {
     ConfirmDialog.open({
       message: `Supprimer l'hôte ${host.name} et son secret ?`,
       labelOk: "Supprimer",
-      ok: () => store.deleteHost(host.id).catch((e: unknown) => Notifications.error(errorMessage(e))),
+      labelCancel: "Annuler",
+      ok: () => store.deleteHost(host.id).catch((e: unknown) => Notifications.error(uiError(e))),
     });
 
   return (

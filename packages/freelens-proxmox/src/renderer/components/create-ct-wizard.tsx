@@ -1,7 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import { useState } from "react";
 import { IPC } from "../../common/types";
-import { errorMessage } from "../format";
+import { uiError } from "../format";
 import { ctDraftErrors, defaultCtDraft, parseIntField } from "../guest-forms";
 import { CreateGate, column, Errors, Field, stringOptions } from "./guest-fields";
 
@@ -101,7 +101,7 @@ function CtForm({ ipc, hostId, node, caps, vmid, onClose, onTask }: CtFormProps)
       onTask(upid, node);
       onClose();
     } catch (e) {
-      setError(errorMessage(e));
+      setError(uiError(e));
       setRunning(false);
     }
   };

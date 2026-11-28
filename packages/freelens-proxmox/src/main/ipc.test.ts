@@ -9,6 +9,7 @@ import type { IpcDeps } from "./ipc";
 import type { PveTransport } from "./pve/client";
 
 const SECRET = "s3cr3t-token-value";
+const PW = "S3ntinel-Pw!7";
 const FP = Array.from({ length: 32 }, () => "AB").join(":");
 const FP2 = Array.from({ length: 32 }, () => "CD").join(":");
 const UPID = "UPID:pve1:0000ABCD:0000000A:0000000B:qmstart:100:root@pam:";
@@ -1045,7 +1046,7 @@ describe("create, clone, template, destroy, migrate", () => {
       gw: "10.0.0.1",
       vlan: 10,
       nesting: true,
-      password: "S3cretPass!",
+      password: PW,
       sshKeys: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIabc u@h",
       start: true,
     });
@@ -1062,12 +1063,12 @@ describe("create, clone, template, destroy, migrate", () => {
       net0: "name=eth0,bridge=vmbr0,ip=10.0.0.50/24,gw=10.0.0.1,tag=10",
       unprivileged: 1,
       features: "nesting=1",
-      password: "S3cretPass!",
+      password: PW,
       "ssh-public-keys": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIabc u@h",
       start: 1,
     });
-    expect(JSON.stringify(res)).not.toContain("S3cretPass!");
-    for (const sp of [...spies, ...con]) expect(sp).not.toHaveBeenCalled();
+    expect(JSON.stringify(res)).not.toContain(PW);
+    for (const sp of [...spies, ...con]) expect(JSON.stringify(sp.mock.calls)).not.toContain(PW);
     vi.restoreAllMocks();
   });
 
@@ -1083,22 +1084,62 @@ describe("create, clone, template, destroy, migrate", () => {
     expect(q.net0).toBe("name=eth0,bridge=vmbr0,ip=dhcp");
   });
 
-  it("ctCreate errors never echo the password", async () => {
-    const h = harness({
+  it("the CT password is never returned, logged or quoted in an error", async () => {
+    const spies = [Common.logger.debug, Common.logger.info, Common.logger.warn, Common.logger.error].map((f) =>
+      vi.mocked(f),
+    );
+    for (const sp of spies) sp.mockClear();
+    const con = (["log", "info", "warn", "error", "debug"] as const).map((m) =>
+      vi.spyOn(console, m).mockImplementation(() => undefined),
+    );
+    const seen: string[] = [];
+    const attempt = async (h: Awaited<ReturnType<typeof setup>>, over: Record<string, unknown>) => {
+      try {
+        seen.push(JSON.stringify(await h.call(IPC.ctCreate, "gen-id", "pve1", { ...ct, ...over })));
+      } catch (e) {
+        seen.push(String((e as Error).message));
+        seen.push(String((e as Error).stack ?? ""));
+      }
+    };
+    // Every validation failure, with a valid password and with an invalid one carrying the sentinel.
+    const h = await setup();
+    const bad: Record<string, unknown>[] = [
+      { vmid: 99 },
+      { hostname: "-bad" },
+      { template: "local:vztmpl/../x" },
+      { rootfs: { storage: "a/b", gib: 8 } },
+      { cores: 0 },
+      { memory: 1 },
+      { swap: -1 },
+      { bridge: "a,b" },
+      { vlan: 4095 },
+      { ip: "10.0.0.5" },
+      { ip: "dhcp", gw: "10.0.0.1" },
+      { unprivileged: 2 },
+      { sshKeys: "not a key" },
+    ];
+    for (const o of bad) {
+      await attempt(h, { ...o, password: PW });
+    }
+    await attempt(h, { password: `${PW}\n` });
+    await attempt(h, { password: "x".repeat(300) + PW });
+    // A transport failure.
+    const h2 = harness({
       request: (m) => {
         if (m === "POST") throw new PveError("HTTP 500", 500);
         return {};
       },
     });
-    await h.call(IPC.hostsSave, draft());
-    const err = await Promise.resolve(h.call(IPC.ctCreate, "gen-id", "pve1", { ...ct, password: "S3cretPass!" })).catch(
-      (e: Error) => e,
-    );
-    expect(String((err as Error).message)).not.toContain("S3cretPass!");
-    const bad = await Promise.resolve(h.call(IPC.ctCreate, "gen-id", "pve1", { ...ct, password: "ab" })).catch(
-      (e: Error) => e,
-    );
-    expect((bad as Error).message).toBe("mot de passe invalide");
+    await h2.call(IPC.hostsSave, draft());
+    await attempt(h2, { password: PW });
+    // A non-UPID answer and a success.
+    await attempt(await setup("x"), { password: PW });
+    await attempt(await setup(), { password: PW });
+    expect(seen.length).toBeGreaterThan(bad.length);
+    expect(seen.some((x) => x.includes("mot de passe invalide"))).toBe(true);
+    for (const x of seen) expect(x).not.toContain(PW);
+    for (const sp of [...spies, ...con]) expect(JSON.stringify(sp.mock.calls)).not.toContain(PW);
+    vi.restoreAllMocks();
   });
 
   it.each([
