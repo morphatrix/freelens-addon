@@ -148,7 +148,25 @@ export const VM_PRIVILEGE = {
   deviceAddRemove: "VirtualMachine.Config.AddRemoveDevice",
   deviceEdit: "VirtualMachine.Config.EditDevice",
   setCdMedia: "VirtualMachine.Interact.SetCDMedia",
+  clone: "VirtualMachine.Provisioning.Clone",
+  deployTemplate: "VirtualMachine.Provisioning.DeployTemplate",
+  hotMigrate: "Resource.HotMigrate",
+  coldMigrate: "Resource.ColdMigrate",
 } as const;
+
+/** Clone request: placement chosen in the inventory of the datacenter; without hostRef and datastoreRef the source placement is kept. */
+export interface VmCloneRequest {
+  name: string;
+  hostRef?: string;
+  datastoreRef?: string;
+  powerOn: boolean;
+  asTemplate: boolean;
+}
+/** Migration request: at least one of the two, different from the current placement. */
+export interface VmMigrateRequest {
+  hostRef?: string;
+  datastoreRef?: string;
+}
 
 /** Network a virtual NIC is attached to; ref is the network MoRef (standard) or the portgroup key (dvs). */
 export interface VmNicNetwork {
@@ -282,6 +300,8 @@ export const IPC = {
   vmMarkVm: "vm:mark-vm",
   vmHardware: "vm:hardware",
   vmReconfigure: "vm:reconfigure",
+  vmClone: "vm:clone",
+  vmMigrate: "vm:migrate",
   privileges: "privileges:get",
   taskInfo: "task:info",
   events: "events:list",

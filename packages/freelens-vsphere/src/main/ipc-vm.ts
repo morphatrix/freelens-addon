@@ -1,11 +1,11 @@
 import { moRefType } from "../common/inventory";
 import { IPC } from "../common/types";
 import { isMoRef } from "../common/validate";
-import { xmlEscape } from "../common/xml";
-import { fetchProps } from "./vim/props";
+import { children, xmlEscape } from "../common/xml";
+import { fetchPropNodes, fetchProps } from "./vim/props";
 import { buildReconfigSpec, parseVmChange, readVmHardware, readVmState, resolveNetwork } from "./vim/vm-spec";
 
-import type { VmChange, VmHardware } from "../common/types";
+import type { VmChange, VmCloneRequest, VmHardware, VmMigrateRequest } from "../common/types";
 import type { XmlNode } from "../common/xml";
 import type { VimCaller } from "./vim/inventory";
 
@@ -62,6 +62,11 @@ async function placementOf(s: VimCaller, vmId: string): Promise<{ host: string; 
   if (vm.get("config.template") !== "true") throw new Error("la VM n est pas un modele");
   const host = vm.get("runtime.host");
   if (!isMoRef(host) || moRefType(host) !== "HostSystem") throw new Error("hote du modele introuvable");
+  return { host, pool: await rootPoolOf(s, host) };
+}
+
+/** Root resource pool of the cluster or standalone compute resource holding a host, read in vCenter. */
+async function rootPoolOf(s: VimCaller, host: string): Promise<string> {
   const cr = (await fetchProps(s, "HostSystem", host, ["parent"])).get("parent");
   const crType = isMoRef(cr) ? moRefType(cr) : undefined;
   if (!cr || (crType !== "ClusterComputeResource" && crType !== "ComputeResource")) {
@@ -69,8 +74,91 @@ async function placementOf(s: VimCaller, vmId: string): Promise<{ host: string; 
   }
   const pool = (await fetchProps(s, crType, cr, ["resourcePool"])).get("resourcePool");
   if (!isMoRef(pool) || moRefType(pool) !== "ResourcePool") throw new Error("pool de ressources introuvable");
-  return { host, pool };
+  return pool;
 }
+
+const MAX_PARENT_DEPTH = 32;
+
+/** Datacenter above an inventory object, found by following `parent` in vCenter. */
+async function datacenterOf(s: VimCaller, id: string): Promise<string> {
+  let cur = id;
+  for (let i = 0; i < MAX_PARENT_DEPTH; i++) {
+    const t = moRefType(cur);
+    if (t === "Datacenter") return cur;
+    if (!t) break;
+    const up = (await fetchProps(s, t, cur, ["parent"])).get("parent");
+    if (!isMoRef(up)) break;
+    cur = up;
+  }
+  throw new Error(`datacenter introuvable pour ${id}`);
+}
+
+const only = (o: object, allowed: string[]): void => {
+  if (Object.keys(o).some((k) => !allowed.includes(k))) throw new Error("champ inconnu dans la demande");
+};
+const optRef = (v: unknown, type: string, what: string): string | undefined => {
+  if (v === undefined) return undefined;
+  if (!isMoRef(v) || moRefType(v) !== type) throw new Error(`${what} invalide`);
+  return v;
+};
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+function parseCloneRequest(v: unknown): VmCloneRequest {
+  if (!isObject(v)) throw new Error("demande de clonage invalide");
+  only(v, ["name", "hostRef", "datastoreRef", "powerOn", "asTemplate"]);
+  if (typeof v.powerOn !== "boolean" || typeof v.asTemplate !== "boolean")
+    throw new Error("options de clonage invalides");
+  if (v.powerOn && v.asTemplate) throw new Error("un modele ne peut pas etre allume");
+  return {
+    name: vmNameOf(v.name),
+    hostRef: optRef(v.hostRef, "HostSystem", "hote"),
+    datastoreRef: optRef(v.datastoreRef, "Datastore", "datastore"),
+    powerOn: v.powerOn,
+    asTemplate: v.asTemplate,
+  };
+}
+
+function parseMigrateRequest(v: unknown): VmMigrateRequest {
+  if (!isObject(v)) throw new Error("demande de migration invalide");
+  only(v, ["hostRef", "datastoreRef"]);
+  const hostRef = optRef(v.hostRef, "HostSystem", "hote");
+  const datastoreRef = optRef(v.datastoreRef, "Datastore", "datastore");
+  if (hostRef === undefined && datastoreRef === undefined) throw new Error("choisir un hote ou un datastore");
+  return { hostRef, datastoreRef };
+}
+
+/**
+ * Target of a clone or migration, checked in vCenter: the host and the datastore are in the datacenter of the VM and
+ * the datastore is visible to the host that will run the VM. The pool is the root pool of the target host.
+ */
+async function checkTarget(
+  s: VimCaller,
+  vmId: string,
+  req: { hostRef?: string; datastoreRef?: string },
+  currentHost: string | undefined,
+): Promise<{ pool?: string }> {
+  if (req.hostRef === undefined && req.datastoreRef === undefined) return {};
+  const dc = await datacenterOf(s, vmId);
+  if (req.hostRef !== undefined && (await datacenterOf(s, req.hostRef)) !== dc) {
+    throw new Error("l hote n est pas dans le datacenter de la VM");
+  }
+  if (req.datastoreRef !== undefined) {
+    if ((await datacenterOf(s, req.datastoreRef)) !== dc)
+      throw new Error("le datastore n est pas dans le datacenter de la VM");
+    const host = req.hostRef ?? currentHost;
+    if (host === undefined) throw new Error("hote de la VM introuvable pour verifier le datastore");
+    const list = (await fetchPropNodes(s, "HostSystem", host, ["datastore"])).get("datastore");
+    const seen = list ? children(list, "ManagedObjectReference").map((n) => n.text.trim()) : [];
+    if (!seen.includes(req.datastoreRef)) throw new Error("le datastore n est pas visible de l hote cible");
+  }
+  return req.hostRef === undefined ? {} : { pool: await rootPoolOf(s, req.hostRef) };
+}
+
+/** VirtualMachineRelocateSpec body, children in WSDL order: datastore, pool, host. */
+const relocateBody = (datastore: string | undefined, pool: string | undefined, host: string | undefined): string =>
+  (datastore === undefined ? "" : `<datastore type="Datastore">${xmlEscape(datastore)}</datastore>`) +
+  (pool === undefined ? "" : `<pool type="ResourcePool">${xmlEscape(pool)}</pool>`) +
+  (host === undefined ? "" : `<host type="HostSystem">${xmlEscape(host)}</host>`);
 
 /** Lifecycle of a VM: delete, rename, notes, conversion to and from a template. */
 export function registerVmHandlers(deps: VmDeps): void {
@@ -152,6 +240,53 @@ export function registerVmHandlers(deps: VmDeps): void {
     const net = c.kind === "nicAdd" || c.kind === "nicNetwork" ? await resolveNetwork(s, vmId, c.network) : undefined;
     const spec = buildReconfigSpec(await readVmState(s, vmId), c, net);
     const resp = await s.call(reconfigBody(vmId, spec));
+    refresh();
+    return taskRefOf(resp);
+  });
+
+  on(IPC.vmClone, async (hostId: string, vmId: string, request: VmCloneRequest): Promise<string> => {
+    knownHost(hostId);
+    vmRefOf(vmId);
+    const req = parseCloneRequest(request);
+    const s = await sessions.get(hostId);
+    const src = await fetchProps(s, "VirtualMachine", vmId, ["parent", "config.template", "runtime.host"]);
+    const folder = src.get("parent");
+    if (!isMoRef(folder) || moRefType(folder) !== "Folder") throw new Error("dossier de la VM introuvable");
+    const runtimeHost = src.get("runtime.host");
+    const currentHost = isMoRef(runtimeHost) && moRefType(runtimeHost) === "HostSystem" ? runtimeHost : undefined;
+    let { pool } = await checkTarget(s, vmId, req, currentHost);
+    let host = req.hostRef;
+    if (src.get("config.template") === "true" && host === undefined) {
+      // A template is cloned with an explicit pool: its own host and the root pool of that host.
+      ({ host, pool } = await placementOf(s, vmId));
+    }
+    const resp = await s.call(
+      `<CloneVM_Task>${vmThis(vmId)}<folder type="Folder">${xmlEscape(folder)}</folder>` +
+        `<name>${xmlEscape(req.name)}</name><spec><location>${relocateBody(req.datastoreRef, pool, host)}</location>` +
+        `<template>${req.asTemplate}</template><powerOn>${req.powerOn}</powerOn></spec></CloneVM_Task>`,
+    );
+    refresh();
+    return taskRefOf(resp);
+  });
+
+  on(IPC.vmMigrate, async (hostId: string, vmId: string, request: VmMigrateRequest): Promise<string> => {
+    knownHost(hostId);
+    vmRefOf(vmId);
+    const req = parseMigrateRequest(request);
+    const s = await sessions.get(hostId);
+    const vm = await fetchPropNodes(s, "VirtualMachine", vmId, ["runtime.host", "datastore"]);
+    const cur = vm.get("runtime.host")?.text.trim();
+    const currentHost = cur !== undefined && isMoRef(cur) && moRefType(cur) === "HostSystem" ? cur : undefined;
+    const ds = vm.get("datastore");
+    const currentDs = ds ? children(ds, "ManagedObjectReference").map((n) => n.text.trim()) : [];
+    const hostChanges = req.hostRef !== undefined && req.hostRef !== currentHost;
+    const dsChanges = req.datastoreRef !== undefined && !(currentDs.length === 1 && currentDs[0] === req.datastoreRef);
+    if (!hostChanges && !dsChanges) throw new Error("la cible est identique a l emplacement actuel");
+    const { pool } = await checkTarget(s, vmId, req, currentHost);
+    const resp = await s.call(
+      `<RelocateVM_Task>${vmThis(vmId)}<spec>${relocateBody(req.datastoreRef, pool, req.hostRef)}</spec>` +
+        `<priority>defaultPriority</priority></RelocateVM_Task>`,
+    );
     refresh();
     return taskRefOf(resp);
   });

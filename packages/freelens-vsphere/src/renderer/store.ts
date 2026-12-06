@@ -97,18 +97,34 @@ export class VsphereStore {
     return p?.name ?? "";
   }
 
-  /** Networks and distributed portgroups of the datacenter holding the object, by name; empty when it is not in the tree. */
-  networksOf(id: string): VsObject[] {
+  /** Objects of a kind in the datacenter holding the object, by name; empty when it is not in the tree. */
+  private ofKindInDatacenter(id: string, kind: VsObject["kind"]): VsObject[] {
     const { parent, nodes } = this.treeIndex;
     let n = nodes.get(id);
     while (n && parent.has(n.id)) n = parent.get(n.id);
-    const group = n?.children.find((c) => c.kind === "networkGroup");
     const out: VsObject[] = [];
-    for (const c of group?.children ?? []) {
-      const o = this.byId.get(c.id);
-      if (o?.kind === "network") out.push(o);
-    }
+    const walk = (node: TreeNode) => {
+      const o = this.byId.get(node.id);
+      if (o?.kind === kind) out.push(o);
+      for (const c of node.children) walk(c);
+    };
+    if (n) walk(n);
     return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  }
+
+  /** Networks and distributed portgroups of the datacenter holding the object, by name; empty when it is not in the tree. */
+  networksOf(id: string): VsObject[] {
+    return this.ofKindInDatacenter(id, "network");
+  }
+
+  /** Connected hosts out of maintenance in the datacenter holding the object, by name: targets of a clone or migration. */
+  hostsOf(id: string): VsObject[] {
+    return this.ofKindInDatacenter(id, "host").filter((h) => h.connectionState === "connected" && !h.maintenance);
+  }
+
+  /** Accessible datastores of the datacenter holding the object, by name. */
+  datastoresOf(id: string): VsObject[] {
+    return this.ofKindInDatacenter(id, "datastore").filter((d) => d.accessible !== false);
   }
 
   /** Ids under the selected tree node, itself included, plus the VMs its hosts run; null without a selection. */

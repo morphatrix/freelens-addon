@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { IPC, VM_PRIVILEGE } from "../../common/types";
 import { uiError } from "../format";
 import { confirmText } from "./confirm";
-import { DeleteVmForm, NotesForm, RenameVmForm } from "./vm-dialogs";
+import { CloneVmForm, DeleteVmForm, MigrateVmForm, NotesForm, RenameVmForm } from "./vm-dialogs";
 
 import type { VsObject } from "../../common/types";
 import type { IpcLike, VsphereStore } from "../store";
@@ -20,7 +20,7 @@ export interface VmLifecycleSectionProps {
   onTask: (key: string) => void;
 }
 
-type Mode = "none" | "rename" | "notes" | "delete";
+type Mode = "none" | "rename" | "notes" | "delete" | "clone" | "migrate";
 
 /** Delete, rename, notes and template conversion of a VM; the buttons follow the privileges known on the VM. */
 export const VmLifecycleSection = observer(({ store, ipc, hostId, vm, onTask }: VmLifecycleSectionProps) => {
@@ -121,6 +121,12 @@ export const VmLifecycleSection = observer(({ store, ipc, hostId, vm, onTask }: 
                 ),
               vm.powerState === "poweredOff" ? undefined : "éteindre la VM d’abord",
             )}
+        {btn(template ? "Déployer" : "Cloner", template ? VM_PRIVILEGE.deployTemplate : VM_PRIVILEGE.clone, () =>
+          setMode("clone"),
+        )}
+        {btn("Migrer", vm.powerState === "poweredOn" ? VM_PRIVILEGE.hotMigrate : VM_PRIVILEGE.coldMigrate, () =>
+          setMode("migrate"),
+        )}
         {btn(
           "Supprimer la VM",
           VM_PRIVILEGE.delete,
@@ -146,6 +152,39 @@ export const VmLifecycleSection = observer(({ store, ipc, hostId, vm, onTask }: 
               if (saved) setNotes(n);
             })
           }
+        />
+      )}
+      {mode === "clone" && (
+        <CloneVmForm
+          vmName={vm.name}
+          template={template}
+          hosts={store.hostsOf(vm.id)}
+          datastores={store.datastoresOf(vm.id)}
+          busy={busy}
+          onCancel={() => setMode("none")}
+          onSubmit={(req) => void call("Clonage", IPC.vmClone, req)}
+        />
+      )}
+      {mode === "migrate" && (
+        <MigrateVmForm
+          currentHost={vm.host}
+          hosts={store.hostsOf(vm.id)}
+          datastores={store.datastoresOf(vm.id)}
+          busy={busy}
+          onCancel={() => setMode("none")}
+          onSubmit={(req) => {
+            const nameOf = (id: string | undefined) =>
+              id === undefined ? undefined : (store.byId.get(id)?.name ?? id);
+            const parts = [
+              req.hostRef !== undefined ? `hôte : ${nameOf(vm.host) ?? "?"} → ${nameOf(req.hostRef)}` : undefined,
+              req.datastoreRef !== undefined ? `datastore : → ${nameOf(req.datastoreRef)}` : undefined,
+            ].filter((p) => p !== undefined);
+            confirmText(
+              `Migrer la VM « ${vm.name} »${vm.powerState === "poweredOn" ? " allumée" : ""} (${parts.join(" ; ")}) ?`,
+              "Migrer",
+              async () => void (await call("Migration", IPC.vmMigrate, req)),
+            );
+          }}
         />
       )}
       {mode === "delete" && (

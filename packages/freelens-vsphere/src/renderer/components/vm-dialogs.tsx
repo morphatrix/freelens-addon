@@ -1,5 +1,7 @@
 import { useState } from "react";
 
+import type { VmCloneRequest, VmMigrateRequest, VsObject } from "../../common/types";
+
 export const MAX_VM_NAME = 80;
 export const MAX_NOTES = 4096;
 
@@ -122,6 +124,156 @@ export function DeleteVmForm({
       <div style={{ display: "flex", gap: 8 }}>
         <button type="submit" disabled={!ok || busy}>
           Supprimer
+        </button>
+        <button type="button" onClick={onCancel}>
+          Annuler
+        </button>
+      </div>
+    </form>
+  );
+}
+
+const sameLabel = "(inchangé)";
+
+function Choice({
+  label,
+  value,
+  onChange,
+  options,
+  keep,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  options: VsObject[];
+  keep: string;
+}) {
+  return (
+    <label style={fieldStyle}>
+      {label}
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">{keep}</option>
+        {options.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** Clone of a VM or a template: name, optional target host and datastore from the datacenter inventory. */
+export function CloneVmForm({
+  vmName,
+  template,
+  hosts,
+  datastores,
+  busy,
+  onSubmit,
+  onCancel,
+}: {
+  vmName: string;
+  template: boolean;
+  hosts: VsObject[];
+  datastores: VsObject[];
+  busy: boolean;
+  onSubmit: (req: VmCloneRequest) => void;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState(`${vmName}-clone`.slice(0, MAX_VM_NAME));
+  const [host, setHost] = useState("");
+  const [ds, setDs] = useState("");
+  const [powerOn, setPowerOn] = useState(false);
+  const [asTemplate, setAsTemplate] = useState(false);
+  const ok = validVmName(name);
+  return (
+    <form
+      aria-label={template ? "Déployer le modèle" : "Cloner la VM"}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!ok || busy) return;
+        onSubmit({
+          name: name.trim(),
+          ...(host !== "" && { hostRef: host }),
+          ...(ds !== "" && { datastoreRef: ds }),
+          powerOn: powerOn && !asTemplate,
+          asTemplate,
+        });
+      }}
+    >
+      <label style={fieldStyle}>
+        Nom du clone
+        <input value={name} maxLength={MAX_VM_NAME} onChange={(e) => setName(e.target.value)} />
+      </label>
+      <Choice
+        label="Hôte"
+        value={host}
+        onChange={setHost}
+        options={hosts}
+        keep={template ? "(hôte du modèle)" : "(hôte de la VM)"}
+      />
+      <Choice label="Datastore" value={ds} onChange={setDs} options={datastores} keep="(datastore de la source)" />
+      <label style={{ display: "block", marginBottom: 8 }}>
+        <input
+          type="checkbox"
+          checked={powerOn && !asTemplate}
+          disabled={asTemplate}
+          onChange={(e) => setPowerOn(e.target.checked)}
+        />{" "}
+        allumer après le clonage
+      </label>
+      <label style={{ display: "block", marginBottom: 8 }}>
+        <input type="checkbox" checked={asTemplate} onChange={(e) => setAsTemplate(e.target.checked)} /> créer un modèle
+      </label>
+      <div style={{ display: "flex", gap: 8 }}>
+        <button type="submit" disabled={!ok || busy}>
+          {template ? "Déployer" : "Cloner"}
+        </button>
+        <button type="button" onClick={onCancel}>
+          Annuler
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** Migration of a VM: target host and/or datastore, at least one different from the current placement. */
+export function MigrateVmForm({
+  currentHost,
+  hosts,
+  datastores,
+  busy,
+  onSubmit,
+  onCancel,
+}: {
+  currentHost: string | undefined;
+  hosts: VsObject[];
+  datastores: VsObject[];
+  busy: boolean;
+  onSubmit: (req: VmMigrateRequest) => void;
+  onCancel: () => void;
+}) {
+  const [host, setHost] = useState("");
+  const [ds, setDs] = useState("");
+  const ok = (host !== "" && host !== currentHost) || ds !== "";
+  return (
+    <form
+      aria-label="Migrer la VM"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!ok || busy) return;
+        onSubmit({
+          ...(host !== "" && host !== currentHost && { hostRef: host }),
+          ...(ds !== "" && { datastoreRef: ds }),
+        });
+      }}
+    >
+      <Choice label="Hôte cible" value={host} onChange={setHost} options={hosts} keep={sameLabel} />
+      <Choice label="Datastore cible" value={ds} onChange={setDs} options={datastores} keep={sameLabel} />
+      <div style={{ display: "flex", gap: 8 }}>
+        <button type="submit" disabled={!ok || busy}>
+          Migrer
         </button>
         <button type="button" onClick={onCancel}>
           Annuler

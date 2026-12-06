@@ -192,3 +192,125 @@ describe("VmLifecycleSection", () => {
     await waitFor(() => expect(reads()).toBe(2));
   });
 });
+
+describe("clone and migrate", () => {
+  const dc = { id: "datacenter-2", kind: "datacenter", name: "dc", children: [] as unknown[] };
+  const objects: VsObject[] = [
+    { id: "datacenter-2", kind: "datacenter", name: "dc" },
+    { id: "host-9", kind: "host", name: "esx1", connectionState: "connected" },
+    { id: "host-10", kind: "host", name: "esx2", connectionState: "connected" },
+    { id: "host-11", kind: "host", name: "esx3", connectionState: "connected", maintenance: true },
+    { id: "datastore-13", kind: "datastore", name: "ds1", accessible: true },
+    { id: "datastore-14", kind: "datastore", name: "ds2", accessible: false },
+    vm({ host: "host-9" }),
+  ];
+  const withInventory = (store: VsphereStore) =>
+    runInAction(() => {
+      store.objects = objects;
+      store.tree = [
+        {
+          ...dc,
+          children: [
+            {
+              id: "host-9",
+              kind: "host",
+              name: "esx1",
+              children: [{ id: "vm-1", kind: "vm", name: "web", children: [] }],
+            },
+            { id: "host-10", kind: "host", name: "esx2", children: [] },
+            { id: "host-11", kind: "host", name: "esx3", children: [] },
+            {
+              id: "datacenter-2/storage",
+              kind: "storageGroup",
+              name: "Stockages",
+              children: [
+                { id: "datastore-13", kind: "datastore", name: "ds1", children: [] },
+                { id: "datastore-14", kind: "datastore", name: "ds2", children: [] },
+              ],
+            },
+          ],
+        },
+      ] as never;
+    });
+
+  it("lists hosts and datastores of the datacenter and sends the clone request", async () => {
+    const t = setup(vm({ host: "host-9" }));
+    withInventory(t.store);
+    fireEvent.click(button("Cloner"));
+    expect((screen.getByLabelText("Nom du clone") as HTMLInputElement).value).toBe("web-clone");
+    const hosts = screen.getByLabelText("Hôte") as HTMLSelectElement;
+    expect([...hosts.options].map((o) => o.text)).toEqual(["(hôte de la VM)", "esx1", "esx2"]);
+    const ds = screen.getByLabelText("Datastore") as HTMLSelectElement;
+    expect([...ds.options].map((o) => o.text)).toEqual(["(datastore de la source)", "ds1"]);
+    fireEvent.change(hosts, { target: { value: "host-10" } });
+    fireEvent.change(ds, { target: { value: "datastore-13" } });
+    fireEvent.click(screen.getByLabelText(/allumer après/));
+    fireEvent.click(screen.getByText("Cloner", { selector: "button[type=submit]" }));
+    await waitFor(() =>
+      expect(t.invoke).toHaveBeenCalledWith(IPC.vmClone, "a", "vm-1", {
+        name: "web-clone",
+        hostRef: "host-10",
+        datastoreRef: "datastore-13",
+        powerOn: true,
+        asTemplate: false,
+      }),
+    );
+    await waitFor(() => expect(t.onTask).toHaveBeenCalledWith("task-1"));
+  });
+
+  it("clone as template turns power on off; empty name blocks", () => {
+    setup();
+    fireEvent.click(button("Cloner"));
+    fireEvent.click(screen.getByLabelText(/allumer après/));
+    fireEvent.click(screen.getByLabelText(/créer un modèle/));
+    expect((screen.getByLabelText(/allumer après/) as HTMLInputElement).checked).toBe(false);
+    fireEvent.change(screen.getByLabelText("Nom du clone"), { target: { value: " " } });
+    expect((screen.getByText("Cloner", { selector: "button[type=submit]" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("template: Déployer gated by DeployTemplate", () => {
+    const t = setup(vm({ template: true }));
+    expect(button("Déployer").disabled).toBe(false);
+    runInAction(() => (t.store.privileges = { "vm-1": { [VM_PRIVILEGE.deployTemplate]: false } }));
+    return waitFor(() => expect(button("Déployer").title).toBe(`droit manquant : ${VM_PRIVILEGE.deployTemplate}`));
+  });
+
+  it("gates Cloner and Migrer on the privilege matching the power state", async () => {
+    const t = setup(vm({ powerState: "poweredOn" }));
+    runInAction(
+      () => (t.store.privileges = { "vm-1": { [VM_PRIVILEGE.clone]: false, [VM_PRIVILEGE.hotMigrate]: false } }),
+    );
+    await waitFor(() => {
+      expect(button("Cloner").disabled).toBe(true);
+      expect(button("Migrer").title).toBe(`droit manquant : ${VM_PRIVILEGE.hotMigrate}`);
+    });
+    t.r.unmount();
+    const u = setup(vm());
+    runInAction(
+      () => (u.store.privileges = { "vm-1": { [VM_PRIVILEGE.hotMigrate]: false, [VM_PRIVILEGE.coldMigrate]: false } }),
+    );
+    await waitFor(() => expect(button("Migrer").title).toBe(`droit manquant : ${VM_PRIVILEGE.coldMigrate}`));
+  });
+
+  it("migrates after a confirmation summarising the move; unchanged target is refused", async () => {
+    const t = setup(vm({ host: "host-9" }));
+    withInventory(t.store);
+    fireEvent.click(button("Migrer"));
+    const submit = () => screen.getByText("Migrer", { selector: "button[type=submit]" }) as HTMLButtonElement;
+    expect(submit().disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Hôte cible"), { target: { value: "host-9" } });
+    expect(submit().disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Hôte cible"), { target: { value: "host-10" } });
+    expect(submit().disabled).toBe(false);
+    fireEvent.click(submit());
+    expect(t.invoke).not.toHaveBeenCalledWith(IPC.vmMigrate, expect.anything(), expect.anything(), expect.anything());
+    expect(confirmOpen).toHaveBeenCalledTimes(1);
+    const dialog = confirmOpen.mock.calls[0]?.[0] as {
+      ok: () => Promise<void>;
+      message: { props: { children: string } };
+    };
+    expect(dialog.message.props.children).toContain("hôte : esx1 → esx2");
+    await dialog.ok();
+    expect(t.invoke).toHaveBeenCalledWith(IPC.vmMigrate, "a", "vm-1", { hostRef: "host-10" });
+  });
+});
