@@ -29,7 +29,7 @@ const sc = {
   authorizationManager: "AuthorizationManager",
 } as unknown as ServiceContent;
 
-const fake = (replies: string[]) => {
+const fake = (replies: (string | Error)[]) => {
   const bodies: string[] = [];
   const s: VimCaller = {
     serviceContent: async () => sc,
@@ -38,6 +38,7 @@ const fake = (replies: string[]) => {
       bodies.push(b);
       const r = replies.shift();
       if (!r) throw new Error("plus de reponse");
+      if (r instanceof Error) throw r;
       return body(r);
     },
   };
@@ -133,34 +134,74 @@ describe("tasks", () => {
   });
 });
 
+const EV = ["CreateCollectorForEvents.xml", "SetCollectorPageSize.xml", "latestPage.xml", "DestroyCollector.xml"];
+
 describe("fetchEvents", () => {
-  it("queries the last 24 hours without filter entity", async () => {
+  it("creates a collector, sets the page size, reads latestPage and destroys it", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-06T12:00:00.000Z"));
     try {
-      const { s, bodies } = fake(["QueryEvents-vm.xml"]);
+      const { s, bodies } = fake([...EV]);
       const ev = await fetchEvents(s);
       expect(ev.length).toBeGreaterThan(0);
       expect(ev.length).toBeLessThanOrEqual(100);
+      expect(ev).toHaveLength(100);
+      expect(ev[0].message.length).toBeGreaterThan(0);
+      for (let i = 1; i < ev.length; i++) expect(ev[i - 1].created >= ev[i].created).toBe(true);
+      expect(bodies).toHaveLength(4);
+      expect(bodies[0]).toContain("<CreateCollectorForEvents>");
       expect(bodies[0]).toContain(`<_this type="EventManager">EventManager</_this>`);
       expect(bodies[0]).toContain("<beginTime>2026-12-05T12:00:00.000Z</beginTime>");
       expect(bodies[0]).not.toContain("<entity>");
+      expect(bodies[1]).toContain("<SetCollectorPageSize>");
+      expect(bodies[1]).toContain(`<_this type="EventHistoryCollector">session[`);
+      expect(bodies[1]).toContain("<maxCount>100</maxCount>");
+      expect(bodies[2]).toContain("<RetrievePropertiesEx>");
+      expect(bodies[2]).toContain("<type>EventHistoryCollector</type>");
+      expect(bodies[2]).toContain("<pathSet>latestPage</pathSet>");
+      expect(bodies[2]).toContain(`<obj type="EventHistoryCollector">session[`);
+      expect(bodies[3]).toContain("<DestroyCollector>");
+      expect(bodies[3]).toContain(`<_this type="EventHistoryCollector">session[`);
     } finally {
       vi.useRealTimers();
     }
   });
 
   it("filters on an entity with self recursion", async () => {
-    const { s, bodies } = fake(["QueryEvents-vm.xml"]);
+    const { s, bodies } = fake([...EV]);
     await fetchEvents(s, "vm-14");
     expect(bodies[0]).toContain(
       `<entity><entity type="VirtualMachine">vm-14</entity><recursion>self</recursion></entity>`,
     );
   });
 
-  it("rejects an invalid entity id", async () => {
-    const { s } = fake([]);
+  it("destroys the collector and propagates the original error when the read fails", async () => {
+    const { s, bodies } = fake([EV[0], EV[1], new Error("lecture impossible"), EV[3]]);
+    await expect(fetchEvents(s)).rejects.toThrow("lecture impossible");
+    expect(bodies).toHaveLength(4);
+    expect(bodies[3]).toContain("<DestroyCollector>");
+  });
+
+  it("destroys the collector when setting the page size fails", async () => {
+    const { s, bodies } = fake([EV[0], new Error("taille refusee"), EV[3]]);
+    await expect(fetchEvents(s)).rejects.toThrow("taille refusee");
+    expect(bodies[2]).toContain("<DestroyCollector>");
+  });
+
+  it("does not mask the result when DestroyCollector fails", async () => {
+    const { s } = fake([EV[0], EV[1], EV[2], new Error("destroy ko")]);
+    expect((await fetchEvents(s)).length).toBeGreaterThan(0);
+  });
+
+  it("does not mask the original error when DestroyCollector fails too", async () => {
+    const { s } = fake([EV[0], EV[1], new Error("lecture impossible"), new Error("destroy ko")]);
+    await expect(fetchEvents(s)).rejects.toThrow("lecture impossible");
+  });
+
+  it("rejects an invalid entity id before any call", async () => {
+    const { s, bodies } = fake([]);
     await expect(fetchEvents(s, "x<y")).rejects.toThrow("identifiant invalide");
+    expect(bodies).toHaveLength(0);
   });
 });
 

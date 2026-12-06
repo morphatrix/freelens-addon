@@ -23,6 +23,7 @@ const VIEW_TYPES = [
   "DistributedVirtualPortgroup",
 ];
 const PAGE_SIZE = 500;
+const MAX_EVENTS = 100;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const VM_PROPS = [
@@ -150,11 +151,29 @@ export async function fetchEvents(s: VimCaller, entityId?: string): Promise<VsEv
   const entity = entityId === undefined ? "" : `<entity>${entityRef(entityId)}<recursion>self</recursion></entity>`;
   const sc = await s.serviceContent();
   const begin = new Date(Date.now() - DAY_MS).toISOString();
-  const resp = await s.call(
-    `<QueryEvents><_this type="EventManager">${xmlEscape(sc.eventManager)}</_this>` +
-      `<filter>${entity}<time><beginTime>${begin}</beginTime></time></filter></QueryEvents>`,
+  const created = await s.call(
+    `<CreateCollectorForEvents><_this type="EventManager">${xmlEscape(sc.eventManager)}</_this>` +
+      `<filter>${entity}<time><beginTime>${begin}</beginTime></time></filter></CreateCollectorForEvents>`,
   );
-  return parseEvents(children(resp, "returnval"));
+  const collector = child(created, "returnval")?.text;
+  if (!collector) throw new Error("creation du collecteur d evenements impossible");
+  const ref = `<_this type="EventHistoryCollector">${xmlEscape(collector)}</_this>`;
+  try {
+    await s.call(`<SetCollectorPageSize>${ref}<maxCount>${MAX_EVENTS}</maxCount></SetCollectorPageSize>`);
+    const spec =
+      `<specSet>${propSet("EventHistoryCollector", ["latestPage"])}` +
+      `<objectSet><obj type="EventHistoryCollector">${xmlEscape(collector)}</obj><skip>false</skip></objectSet></specSet>`;
+    const objects = await retrieveAll(s, spec);
+    const events = objects.flatMap((o) =>
+      children(o, "propSet")
+        .filter((ps) => text(ps, "name") === "latestPage")
+        .flatMap((ps) => children(child(ps, "val") ?? ps, "Event")),
+    );
+    return parseEvents(events);
+  } finally {
+    // Best effort: a failure here must hide neither the result nor the original error.
+    await s.call(`<DestroyCollector>${ref}</DestroyCollector>`).catch(() => undefined);
+  }
 }
 
 export async function fetchPrivileges(s: VimCaller, ids: string[], privIds: string[]): Promise<Privileges> {
