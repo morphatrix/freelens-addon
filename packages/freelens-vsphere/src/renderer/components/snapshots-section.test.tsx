@@ -195,6 +195,19 @@ describe("SnapshotsSection", () => {
     await waitFor(() => expect(reads()).toBe(2));
   });
 
+  it("shows the VM power state at snapshot time", async () => {
+    const roots = [
+      { ...snap("snapshot-1", "a"), state: "poweredOn" },
+      { ...snap("snapshot-2", "b"), state: "poweredOff" },
+      { ...snap("snapshot-3", "c"), state: "suspended" },
+    ];
+    setup(list({ ...info, roots }));
+    await screen.findByText("a");
+    expect(screen.getByTestId("snap-snapshot-1").textContent).toContain("VM allumée");
+    expect(screen.getByTestId("snap-snapshot-2").textContent).toContain("VM éteinte");
+    expect(screen.getByTestId("snap-snapshot-3").textContent).toContain("VM suspendue");
+  });
+
   it("shows the IPC error", async () => {
     setup((ch) => {
       if (ch === IPC.snapshotList) throw new Error("boom");

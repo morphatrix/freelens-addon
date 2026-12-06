@@ -22,6 +22,8 @@ export interface SnapshotsSectionProps {
 
 type Mode = { kind: "none" } | { kind: "create" } | { kind: "rename"; snap: VsSnapshot };
 
+const STATE_LABEL: Record<string, string> = { poweredOn: "allumée", poweredOff: "éteinte", suspended: "suspendue" };
+
 function flatten(roots: VsSnapshot[]): { snap: VsSnapshot; depth: number }[] {
   const out: { snap: VsSnapshot; depth: number }[] = [];
   const walk = (list: VsSnapshot[], depth: number) => {
@@ -171,6 +173,7 @@ export const SnapshotsSection = observer(({ store, ipc, hostId, vm, onTask }: Sn
           </div>
           <div style={{ color: "var(--textColorSecondary)" }}>
             {formatDate(snap.createTime)}
+            {STATE_LABEL[snap.state] !== undefined ? ` · VM ${STATE_LABEL[snap.state]}` : ""}
             {snap.memory ? " · avec mémoire" : ""}
             {snap.quiesced ? " · repos invité" : ""}
           </div>
