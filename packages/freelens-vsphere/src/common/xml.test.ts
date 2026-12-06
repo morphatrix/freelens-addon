@@ -45,8 +45,13 @@ describe("xmlEscape", () => {
   });
 
   it("accepte tab, LF, CR et les paires de substitution valides", () => {
-    expect(xmlEscape("\t\n😀")).toBe("\t\n😀");
+    expect(xmlEscape("😀")).toBe("😀");
     expect(xmlEscape("\r")).toBe("&#13;");
+  });
+
+  it("echappe tab et LF en references numeriques (sures en attribut)", () => {
+    expect(xmlEscape("a\tb\nc")).toBe("a&#9;b&#10;c");
+    expect(parseXml(`<a k="${xmlEscape("x\ty\nz")}"/>`).attrs.k).toBe("x\ty\nz");
   });
 });
 

@@ -29,7 +29,7 @@ const isXmlCodePoint = (c: number): boolean =>
   (c >= 0xe000 && c <= 0xfffd) ||
   (c >= 0x10000 && c <= 0x10ffff);
 
-/** Escapes & < > " ' and CR; throws on characters not allowed in XML 1.0 (never echoes the input). */
+/** Escapes & < > " ' TAB LF and CR (safe in text and attribute values); throws on characters not allowed in XML 1.0 (never echoes the input). */
 export const xmlEscape = (s: string): string => {
   let out = "";
   for (let i = 0; i < s.length; i++) {
@@ -51,6 +51,12 @@ export const xmlEscape = (s: string): string => {
         break;
       case 0x27:
         out += "&apos;";
+        break;
+      case 0x9:
+        out += "&#9;";
+        break;
+      case 0xa:
+        out += "&#10;";
         break;
       case 0xd:
         out += "&#13;";
