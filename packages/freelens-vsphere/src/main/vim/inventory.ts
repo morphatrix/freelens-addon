@@ -176,15 +176,26 @@ export async function fetchEvents(s: VimCaller, entityId?: string): Promise<VsEv
   }
 }
 
+/**
+ * HasPrivilegeOnEntities names the session in its body. When the call hits NotAuthenticated, VimSession logs in
+ * again and replays the same body, with the old (or, before any login, empty) key: the vCenter then answers
+ * isGranted false for everything, without a fault. So the key is read again after the call, and when it changed
+ * the request is sent once more with the new key.
+ */
 export async function fetchPrivileges(s: VimCaller, ids: string[], privIds: string[]): Promise<Privileges> {
   if (ids.length === 0 || privIds.length === 0) return {};
   const entities = ids.map(entityRef).join("");
   const sc = await s.serviceContent();
-  const resp = await s.call(
-    `<HasPrivilegeOnEntities><_this type="AuthorizationManager">${xmlEscape(sc.authorizationManager)}</_this>` +
-      `${entities}<sessionId>${xmlEscape(s.sessionKey())}</sessionId>` +
-      privIds.map((p) => `<privId>${xmlEscape(p)}</privId>`).join("") +
-      `</HasPrivilegeOnEntities>`,
-  );
+  const request = (key: string) =>
+    s.call(
+      `<HasPrivilegeOnEntities><_this type="AuthorizationManager">${xmlEscape(sc.authorizationManager)}</_this>` +
+        `${entities}<sessionId>${xmlEscape(key)}</sessionId>` +
+        privIds.map((p) => `<privId>${xmlEscape(p)}</privId>`).join("") +
+        `</HasPrivilegeOnEntities>`,
+    );
+  const used = s.sessionKey();
+  let resp = await request(used);
+  const current = s.sessionKey();
+  if (current !== used) resp = await request(current);
   return parsePrivileges(children(resp, "returnval"));
 }

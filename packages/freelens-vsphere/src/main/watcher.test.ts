@@ -294,6 +294,46 @@ describe("HostWatcher", () => {
     w.stop();
   });
 
+  it("invalidate drops the answer of a poll in flight without changing the state", async () => {
+    const a = api({ manual: true, inventory: () => [{ id: "vm-1", kind: "vm", name: "old" }] });
+    const { w, on } = setup([host("a")], { a: session() }, { a: a.a });
+    w.start();
+    await flush();
+    a.pending.shift()!.resolve();
+    await flush();
+    w.select("a");
+    await flush();
+    a.pending.shift()!.resolve();
+    await flush();
+    expect(a.log.at(-1)).toMatch(/^inventory/);
+    const state = w.states()[0];
+    w.invalidate("a");
+    expect(w.states()[0]).toEqual(state);
+    a.pending.shift()!.resolve();
+    await flush();
+    expect(on(IPC.evInventory)).toEqual([]);
+    expect(on(IPC.evTasks)).toEqual([]);
+    w.stop();
+  });
+
+  it("unblock drops the answer of a poll in flight", async () => {
+    const a = api({ manual: true, inventory: () => [{ id: "vm-1", kind: "vm", name: "old" }] });
+    const { w, on } = setup([host("a")], { a: session() }, { a: a.a });
+    w.start();
+    await flush();
+    a.pending.shift()!.resolve();
+    await flush();
+    w.select("a");
+    await flush();
+    a.pending.shift()!.resolve();
+    await flush();
+    w.unblock("a");
+    a.pending.shift()!.resolve();
+    await flush();
+    expect(on(IPC.evInventory)).toEqual([]);
+    w.stop();
+  });
+
   it("unblock goes back to connecting and polls at once", async () => {
     const s = session("invalid");
     const a = api();

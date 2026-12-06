@@ -217,6 +217,60 @@ describe("fetchPrivileges", () => {
     expect(bodies[0]).toContain("<privId>VirtualMachine.Interact.PowerOn</privId>");
   });
 
+  it("replays once with the new session key when the call logged in again", async () => {
+    const bodies: string[] = [];
+    let key = "old-key";
+    const s: VimCaller = {
+      serviceContent: async () => sc,
+      sessionKey: () => key,
+      call: async (b: string) => {
+        bodies.push(b);
+        // the first call hits NotAuthenticated inside VimSession, which logs in again and replays it
+        if (bodies.length === 1) key = "new-key";
+        return body("HasPrivilegeOnEntities.xml");
+      },
+    };
+    const p = await fetchPrivileges(s, ["vm-14"], ["VirtualMachine.Interact.PowerOn"]);
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).toContain("<sessionId>old-key</sessionId>");
+    expect(bodies[1]).toContain("<sessionId>new-key</sessionId>");
+    expect(p["vm-14"]?.["VirtualMachine.Interact.PowerOn"]).toBe(true);
+  });
+
+  it("a session never logged in (empty key) gets the answer of the logged-in replay", async () => {
+    const bodies: string[] = [];
+    let key = "";
+    const s: VimCaller = {
+      serviceContent: async () => sc,
+      sessionKey: () => key,
+      call: async (b: string) => {
+        bodies.push(b);
+        if (bodies.length === 1) {
+          key = "k1";
+          return body("HasPrivilegeOnEntities-denied.xml");
+        }
+        return body("HasPrivilegeOnEntities.xml");
+      },
+    };
+    const p = await fetchPrivileges(s, ["vm-14"], ["VirtualMachine.Interact.PowerOn"]);
+    expect(bodies[1]).toContain("<sessionId>k1</sessionId>");
+    expect(p["vm-14"]?.["VirtualMachine.Interact.PowerOn"]).toBe(true);
+  });
+
+  it("does not loop when the key keeps changing", async () => {
+    let n = 0;
+    const s: VimCaller = {
+      serviceContent: async () => sc,
+      sessionKey: () => `k${n}`,
+      call: async () => {
+        n++;
+        return body("HasPrivilegeOnEntities.xml");
+      },
+    };
+    await fetchPrivileges(s, ["vm-14"], ["VirtualMachine.Interact.PowerOn"]);
+    expect(n).toBe(2);
+  });
+
   it("returns empty without a call when no ids", async () => {
     const { s, bodies } = fake([]);
     expect(await fetchPrivileges(s, [], ["x"])).toEqual({});

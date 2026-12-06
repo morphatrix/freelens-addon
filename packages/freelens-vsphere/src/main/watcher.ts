@@ -147,6 +147,15 @@ export class HostWatcher {
     this.pollOrRerun(rt);
   }
 
+  /**
+   * The host's session is being replaced: the answer of a poll in flight on the old session is dropped. The state
+   * and the timer are left as they are (a host in auth stays silent).
+   */
+  invalidate(hostId: string): void {
+    const rt = this.runtimes.get(hostId);
+    if (rt) rt.gen++;
+  }
+
   states(): HostState[] {
     return this.deps
       .hosts()

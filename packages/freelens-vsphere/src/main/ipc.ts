@@ -41,7 +41,7 @@ export interface IpcDeps {
   registry: Registry;
   secrets: Secrets;
   sessions: Sessions;
-  watcher: Pick<HostWatcher, "states" | "select" | "refresh" | "unblock">;
+  watcher: Pick<HostWatcher, "states" | "select" | "refresh" | "unblock" | "invalidate">;
   probeTls?: (address: string, port: number, opts: { extraCa?: string }) => Promise<TlsProbe>;
   negotiate?: Negotiate;
   createTransport?: CreateTransport;
@@ -158,8 +158,13 @@ export interface Sessions {
   get(hostId: string): Promise<VimSession>;
   /** The cached session, if one is built or being built; never builds one. */
   peek(hostId: string): Promise<VimSession> | undefined;
-  /** Forgets the session at once, then logs it out (best effort). */
+  /** Forgets the session at once (its credentials are refused from then on), then logs it out (best effort). */
   drop(hostId: string): Promise<void>;
+  /**
+   * Holds the host while its configuration and password are rewritten: get waits until the returned release is
+   * called, and no session of the host gets its credentials meanwhile.
+   */
+  hold(hostId: string): () => void;
   /** Drops every session. */
   dropAll(): Promise<void>;
 }
@@ -175,8 +180,12 @@ export function createSessions(
   const cache = new Map<string, Promise<VimSession>>();
   /** Sessions dropped: their credentials are refused, so a poll still holding one can never log in with it. */
   const dropped = new WeakSet<Promise<VimSession>>();
+  /** Hosts held by a save in progress, with the promise that the release resolves. */
+  const gates = new Map<string, Promise<void>>();
 
   const get = (hostId: string): Promise<VimSession> => {
+    const gate = gates.get(hostId);
+    if (gate) return gate.then(() => get(hostId));
     const cached = cache.get(hostId);
     if (cached) return cached;
     const host = registry.get(hostId);
@@ -185,6 +194,7 @@ export function createSessions(
     let built: Promise<VimSession> | undefined;
     const creds = async () => {
       if (!built || dropped.has(built)) throw new Error("session fermee");
+      if (gates.has(hostId)) throw new Error("enregistrement en cours");
       let password: string;
       try {
         password = await secrets.getPassword(hostId);
@@ -214,10 +224,23 @@ export function createSessions(
     await s?.logout().catch(() => undefined);
   };
 
+  const hold = (hostId: string): (() => void) => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    gates.set(hostId, gate);
+    return () => {
+      if (gates.get(hostId) === gate) gates.delete(hostId);
+      release();
+    };
+  };
+
   return {
     get,
     peek: (hostId) => cache.get(hostId),
     drop,
+    hold,
     dropAll: async () => {
       await Promise.all([...cache.keys()].map(drop));
     },
@@ -280,22 +303,35 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
       const host: HostConfig = { id: existing?.id ?? newId(), ...fields };
       const previous = existing ? await secrets.getPassword(host.id).catch(() => undefined) : undefined;
       const passwordChanged = password !== undefined && password !== previous;
-      if (passwordChanged) await secrets.setPassword(host.id, password);
+      const replace =
+        existing !== undefined && (passwordChanged || !sameEndpoint(existing, fields) || !sameTrust(existing, fields));
+      // Before any write: the old session is forgotten and refused its credentials, no new one is built until
+      // both the password and the registry hold the new values, and a poll in flight on the old session is
+      // dropped. Otherwise a Login could pair the old account or target with the new password. The Logout of the
+      // old session is not awaited (best effort, a vCenter that hangs must not hold the save).
+      const release = replace ? sessions.hold(host.id) : undefined;
       try {
-        await registry.save(host);
-      } catch (e) {
-        // A failed save must not leave the new password behind: restore the old one, or remove it.
-        if (passwordChanged) {
-          if (previous !== undefined) await secrets.setPassword(host.id, previous).catch(() => undefined);
-          else await secrets.delete(host.id).catch(() => undefined);
+        if (replace) {
+          clearPrivileges(host.id);
+          void sessions.drop(host.id).catch(() => undefined);
+          watcher.invalidate(host.id);
         }
-        throw e;
+        if (passwordChanged) await secrets.setPassword(host.id, password);
+        try {
+          await registry.save(host);
+        } catch (e) {
+          // A failed save must not leave the new password behind: restore the old one, or remove it.
+          if (passwordChanged) {
+            if (previous !== undefined) await secrets.setPassword(host.id, previous).catch(() => undefined);
+            else await secrets.delete(host.id).catch(() => undefined);
+          }
+          throw e;
+        }
+      } finally {
+        release?.();
       }
-      if (existing && (passwordChanged || !sameEndpoint(existing, fields) || !sameTrust(existing, fields))) {
-        // Explicit save by the user: a fresh, unblocked session is built on next use.
-        await dropSession(host.id);
-        watcher.unblock(host.id);
-      }
+      // Explicit save by the user: a fresh, unblocked session is built on next use.
+      if (replace) watcher.unblock(host.id);
       refresh();
       return host;
     } catch (e) {

@@ -46,6 +46,8 @@ interface FakeServer {
   answered: string[];
   transports: { opts: SoapTransportOptions; cleared: number }[];
   noPermission?: string;
+  /** Logout never answers (a vCenter that hangs). */
+  hangLogout?: boolean;
   /** Unknown requests are rejected with an error that echoes the body (worst case of a leaky transport). */
 }
 
@@ -76,6 +78,7 @@ function fakeServer(password = PW): FakeServer & { create: (o: SoapTransportOpti
         srv.answered.push(body);
         switch (tag) {
           case "Logout":
+            if (srv.hangLogout) return new Promise<XmlNode>(() => undefined);
             cookie = undefined;
             return xmlBody("<LogoutResponse/>");
           case "CurrentTime":
@@ -109,6 +112,8 @@ function fakeServer(password = PW): FakeServer & { create: (o: SoapTransportOpti
 function harness(opts: { probe?: TlsProbe | Error; password?: string; realWatcher?: boolean } = {}) {
   const handlers = new Map<string, (e: unknown, ...a: unknown[]) => unknown>();
   const hosts = new Map<string, HostConfig>();
+  /** When set, registry.save waits for it (the window between the secret write and the registry write). */
+  const ctl: { saveGate?: Promise<void> } = {};
   const secrets = new Map<string, string>();
   const srv = fakeServer(opts.password ?? PW);
   const negotiated: { address: string; port: number }[] = [];
@@ -120,7 +125,10 @@ function harness(opts: { probe?: TlsProbe | Error; password?: string; realWatche
   const registry = {
     list: () => [...hosts.values()],
     get: (id: string) => hosts.get(id),
-    save: async (h: HostConfig) => void hosts.set(h.id, h),
+    save: async (h: HostConfig) => {
+      if (ctl.saveGate) await ctl.saveGate;
+      hosts.set(h.id, h);
+    },
     delete: async (id: string) => void hosts.delete(id),
   } as unknown as IpcDeps["registry"];
   const secretStore = {
@@ -140,6 +148,7 @@ function harness(opts: { probe?: TlsProbe | Error; password?: string; realWatche
     select: vi.fn(),
     refresh: vi.fn(async () => undefined),
     unblock: vi.fn(),
+    invalidate: vi.fn(),
   };
   const watcher = opts.realWatcher
     ? new HostWatcher({ hosts: () => registry.list(), session: sessions.get, emit })
@@ -167,6 +176,7 @@ function harness(opts: { probe?: TlsProbe | Error; password?: string; realWatche
   const logins = () => srv.bodies.filter((b) => b.startsWith("<Login>")).length;
   const count = (tag: string) => srv.answered.filter((b) => b.startsWith(`<${tag}>`)).length;
   return {
+    ctl,
     call,
     hosts,
     secrets,
@@ -294,6 +304,61 @@ describe("hostsSave", () => {
     const before = h.logins();
     await expect(s1.call("<CurrentTime/>")).rejects.toThrow("session fermee");
     expect(h.logins()).toBe(before);
+  });
+
+  it("no Login mixes the old account or target with the new password while the save is written", async () => {
+    const { h } = await withHost();
+    const s1 = await h.sessions.get(ID1);
+    await s1.login();
+    let finish!: () => void;
+    h.ctl.saveGate = new Promise<void>((r) => {
+      finish = r;
+    });
+    const pending = h.call(
+      IPC.hostsSave,
+      draft({ id: ID1, address: "vc2.corp.lan", username: "other@corp.lan", password: PW2 }),
+    ) as Promise<HostConfig>;
+    await Promise.resolve();
+    // the new password is already stored, the registry still holds the old account and target
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    const before = h.logins();
+    await expect(s1.login()).rejects.toThrow("session fermee");
+    let built = false;
+    const next = h.sessions.get(ID1).then((s) => {
+      built = true;
+      return s;
+    });
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(built).toBe(false);
+    expect(h.logins()).toBe(before);
+    finish();
+    await pending;
+    const s2 = await next;
+    h.srv.password = PW2;
+    await s2.login();
+    const loginBodies = h.srv.bodies.filter((b) => b.startsWith("<Login>"));
+    expect(loginBodies.at(-1)).toContain("<userName>other@corp.lan</userName>");
+    expect(h.srv.transports.at(-1)?.opts.address).toBe("vc2.corp.lan");
+    for (const b of loginBodies) {
+      if (b.includes("<userName>adm@corp.lan</userName>")) expect(b).not.toContain(PW2);
+    }
+  });
+
+  it("drops the old session and invalidates the watcher before writing, without waiting for the Logout", async () => {
+    const { h } = await withHost();
+    const s1 = await h.sessions.get(ID1);
+    await s1.login();
+    h.srv.hangLogout = true;
+    let invalidatedBeforeWrite = false;
+    const save = h.hosts.set.bind(h.hosts);
+    h.hosts.set = (id: string, v: HostConfig) => {
+      invalidatedBeforeWrite = h.watcher.invalidate.mock.calls.some((c) => c[0] === ID1);
+      return save(id, v);
+    };
+    await h.call(IPC.hostsSave, draft({ id: ID1, password: PW2 }));
+    expect(invalidatedBeforeWrite).toBe(true);
+    expect(h.srv.bodies.some((b) => b.startsWith("<Logout>"))).toBe(true);
+    expect(h.watcher.unblock).toHaveBeenCalledWith(ID1);
   });
 
   it("a new fingerprint or extraCa drops the session", async () => {
@@ -534,6 +599,7 @@ describe("vmAction and hostAction", () => {
 describe("privileges", () => {
   it("asks every distinct action privilege once, for valid ids only, and serves the cache after", async () => {
     const { h } = await withHost();
+    await (await h.sessions.get(ID1)).login();
     const p = (await h.call(IPC.privileges, ID1, ["vm-14", "host-9", "../x", "vm-14", 3])) as Privileges;
     expect(p["vm-14"]?.["VirtualMachine.Interact.PowerOn"]).toBe(true);
     expect(Object.keys(p).sort()).toEqual(["host-9", "vm-14"]);
@@ -548,6 +614,7 @@ describe("privileges", () => {
 
   it("fetches only uncached ids, and everything again after 5 min", async () => {
     const { h } = await withHost();
+    await (await h.sessions.get(ID1)).login();
     await h.call(IPC.privileges, ID1, ["vm-14"]);
     await h.call(IPC.privileges, ID1, ["vm-14", "host-9"]);
     const second = h.srv.answered.filter((b) => b.startsWith("<HasPrivilegeOnEntities>"))[1] ?? "";
@@ -560,14 +627,23 @@ describe("privileges", () => {
 
   it("unblock and a dropped session clear the cache", async () => {
     const { h } = await withHost();
+    await (await h.sessions.get(ID1)).login();
     await h.call(IPC.privileges, ID1, ["vm-14"]);
     await h.call(IPC.hostsUnblock, ID1);
     await h.call(IPC.privileges, ID1, ["vm-14"]);
     expect(h.count("HasPrivilegeOnEntities")).toBe(2);
     await h.call(IPC.hostsSave, draft({ id: ID1, password: PW2 }));
     h.srv.password = PW2;
+    await (await h.sessions.get(ID1)).login();
     await h.call(IPC.privileges, ID1, ["vm-14"]);
     expect(h.count("HasPrivilegeOnEntities")).toBe(3);
+  });
+
+  it("on a session not yet logged in, the request is sent again with the real session key", async () => {
+    const { h } = await withHost();
+    await h.call(IPC.privileges, ID1, ["vm-14"]);
+    const sent = h.srv.answered.filter((b) => b.startsWith("<HasPrivilegeOnEntities>"));
+    expect(sent.at(-1)).toContain(`<sessionId>${SESSION_KEY}</sessionId>`);
   });
 
   it("no valid id: no request", async () => {
