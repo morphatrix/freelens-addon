@@ -98,7 +98,13 @@ export function registerVmHandlers(deps: VmDeps): void {
   on(IPC.vmNotesGet, async (hostId: string, vmId: string): Promise<string> => {
     knownHost(hostId);
     vmRefOf(vmId);
-    const props = await fetchProps(await sessions.get(hostId), "VirtualMachine", vmId, ["config.annotation"]);
+    const props = await fetchProps(
+      await sessions.get(hostId),
+      "VirtualMachine",
+      vmId,
+      ["config.annotation"],
+      new Set(["config.annotation"]),
+    );
     return props.get("config.annotation") ?? "";
   });
 

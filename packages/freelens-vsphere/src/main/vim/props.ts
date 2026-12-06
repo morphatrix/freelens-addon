@@ -25,12 +25,13 @@ export async function fetchPropNodes(
   return out;
 }
 
-/** Properties of one managed object, read on demand: path to the text of its `val` (untrimmed). */
+/** Properties of one managed object, read on demand: path to the text of its `val`, trimmed except for the paths in `raw`. */
 export async function fetchProps(
   s: VimCaller,
   type: string,
   id: string,
   paths: string[],
+  raw: ReadonlySet<string> = new Set(),
 ): Promise<Map<string, string>> {
   const specSet =
     `<specSet>${propSet(type, paths)}` +
@@ -40,7 +41,7 @@ export async function fetchProps(
     for (const ps of children(o, "propSet")) {
       const name = text(ps, "name");
       const val = child(ps, "val");
-      if (name && val) out.set(name, val.text);
+      if (name && val) out.set(name, raw.has(name) ? val.text : val.text.trim());
     }
   }
   return out;
