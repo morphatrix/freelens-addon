@@ -1,0 +1,158 @@
+export const DEFAULT_VC_PORT = 443;
+
+export interface HostConfig {
+  id: string;
+  name: string;
+  address: string;
+  port: number;
+  username: string;
+  tlsFingerprint?: string;
+  /** PEM of the VMCA, when the user chose to trust it for this vCenter. */
+  extraCa?: string;
+}
+
+export type HostDraft = Omit<HostConfig, "id"> & { id?: string; password?: string };
+
+export interface HostState {
+  hostId: string;
+  status: "connecting" | "up" | "down" | "auth";
+  error?: string;
+  version?: string;
+  build?: string;
+  apiVersion?: string;
+}
+
+export type VsKind =
+  | "datacenter"
+  | "folder"
+  | "cluster"
+  | "computeResource"
+  | "host"
+  | "resourcePool"
+  | "vapp"
+  | "vm"
+  | "datastore"
+  | "network";
+
+export interface VsObject {
+  id: string;
+  kind: VsKind;
+  name: string;
+  parent?: string;
+  resourcePool?: string;
+  host?: string;
+  powerState?: "poweredOn" | "poweredOff" | "suspended";
+  connectionState?: string;
+  maintenance?: boolean;
+  template?: boolean;
+  cpuUsageMhz?: number;
+  cpuCount?: number;
+  cpuMhzTotal?: number;
+  memUsedMiB?: number;
+  memTotalMiB?: number;
+  storageUsed?: number;
+  storageTotal?: number;
+  uptimeSec?: number;
+  guestOs?: string;
+  toolsStatus?: string;
+  ip?: string;
+  dsType?: string;
+  accessible?: boolean;
+  netKind?: "standard" | "distributed";
+}
+
+export interface TreeNode {
+  id: string;
+  kind: VsKind | "storageGroup" | "networkGroup";
+  name: string;
+  children: TreeNode[];
+}
+
+export interface VsTask {
+  key: string;
+  descriptionId: string;
+  entityId?: string;
+  entityName?: string;
+  user?: string;
+  state: "queued" | "running" | "success" | "error";
+  progress?: number;
+  error?: string;
+  queued: string;
+  started?: string;
+  completed?: string;
+}
+
+export interface VsEvent {
+  key: number;
+  created: string;
+  user?: string;
+  message: string;
+  entityId?: string;
+  kind: "info" | "warning" | "error";
+}
+
+export type VmAction = "powerOn" | "powerOff" | "suspend" | "reset" | "shutdownGuest" | "rebootGuest";
+export type HostAction = "enterMaintenance" | "exitMaintenance";
+
+/** Actions the UI confirms before running: every one except the non-destructive powerOn and exitMaintenance. */
+export const CONFIRM_ACTIONS: ReadonlySet<VmAction | HostAction> = new Set<VmAction | HostAction>([
+  "powerOff",
+  "suspend",
+  "reset",
+  "shutdownGuest",
+  "rebootGuest",
+  "enterMaintenance",
+]);
+
+/** vCenter privilege checked before offering an action. */
+export const ACTION_PRIVILEGE: Record<VmAction | HostAction, string> = {
+  powerOn: "VirtualMachine.Interact.PowerOn",
+  powerOff: "VirtualMachine.Interact.PowerOff",
+  shutdownGuest: "VirtualMachine.Interact.PowerOff",
+  suspend: "VirtualMachine.Interact.Suspend",
+  reset: "VirtualMachine.Interact.Reset",
+  rebootGuest: "VirtualMachine.Interact.Reset",
+  enterMaintenance: "Host.Config.Maintenance",
+  exitMaintenance: "Host.Config.Maintenance",
+};
+
+/** MoRef to privilege id to granted. */
+export type Privileges = Record<string, Record<string, boolean>>;
+
+export interface TlsProbe {
+  trusted: boolean;
+  fingerprint: string;
+  subject: string;
+  issuer: string;
+  validTo: string;
+  error?: string;
+}
+
+export interface ConnectionTest {
+  ok: boolean;
+  version?: string;
+  build?: string;
+  apiVersion?: string;
+  tls?: TlsProbe;
+  error?: string;
+  authRefused?: boolean;
+}
+
+export const IPC = {
+  hostsList: "hosts:list",
+  hostsStates: "hosts:states",
+  hostsSave: "hosts:save",
+  hostsDelete: "hosts:delete",
+  hostsTest: "hosts:test",
+  watchSelect: "watch:select",
+  watchRefresh: "watch:refresh",
+  hostsTrustVmca: "hosts:trust-vmca",
+  vmAction: "vm:action",
+  hostAction: "host:action",
+  privileges: "privileges:get",
+  taskInfo: "task:info",
+  events: "events:list",
+  evHostsState: "ev:hosts-state",
+  evInventory: "ev:inventory",
+  evTasks: "ev:tasks",
+} as const;
