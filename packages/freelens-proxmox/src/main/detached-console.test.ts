@@ -256,6 +256,18 @@ describe("DetachedConsoles", () => {
     await expect(call(w, detachedInitChannel)).rejects.toThrow("refusee");
   });
 
+  it("does not read webContents.id when the window closes", async () => {
+    const { d, windows } = setup();
+    await d.open({ id: HOST }, vm);
+    const w = windows[0]!;
+    Object.defineProperty(w.webContents, "id", {
+      get() {
+        throw new Error("Object has been destroyed");
+      },
+    });
+    expect(() => w.handlers.get("closed")!()).not.toThrow();
+  });
+
   it("stops a session whose window closed during the start", async () => {
     const { d, windows, call, consoles } = setup();
     await d.open({ id: HOST }, vm);

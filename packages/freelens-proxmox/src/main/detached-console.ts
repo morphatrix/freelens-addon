@@ -148,6 +148,7 @@ export class DetachedConsoles {
       },
     });
     const wc = win.webContents;
+    const wcId = wc.id;
     const binding: Binding = {
       hostId: host.id,
       node: guest.node,
@@ -160,11 +161,11 @@ export class DetachedConsoles {
       closed: false,
     };
     this.byKey.set(key, binding);
-    this.bySender.set(wc.id, binding);
+    this.bySender.set(wcId, binding);
     win.on("closed", () => {
       binding.closed = true;
       if (this.byKey.get(key) === binding) this.byKey.delete(key);
-      if (this.bySender.get(wc.id) === binding) this.bySender.delete(wc.id);
+      if (this.bySender.get(wcId) === binding) this.bySender.delete(wcId);
       this.stopSessions(binding);
     });
     wc.setWindowOpenHandler(() => ({ action: "deny" }));
