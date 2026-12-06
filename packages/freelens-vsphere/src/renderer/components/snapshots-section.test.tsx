@@ -208,6 +208,29 @@ describe("SnapshotsSection", () => {
     expect(screen.getByTestId("snap-snapshot-3").textContent).toContain("VM suspendue");
   });
 
+  it("caps the indentation of a deep tree", async () => {
+    let node = snap("snapshot-15", "n15");
+    for (let i = 14; i >= 1; i--) node = snap(`snapshot-${i}`, `n${i}`, [node]);
+    setup(list({ ...info, roots: [node] }));
+    await screen.findByText("n15");
+    expect(screen.getByTestId("snap-snapshot-11").style.paddingLeft).toBe("160px");
+    expect(screen.getByTestId("snap-snapshot-15").style.paddingLeft).toBe("160px");
+  });
+
+  it("prefills the rename description with one main accepts", async () => {
+    const dirty = { ...snap("snapshot-1", "a"), description: `l1\r\nl2\tx\u0001y${"z".repeat(600)}` };
+    const { invoke } = setup(list({ ...info, roots: [dirty] }));
+    await screen.findByText("a");
+    fireEvent.click(screen.getByText("Renommer"));
+    const ta = screen.getByLabelText("Description") as HTMLTextAreaElement;
+    expect(ta.value.length).toBe(512);
+    expect(ta.value.startsWith("l1\nl2 xyzzz")).toBe(true);
+    fireEvent.submit(screen.getByRole("form", { name: "Renommer le snapshot" }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(IPC.snapshotRename, "a", "vm-1", "snapshot-1", "a", ta.value),
+    );
+  });
+
   it("shows the IPC error", async () => {
     setup((ch) => {
       if (ch === IPC.snapshotList) throw new Error("boom");

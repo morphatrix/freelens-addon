@@ -24,6 +24,18 @@ type Mode = { kind: "none" } | { kind: "create" } | { kind: "rename"; snap: VsSn
 
 const STATE_LABEL: Record<string, string> = { poweredOn: "allumée", poweredOff: "éteinte", suspended: "suspendue" };
 
+const MAX_DESCRIPTION = 512;
+const MAX_INDENT = 10;
+
+/** Same rules as main: no CR, tabs become spaces, other control characters dropped, 512 characters at most. */
+function normalizeDescription(v: string): string {
+  return v
+    .replace(/\r/g, "")
+    .replace(/\t/g, " ")
+    .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, "")
+    .slice(0, MAX_DESCRIPTION);
+}
+
 function flatten(roots: VsSnapshot[]): { snap: VsSnapshot; depth: number }[] {
   const out: { snap: VsSnapshot; depth: number }[] = [];
   const walk = (list: VsSnapshot[], depth: number) => {
@@ -156,7 +168,7 @@ export const SnapshotsSection = observer(({ store, ipc, hostId, vm, onTask }: Sn
         <RenameSnapshotForm
           key={mode.snap.id}
           name={mode.snap.name}
-          description={mode.snap.description}
+          description={normalizeDescription(mode.snap.description)}
           busy={busy}
           onCancel={() => setMode({ kind: "none" })}
           onSubmit={(n, d) => void call("Renommer", IPC.snapshotRename, mode.snap.id, n, d)}
@@ -166,7 +178,7 @@ export const SnapshotsSection = observer(({ store, ipc, hostId, vm, onTask }: Sn
         <div style={{ color: "var(--textColorSecondary)" }}>Aucun snapshot</div>
       )}
       {rows.map(({ snap, depth }) => (
-        <div key={snap.id} data-testid={`snap-${snap.id}`} style={{ paddingLeft: depth * 16, marginBottom: 8 }}>
+        <div key={snap.id} data-testid={`snap-${snap.id}`} style={{ paddingLeft: Math.min(depth, MAX_INDENT) * 16, marginBottom: 8 }}>
           <div>
             <b>{snap.name}</b>
             {snap.id === info?.current && <span style={{ color: "var(--colorSuccess)" }}> (courant)</span>}
