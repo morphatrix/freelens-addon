@@ -1,5 +1,5 @@
 import { action, computed, observable, observableRef, reaction, runInAction } from "mobx";
-import { ACTION_PRIVILEGE, CONSOLE_HOST_CHANGED, CONSOLE_PRIVILEGE, IPC } from "../common/types";
+import { ACTION_PRIVILEGE, CONSOLE_DETACHED, CONSOLE_HOST_CHANGED, CONSOLE_PRIVILEGE, IPC } from "../common/types";
 import { errorMessage } from "./format";
 
 import type {
@@ -197,7 +197,7 @@ export class VsphereStore {
   /** The session of the tab ended; a tab whose vCenter was deleted or modified has nothing left to show. */
   @action consoleEnded(key: string, reason: string | null): void {
     if (!this.consoleTabs.some((t) => t.key === key)) return;
-    if (reason === CONSOLE_HOST_CHANGED) this.closeConsole(key);
+    if (reason === CONSOLE_HOST_CHANGED || reason === CONSOLE_DETACHED) this.closeConsole(key);
     else this.endedConsoles.add(key);
   }
 

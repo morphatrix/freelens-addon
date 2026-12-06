@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { moRefType } from "../common/inventory";
-import { ACTION_PRIVILEGE, CONSOLE_HOST_CHANGED, CONSOLE_PRIVILEGE, IPC } from "../common/types";
+import { ACTION_PRIVILEGE, CONSOLE_DETACHED, CONSOLE_HOST_CHANGED, CONSOLE_PRIVILEGE, IPC } from "../common/types";
 import {
   isAddress,
   isHostAction,
@@ -63,7 +63,7 @@ export interface IpcDeps {
   fetchVmcaRoots?: (address: string, port: number, leafFingerprint: string) => Promise<string[]>;
   newId?: () => string;
   now?: () => number;
-  consoles: Pick<ConsoleManager, "start" | "send" | "stop" | "stopHost">;
+  consoles: Pick<ConsoleManager, "start" | "send" | "stop" | "stopHost" | "stopVm">;
   /** Closes the vCenter console windows of the host. */
   closeConsoleWindows?: (hostId: string) => void;
   /** Closes the detached console windows of the host. */
@@ -660,6 +660,8 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
   on(IPC.consoleDetach, async (hostId: unknown, vmId: unknown, vmName: unknown): Promise<void> => {
     const { host, vm } = windowTarget(hostId, vmId, vmName);
     if (!host || !deps.consoleDetach) throw new Error("fenetre console indisponible");
+    // The detached window opens its own session: the panel ones end first, so two connections never overlap.
+    consoles.stopVm(host.id, vm.id, CONSOLE_DETACHED);
     await deps.consoleDetach(host, vm);
   });
 }

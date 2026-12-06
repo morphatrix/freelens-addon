@@ -23,7 +23,7 @@ const MODE_TITLE =
   "Caractères : les caractères tapés sur le Mac sont envoyés (invité en clavier US, accents possiblement perdus).";
 
 /** Errors for which the ESXi cannot be used from here, while the vCenter's own console may still work. */
-const FALLBACK_ERRORS = ["ESXi injoignable", "certificat ESXi non reconnu", CONSOLE_REFUSED_PREFIX];
+const FALLBACK_ERRORS = ["ESXi injoignable", "ESXi muet", "certificat ESXi non reconnu", CONSOLE_REFUSED_PREFIX];
 
 /**
  * One noVNC screen bound to one VM. The session and the RFB object are created in the effect and both disposed in its

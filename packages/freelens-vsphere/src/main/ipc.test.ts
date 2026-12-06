@@ -164,7 +164,11 @@ function harness(opts: HarnessOptions = {}) {
     send: vi.fn(),
     stop: vi.fn(),
     stopHost: vi.fn(),
+    stopVm: vi.fn(),
   };
+  const calls: string[] = [];
+  consoles.stopVm.mockImplementation(() => void calls.push("stopVm"));
+  const consoleDetach = vi.fn(async (_host: HostConfig, _vm: unknown): Promise<void> => void calls.push("detach"));
   const closeConsoleWindows = vi.fn();
   const endConsoles = (id: string, reason: string) => {
     consoles.stopHost(id, reason);
@@ -210,6 +214,7 @@ function harness(opts: HarnessOptions = {}) {
     now: () => now,
     consoles,
     consoleWindow,
+    consoleDetach,
     closeConsoleWindows,
   };
   registerHandlers({ handle: (ch, fn) => void handlers.set(ch, fn) }, deps);
@@ -225,6 +230,8 @@ function harness(opts: HarnessOptions = {}) {
     callFrom,
     consoles,
     consoleWindow,
+    consoleDetach,
+    calls,
     closeConsoleWindows,
     hosts,
     secrets,
@@ -1098,6 +1105,15 @@ describe("console", () => {
     await h.sessions.drop(ID1);
     await expect(s.login()).rejects.toThrow();
     expect(h.consoles.stopHost).not.toHaveBeenCalledWith(ID1, CONSOLE_BLOCKED);
+  });
+
+  it("consoleDetach stops the panel consoles of the VM before opening the window", async () => {
+    const { h } = await withHost();
+    await h.call(IPC.consoleDetach, ID1, "vm-14", "web 01");
+    expect(h.consoles.stopVm).toHaveBeenCalledWith(ID1, "vm-14", "console detachee");
+    expect(h.calls).toEqual(["stopVm", "detach"]);
+    await expect(h.call(IPC.consoleDetach, ID1, "host-9", "a")).rejects.toThrow("vm invalide");
+    expect(h.consoles.stopVm).toHaveBeenCalledTimes(1);
   });
 
   it("consoleWindow validates, then opens the window with the host, its session and the VM", async () => {

@@ -54,6 +54,7 @@ function setup(over: { blocked?: boolean; open?: () => Promise<FakeWs>; hosts?: 
     session: (id) => (hosts.includes(id) ? session : undefined),
     tls: (id) => (hosts.includes(id) ? { extraCa: `ca-${id}` } : undefined),
     emit,
+    firstFrameTimeoutMs: 0,
     open: (t, tls) => {
       opened.push({ t, tls });
       if (over.open) return over.open() as unknown as Promise<WebSocket>;
@@ -317,6 +318,7 @@ describe("ConsoleManager", () => {
       session: () => s.session,
       tls: () => ({}),
       emit: s.emit,
+      firstFrameTimeoutMs: 0,
       open: () => {
         if (fail) return Promise.reject(new Error("ESXi injoignable (10.0.0.49:443)"));
         const ws = new FakeWs();
@@ -375,5 +377,153 @@ describe("ConsoleManager", () => {
     await expect(s.mgr.start(o, A, "h1", "vm-14")).rejects.toThrow("ESXi injoignable (10.0.0.49:443)");
     expect(o.listenerCount("destroyed")).toBe(0);
     await expect(s.mgr.start(o, A, "h1", "vm-14")).rejects.toThrow("ESXi injoignable");
+  });
+
+  it("stopVm termine les consoles du panneau de la VM avec la raison, pas celles des autres VM", async () => {
+    const s = setup();
+    await s.mgr.start(new FakeOwner(), A, "h1", "vm-14");
+    await s.mgr.start(new FakeOwner(), B, "h1", "vm-15");
+    s.mgr.stopVm("h1", "vm-14", "console detachee");
+    expect(s.sockets[0]!.closed).toBe(1);
+    expect(s.sockets[1]!.closed).toBe(0);
+    expect(s.ends()).toEqual([[IPC.evConsoleEnd, A, "console detachee"]]);
+  });
+
+  it("stopVm annule un start en cours avec la raison et laisse les sessions a sink propre", async () => {
+    const s = setup();
+    const sink = vi.fn();
+    await s.mgr.start(new FakeOwner(), A, "h1", "vm-14", sink);
+    s.mgr.stopVm("h1", "vm-14", "console detachee");
+    expect(s.sockets[0]!.closed).toBe(0);
+    let resolve!: (ws: FakeWs) => void;
+    const t = setup({ open: () => new Promise<FakeWs>((r) => (resolve = r)) });
+    const p = t.mgr.start(new FakeOwner(), B, "h1", "vm-14");
+    await vi.waitFor(() => expect(t.opened).toHaveLength(1));
+    t.mgr.stopVm("h1", "vm-14", "console detachee");
+    const ws = new FakeWs();
+    resolve(ws);
+    await expect(p).rejects.toThrow("console detachee");
+    expect(ws.closed).toBe(1);
+  });
+});
+
+describe("ConsoleManager, silence de l ESXi", () => {
+  const frame = (n: number) => Buffer.from([n]);
+
+  function silentSetup(plan: ("silent" | "speak")[]) {
+    const sockets: FakeWs[] = [];
+    let bodies = 0;
+    const session: ConsoleSession = {
+      loginBlocked: false,
+      call: async () => {
+        bodies++;
+        return ticketBody();
+      },
+    };
+    const emit = vi.fn();
+    const mgr = new ConsoleManager({
+      session: () => session,
+      tls: () => ({}),
+      emit,
+      firstFrameTimeoutMs: 5000,
+      open: () => {
+        const ws = new FakeWs();
+        sockets.push(ws);
+        const mode = plan[sockets.length - 1] ?? "silent";
+        if (mode === "speak") {
+          setTimeout(() => {
+            ws.emit("message", frame(1));
+            ws.emit("message", frame(2));
+          }, 10);
+        }
+        return Promise.resolve(ws as unknown as WebSocket);
+      },
+    });
+    return { mgr, sockets, emit, tickets: () => bodies };
+  }
+
+  const binaries = (emit: ReturnType<typeof vi.fn>) =>
+    emit.mock.calls.filter((c) => c[0] === IPC.evConsoleBinary).map((c) => [...(c[2] as Uint8Array)]);
+
+  it("premiere trame dans le delai: start aboutit, trames emises dans l ordre dont la premiere", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = silentSetup(["speak"]);
+      const p = s.mgr.start(new FakeOwner(), A, "h1", "vm-14");
+      await vi.advanceTimersByTimeAsync(10);
+      await p;
+      expect(s.tickets()).toBe(1);
+      expect(binaries(s.emit)).toEqual([[1], [2]]);
+      s.sockets[0]!.emit("message", frame(3));
+      expect(binaries(s.emit)).toEqual([[1], [2], [3]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("premiere tentative muette puis succes: deux tickets, premier socket ferme", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = silentSetup(["silent", "speak"]);
+      const p = s.mgr.start(new FakeOwner(), A, "h1", "vm-14");
+      await vi.advanceTimersByTimeAsync(5020);
+      await p;
+      expect(s.tickets()).toBe(2);
+      expect(s.sockets).toHaveLength(2);
+      expect(s.sockets[0]!.closed).toBe(1);
+      expect(s.sockets[1]!.closed).toBe(0);
+      expect(binaries(s.emit)).toEqual([[1], [2]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("deux tentatives muettes: ESXi muet, les deux sockets fermes", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = silentSetup(["silent", "silent"]);
+      const p = s.mgr.start(new FakeOwner(), A, "h1", "vm-14");
+      const assertion = expect(p).rejects.toThrow("ESXi muet (10.0.0.49:443)");
+      await vi.advanceTimersByTimeAsync(10000);
+      await assertion;
+      expect(s.tickets()).toBe(2);
+      expect(s.sockets.map((w) => w.closed)).toEqual([1, 1]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stop pendant l attente: socket ferme, start echoue avec la raison de l annulation", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = silentSetup(["silent"]);
+      const p = s.mgr.start(new FakeOwner(), A, "h1", "vm-14");
+      const assertion = expect(p).rejects.toThrow("session arretee");
+      await vi.advanceTimersByTimeAsync(1000);
+      s.mgr.stop(A);
+      await assertion;
+      expect(s.sockets).toHaveLength(1);
+      expect(s.sockets[0]!.closed).toBe(1);
+      expect(s.tickets()).toBe(1);
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(s.tickets()).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("changement d hote pendant l attente: raison de main", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = silentSetup(["silent"]);
+      const p = s.mgr.start(new FakeOwner(), A, "h1", "vm-14");
+      const assertion = expect(p).rejects.toThrow("hote supprime ou modifie");
+      await vi.advanceTimersByTimeAsync(1000);
+      s.mgr.stopHost("h1", "hote supprime ou modifie");
+      await assertion;
+      expect(s.sockets[0]!.closed).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

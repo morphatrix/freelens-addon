@@ -1,4 +1,4 @@
-import { CONSOLE_HOST_CHANGED, CONSOLE_REFUSED_PREFIX } from "../common/types";
+import { CONSOLE_DETACHED, CONSOLE_HOST_CHANGED, CONSOLE_REFUSED_PREFIX } from "../common/types";
 
 import type { HostAction, HostState, VmAction, VsKind, VsObject, VsTask } from "../common/types";
 
@@ -198,6 +198,7 @@ const UI_ERRORS: Record<string, string> = {
   "fenetre console indisponible": "Fenêtre console indisponible.",
   "nom de VM invalide": "Nom de VM invalide.",
   [CONSOLE_HOST_CHANGED]: "Hôte supprimé ou modifié.",
+  [CONSOLE_DETACHED]: "Console détachée dans une fenêtre",
   "fenetre inconnue": "Fenêtre inconnue.",
 };
 
@@ -209,6 +210,7 @@ const UI_PATTERNS: [RegExp, (m: RegExpMatchArray) => string][] = [
   ],
   [new RegExp(`^${CONSOLE_REFUSED_PREFIX} \\(HTTP (\\d+)\\)$`), (m) => `Console refusée par l’ESXi (HTTP ${m[1]})`],
   [/^connexion impossible: (.+)$/, (m) => `Connexion impossible : ${m[1]}`],
+  [/^ESXi muet \((.+)\)$/, () => "L’ESXi ne répond pas sur la console"],
   [/^timeout apres (\d+) ms$/, (m) => `Délai dépassé (${m[1]} ms)`],
 ];
 

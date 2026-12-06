@@ -20,7 +20,12 @@ export interface ConsoleManagerDeps {
   emit: (channel: string, ...args: unknown[]) => void;
   /** Opens the WebSocket to the ESXi (tests); openWebmks by default. */
   open?: (t: WebmksTicket, tls: TlsOptions) => Promise<WebSocket>;
+  /** How long to wait for the ESXi first message after the WebSocket opens (tests); 0 disables the wait. */
+  firstFrameTimeoutMs?: number;
 }
+
+/** The ESXi is expected to speak first (RFB version): silence for this long after the open means a dead socket. */
+export const FIRST_FRAME_TIMEOUT_MS = 5000;
 
 /** Where the frames and the end of one session go; deps.emit (broadcast) by default. */
 export type ConsoleSink = (channel: string, ...args: unknown[]) => void;
@@ -48,6 +53,8 @@ interface Pending {
   cancelled: boolean;
   /** Set when main, not the renderer, cancelled the start: the start fails with it. */
   reason?: string;
+  /** Wakes the wait for the first frame so that a cancellation is seen at once. */
+  wake?: () => void;
 }
 
 interface OwnerEntry {
@@ -99,17 +106,31 @@ export class ConsoleManager {
       if (!session || !tls) throw new Error("hote inconnu");
       if (p.cancelled) throw this.cancelled(p);
       if (session.loginBlocked) throw new Error("connexion bloquee");
-      const ticket = await acquireWebmksTicket(session, vmId);
-      if (p.cancelled) throw this.cancelled(p);
-      const ws = await (this.deps.open ?? openWebmks)(ticket, tls);
-      const s: Session = { hostId, key, ws };
-      this.attach(id, s);
-      if (p.cancelled) {
-        this.finish(s);
-        throw this.cancelled(p);
+      const open = this.deps.open ?? openWebmks;
+      const timeoutMs = this.deps.firstFrameTimeoutMs ?? FIRST_FRAME_TIMEOUT_MS;
+      let first: { ws: WebSocket; frames: Buffer[]; release: () => void } | undefined;
+      let lastTicket: WebmksTicket | undefined;
+      // The ESXi sometimes accepts the WebSocket and then never speaks: one more attempt with a new ticket.
+      for (let attempt = 0; attempt < 2 && !first; attempt++) {
+        const ticket = await acquireWebmksTicket(session, vmId);
+        lastTicket = ticket;
+        if (p.cancelled) throw this.cancelled(p);
+        const ws = await open(ticket, tls);
+        if (p.cancelled) {
+          this.closeWs(ws);
+          throw this.cancelled(p);
+        }
+        const got = await this.waitFirstFrame(ws, p, timeoutMs);
+        if (got) first = { ws, ...got };
       }
+      if (!first) throw new Error(`ESXi muet (${lastTicket?.host}:${lastTicket?.port})`);
+      const s: Session = { hostId, key, ws: first.ws };
+      // Nothing awaits between here and the registration: no frame can slip in between the two listeners.
+      first.release();
+      this.attach(id, s);
       for (const [other, o] of [...this.sessions]) if (o.key === key) this.end(other, REPLACED);
       this.sessions.set(id, s);
+      for (const buf of first.frames) this.emitTo(id, IPC.evConsoleBinary, id, new Uint8Array(buf));
     } catch (e) {
       // Once cancelled, the reason of the cancellation is what the caller is told, not a later network error.
       throw p.cancelled ? this.cancelled(p) : e;
@@ -117,6 +138,78 @@ export class ConsoleManager {
       this.pending.delete(id);
       if (!this.sessions.has(id)) this.unbind(id);
     }
+  }
+
+  /**
+   * Waits for the first message of a freshly opened WebSocket; the frames received meanwhile are returned in order,
+   * and keep filling the array until release() (the same tick may carry several messages). Returns undefined when the ESXi stayed silent (the socket is closed). Throws on error, close or cancellation
+   * (the socket is closed too).
+   */
+  private waitFirstFrame(
+    ws: WebSocket,
+    p: Pending,
+    timeoutMs: number,
+  ): Promise<{ frames: Buffer[]; release: () => void } | undefined> {
+    if (timeoutMs <= 0) return Promise.resolve({ frames: [], release: () => undefined });
+    return new Promise((resolve, reject) => {
+      const frames: Buffer[] = [];
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const release = () => ws.removeListener("message", onMessage);
+      const cleanup = () => {
+        clearTimeout(timer);
+        p.wake = undefined;
+        release();
+        ws.removeListener("error", onError);
+        ws.removeListener("close", onClose);
+      };
+      const fail = (e: Error) => {
+        cleanup();
+        this.closeWs(ws);
+        reject(e);
+      };
+      const done = () => {
+        clearTimeout(timer);
+        p.wake = undefined;
+        ws.removeListener("error", onError);
+        ws.removeListener("close", onClose);
+        resolve({ frames, release });
+      };
+      const onMessage = (data: unknown) => {
+        const buf = toBuffer(data);
+        if (buf.length) frames.push(buf);
+        if (frames.length === 1 && buf.length) done();
+      };
+      const onError = (e: Error) => fail(e);
+      const onClose = () => fail(new Error("console fermee par l ESXi"));
+      p.wake = () => fail(this.cancelled(p));
+      ws.on("message", onMessage);
+      ws.on("error", onError);
+      ws.on("close", onClose);
+      timer = setTimeout(() => {
+        cleanup();
+        this.closeWs(ws);
+        resolve(undefined);
+      }, timeoutMs);
+      if (p.cancelled) fail(this.cancelled(p));
+    });
+  }
+
+  private closeWs(ws: WebSocket): void {
+    try {
+      ws.close();
+    } catch {
+      // Already closing.
+    }
+  }
+
+  /**
+   * Ends the panel consoles of a VM (those with no sink of their own, not the ones of a detached window) and tells
+   * their views why, so that a new console can open on that VM with no overlap.
+   */
+  stopVm(hostId: string, vmId: string, reason: string): void {
+    const key = vmKey(hostId, vmId);
+    for (const [id, p] of this.pending) if (p.key === key && !this.sinkOf.has(id)) this.cancel(p, reason);
+    for (const [id, s] of [...this.sessions]) if (s.key === key && !this.sinkOf.has(id)) this.end(id, reason);
   }
 
   /** With owner (IPC), a frame from another webContents than the one that started the session is ignored. */
@@ -135,7 +228,10 @@ export class ConsoleManager {
   stop(id: string, owner?: ConsoleOwner): void {
     if (!this.ownedBy(id, owner)) return;
     const p = this.pending.get(id);
-    if (p) p.cancelled = true;
+    if (p) {
+      p.cancelled = true;
+      p.wake?.();
+    }
     const s = this.sessions.get(id);
     if (!s) return;
     this.forget(id);
@@ -168,6 +264,7 @@ export class ConsoleManager {
     if (p.cancelled) return;
     p.cancelled = true;
     p.reason = reason;
+    p.wake?.();
   }
 
   private cancelled(p: Pending): Error {
