@@ -5,7 +5,9 @@ import { DEFAULT_TIMEOUT_MS } from "./tls";
 
 const MAX_ZIP = 1024 * 1024;
 const MAX_ENTRY = 1024 * 1024;
+const MAX_TOTAL = 4 * 1024 * 1024;
 const MAX_ENTRIES = 4096;
+const MAX_KEPT = 64;
 const EOCD = 0x06054b50;
 const CENTRAL = 0x02014b50;
 const LOCAL = 0x04034b50;
@@ -16,7 +18,8 @@ const bad = (): never => {
 
 /**
  * Minimal zip reader: end of central directory, central entries, local headers, stored (0) and deflate (8).
- * No zip64, no encryption. Only entries accepted by keep are decompressed.
+ * No zip64, no encryption. Only entries accepted by keep are decompressed. Against amplification: at most 64
+ * entries kept, 4 Mio decompressed in all, and two central entries may not share a local header.
  */
 export function readZip(buf: Buffer, keep: (name: string) => boolean): { name: string; data: Buffer }[] {
   if (buf.length > MAX_ZIP) throw new Error("archive trop volumineuse");
@@ -35,6 +38,8 @@ export function readZip(buf: Buffer, keep: (name: string) => boolean): { name: s
   if (count > MAX_ENTRIES || cdOffset + cdSize > eocd) return bad();
 
   const out: { name: string; data: Buffer }[] = [];
+  const offsets = new Set<number>();
+  let total = 0;
   let p = cdOffset;
   for (let n = 0; n < count; n++) {
     if (p + 46 > eocd || buf.readUInt32LE(p) !== CENTRAL) return bad();
@@ -52,6 +57,9 @@ export function readZip(buf: Buffer, keep: (name: string) => boolean): { name: s
     if (!keep(name)) continue;
     if (flags & 1) return bad();
     if (size > MAX_ENTRY) throw new Error("entree trop volumineuse");
+    if (out.length >= MAX_KEPT || total + size > MAX_TOTAL) throw new Error("archive trop volumineuse");
+    if (offsets.has(local)) return bad();
+    offsets.add(local);
     if (local + 30 > buf.length || buf.readUInt32LE(local) !== LOCAL) return bad();
     const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
     if (start + compSize > buf.length) return bad();
@@ -61,7 +69,7 @@ export function readZip(buf: Buffer, keep: (name: string) => boolean): { name: s
       data = raw;
     } else if (method === 8) {
       try {
-        data = zlib.inflateRawSync(raw, { maxOutputLength: MAX_ENTRY });
+        data = zlib.inflateRawSync(raw, { maxOutputLength: Math.max(1, size) });
       } catch {
         return bad();
       }
@@ -69,7 +77,8 @@ export function readZip(buf: Buffer, keep: (name: string) => boolean): { name: s
       continue;
     }
     if (data.length !== size) return bad();
-    out.push({ name, data: Buffer.from(data) });
+    total += size;
+    out.push({ name, data });
   }
   return out;
 }

@@ -12,7 +12,7 @@ const PASSWORD = `p&ss<"w'>d!\\é`;
 const creds = async () => ({ username: "adm@corp.lan", password: PASSWORD });
 
 let srv: TestServer;
-let loginReply: "ok" | "invalid" | "echo";
+let loginReply: "ok" | "invalid" | "echo" | "hang" | "reset";
 let callReply: string[];
 
 beforeAll(async () => {
@@ -21,6 +21,8 @@ beforeAll(async () => {
     if (body.includes("<RetrieveServiceContent>")) return xmlReply(res, 200, fixture("RetrieveServiceContent.xml"));
     if (body.includes("<Login>")) {
       if (loginReply === "invalid") return xmlReply(res, 500, fixture("Login-InvalidLogin.xml"));
+      if (loginReply === "hang") return;
+      if (loginReply === "reset") return req.socket.destroy();
       if (loginReply === "echo") {
         const pw = /<password>(.*)<\/password>/.exec(body)?.[1] ?? "";
         return xmlReply(res, 500, faultXml("SystemError", `bad value ${pw}`));
@@ -159,6 +161,46 @@ describe("VimSession sur serveur local", () => {
     expect(err.message).not.toContain("p&amp;ss&lt;");
     expect(err.message).toContain("***");
     expect(s.authRefused).toBe(false);
+    expect(s.loginError).not.toContain(PASSWORD);
+  });
+
+  it("Login en timeout: bloque toute reconnexion jusqu a resetAuth", async () => {
+    loginReply = "hang";
+    const s = new VimSession(transport(), creds, { loginTimeoutMs: 150 });
+    await expect(s.call(CT)).rejects.toThrow("timeout apres 150 ms");
+    expect(s.loginBlocked).toBe(true);
+    expect(s.authRefused).toBe(false);
+    expect(s.loginError).toBe("timeout apres 150 ms");
+    const before = srv.calls();
+    await expect(s.call(CT)).rejects.toMatchObject({ fault: "LoginBlocked" });
+    await expect(s.login()).rejects.toMatchObject({ fault: "LoginBlocked" });
+    expect(srv.calls()).toBe(before);
+    expect(logins()).toBe(1);
+    s.resetAuth();
+    expect(s.loginBlocked).toBe(false);
+    loginReply = "ok";
+    expect((await s.call(CT)).name).toBe("CurrentTimeResponse");
+    expect(logins()).toBe(2);
+  });
+
+  it("Login en erreur reseau: meme blocage", async () => {
+    loginReply = "reset";
+    const s = new VimSession(transport(), creds);
+    await expect(s.call(CT)).rejects.toThrow(/^connexion impossible/);
+    expect(s.loginBlocked).toBe(true);
+    const before = srv.calls();
+    await expect(s.call(CT)).rejects.toMatchObject({ fault: "LoginBlocked" });
+    expect(srv.calls()).toBe(before);
+    expect(logins()).toBe(1);
+  });
+
+  it("faute autre que InvalidLogin sur Login: meme blocage", async () => {
+    loginReply = "echo";
+    const s = new VimSession(transport(), creds);
+    await expect(s.login()).rejects.toThrow(/SystemError/);
+    expect(s.loginBlocked).toBe(true);
+    await expect(s.call(CT)).rejects.toMatchObject({ fault: "LoginBlocked" });
+    expect(logins()).toBe(1);
   });
 
   it("logout appelle Logout puis oublie cookie et cle", async () => {
@@ -219,6 +261,50 @@ describe("VimSession, reconnexion concurrente", () => {
     expect(res.every((n) => n === ok)).toBe(true);
     expect(f.logins()).toBe(1);
     expect(f.cleared()).toBe(1);
+  });
+
+  it("appels concurrents pendant un login qui echoue: une seule requete Login", async () => {
+    let loginCount = 0;
+    let otherCount = 0;
+    const t: SoapTransport = {
+      async call(body: string) {
+        if (body.includes("<RetrieveServiceContent>")) return sc;
+        if (body.includes("<Login>")) {
+          loginCount++;
+          await new Promise((r) => setTimeout(r, 30));
+          throw new Error("timeout apres 60000 ms");
+        }
+        otherCount++;
+        await new Promise((r) => setTimeout(r, 5));
+        throw new VimFault("NotAuthenticated");
+      },
+      clearCookie() {},
+    };
+    const s = new VimSession(t, creds);
+    const rs = await Promise.allSettled([s.call(CT), s.call(CT), s.call(CT), s.call(CT)]);
+    expect(rs.every((r) => r.status === "rejected")).toBe(true);
+    expect(loginCount).toBe(1);
+    const others = otherCount;
+    await expect(s.call(CT)).rejects.toMatchObject({ fault: "LoginBlocked" });
+    expect(otherCount).toBe(others);
+    expect(loginCount).toBe(1);
+  });
+
+  it("Login recoit son propre timeout de 60 s, les autres appels aucun", async () => {
+    const seen: (number | undefined)[] = [];
+    const t: SoapTransport = {
+      async call(body: string, o?: { timeoutMs?: number }) {
+        seen.push(o?.timeoutMs);
+        if (body.includes("<RetrieveServiceContent>")) return sc;
+        if (body.includes("<Login>")) return loginNode;
+        return ok;
+      },
+      clearCookie() {},
+    };
+    const s = new VimSession(t, creds);
+    await s.login();
+    await s.call(CT);
+    expect(seen).toEqual([undefined, 60000, undefined]);
   });
 
   it("un appel parti avant le login et revenu apres ne relance pas de login", async () => {

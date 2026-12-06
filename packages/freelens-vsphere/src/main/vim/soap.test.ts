@@ -178,6 +178,12 @@ describe("createSoapTransport", () => {
     expect(err.message).toBe("timeout apres 150 ms");
   });
 
+  it("timeout par appel prioritaire", async () => {
+    srv.setHandler(() => {});
+    const err = await rejection(createSoapTransport({ ...base(), timeoutMs: 5000 }).call("<X/>", { timeoutMs: 120 }));
+    expect(err.message).toBe("timeout apres 120 ms");
+  });
+
   it("reponse trop volumineuse", async () => {
     srv.setHandler((_req, res) => xmlReply(res, 200, `<a>${"x".repeat(5000)}</a>`));
     const err = await rejection(createSoapTransport({ ...base(), maxBodyBytes: 1000 }).call("<X/>"));

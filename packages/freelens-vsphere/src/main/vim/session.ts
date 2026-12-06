@@ -17,6 +17,9 @@ export interface ServiceContent {
 
 export type Credentials = () => Promise<{ username: string; password: string }>;
 
+/** Login gets more time than the other calls: an AD identity source can be slow. */
+export const LOGIN_TIMEOUT_MS = 60_000;
+
 const MOREF = /^[A-Za-z0-9_.:-]{1,80}$/;
 
 const isFault = (e: unknown, fault: string): e is VimFault => e instanceof VimFault && e.fault === fault;
@@ -59,24 +62,47 @@ function scrub(e: unknown, secret: string): unknown {
 }
 
 /**
- * vCenter session over a SOAP transport. Anti-lockout: an InvalidLogin sets authRefused, and from then on call and
- * login fail at once without any request until resetAuth. A NotAuthenticated triggers one login, shared by every
- * call that hits it at the same time, and one replay; a second NotAuthenticated propagates.
+ * vCenter session over a SOAP transport. Anti-lockout: every Login request that does not succeed (InvalidLogin,
+ * timeout, network error, any other fault) blocks every later login, automatic or not, until resetAuth: call and
+ * login then fail at once without any request. InvalidLogin also sets authRefused (wrong credentials); any failure
+ * sets loginBlocked and loginError. A NotAuthenticated triggers one login, shared by every call that hits it at the
+ * same time, and one replay; a second NotAuthenticated propagates.
  */
 export class VimSession {
+  /** The last Login was refused with InvalidLogin. Implies loginBlocked. */
   authRefused = false;
+  /** The last Login request failed in any way: no login is attempted until resetAuth. */
+  loginBlocked = false;
+  /** Message of the error that blocked the logins (no password, no cookie). */
+  loginError?: string;
   private sc?: ServiceContent;
   private key = "";
   private loginInFlight?: Promise<void>;
   /** Incremented by every successful login: a call that started before it replays without logging in again. */
   private generation = 0;
-
   private readonly t: SoapTransport;
   private readonly creds: Credentials;
+  private readonly loginTimeoutMs: number;
 
-  constructor(t: SoapTransport, creds: Credentials) {
+  constructor(t: SoapTransport, creds: Credentials, opts: { loginTimeoutMs?: number } = {}) {
     this.t = t;
     this.creds = creds;
+    this.loginTimeoutMs = opts.loginTimeoutMs ?? LOGIN_TIMEOUT_MS;
+  }
+
+  private refuse(message: string): void {
+    this.authRefused = true;
+    this.loginBlocked = true;
+    this.loginError = message;
+  }
+
+  /** The error that call and login reject with while blocked, or undefined. */
+  private blocked(): VimFault | undefined {
+    if (this.authRefused) return new VimFault("InvalidLogin");
+    if (this.loginBlocked) {
+      return new VimFault("LoginBlocked", `connexion bloquee apres un echec du login: ${this.loginError ?? "erreur"}`);
+    }
+    return undefined;
   }
 
   async serviceContent(): Promise<ServiceContent> {
@@ -95,10 +121,13 @@ export class VimSession {
 
   resetAuth(): void {
     this.authRefused = false;
+    this.loginBlocked = false;
+    this.loginError = undefined;
   }
 
   login(): Promise<void> {
-    if (this.authRefused) return Promise.reject(new VimFault("InvalidLogin"));
+    const b = this.blocked();
+    if (b) return Promise.reject(b);
     if (!this.loginInFlight) {
       this.loginInFlight = this.doLogin().finally(() => {
         this.loginInFlight = undefined;
@@ -117,10 +146,14 @@ export class VimSession {
       resp = await this.t.call(
         `<Login><_this type="SessionManager">${xmlEscape(sc.sessionManager)}</_this>` +
           `<userName>${xmlEscape(username)}</userName><password>${xmlEscape(password)}</password></Login>`,
+        { timeoutMs: this.loginTimeoutMs },
       );
     } catch (e) {
+      const err = scrub(e, password);
       if (isFault(e, "InvalidLogin")) this.authRefused = true;
-      throw scrub(e, password);
+      this.loginBlocked = true;
+      this.loginError = err instanceof Error ? err.message : "erreur";
+      throw err;
     }
     const rv = child(resp, "returnval");
     this.key = (rv ? text(rv, "key") : undefined)?.trim() ?? "";
@@ -128,22 +161,24 @@ export class VimSession {
   }
 
   async call(body: string): Promise<XmlNode> {
-    if (this.authRefused) throw new VimFault("InvalidLogin");
+    const b = this.blocked();
+    if (b) throw b;
     if (this.loginInFlight) await this.loginInFlight;
     const gen = this.generation;
     try {
       return await this.t.call(body);
     } catch (e) {
-      if (isFault(e, "InvalidLogin")) this.authRefused = true;
+      if (isFault(e, "InvalidLogin")) this.refuse(e.message);
       if (!isFault(e, "NotAuthenticated")) throw e;
     }
     if (this.generation === gen) await this.login();
     else if (this.loginInFlight) await this.loginInFlight;
-    if (this.authRefused) throw new VimFault("InvalidLogin");
+    const b2 = this.blocked();
+    if (b2) throw b2;
     try {
       return await this.t.call(body);
     } catch (e) {
-      if (isFault(e, "InvalidLogin")) this.authRefused = true;
+      if (isFault(e, "InvalidLogin")) this.refuse(e.message);
       throw e;
     }
   }

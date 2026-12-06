@@ -59,6 +59,42 @@ describe("readZip", () => {
     expect(() => readZip(z, () => true)).toThrow("entree trop volumineuse");
   });
 
+  it("refuse un repertoire central qui repete le meme en-tete local (amplification)", () => {
+    const one = buildZip([{ name: "certs/a.0", data: Buffer.alloc(1024 * 1024) }]);
+    const cdStart = one.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    const eocdStart = one.length - 22;
+    const rec = one.subarray(cdStart, eocdStart);
+    const n = 300;
+    const eocd = Buffer.from(one.subarray(eocdStart));
+    eocd.writeUInt16LE(n, 8);
+    eocd.writeUInt16LE(n, 10);
+    eocd.writeUInt32LE(rec.length * n, 12);
+    const z = Buffer.concat([one.subarray(0, cdStart), ...Array.from({ length: n }, () => rec), eocd]);
+    expect(z.length).toBeLessThan(64 * 1024);
+    expect(() => readZip(z, () => true)).toThrow("archive invalide");
+  });
+
+  it("plafonne le total decompresse a 4 Mio", () => {
+    const z = buildZip(
+      Array.from({ length: 5 }, (_, i) => ({ name: `certs/${i}.0`, data: Buffer.alloc(1024 * 1024) })),
+    );
+    expect(z.length).toBeLessThan(64 * 1024);
+    expect(() => readZip(z, () => true)).toThrow("archive trop volumineuse");
+  });
+
+  it("plafonne le nombre d entrees retenues a 64", () => {
+    const z = buildZip(Array.from({ length: 65 }, (_, i) => ({ name: `certs/${i}.0`, data: pem("x"), method: 0 })));
+    expect(() => readZip(z, () => true)).toThrow("archive trop volumineuse");
+    expect(readZip(z, (n) => n !== "certs/0.0")).toHaveLength(64);
+  });
+
+  it("mode stored sans copie", () => {
+    const z = buildZip([{ name: "certs/a.0", data: Buffer.alloc(16 * 1024, 1), method: 0 }]);
+    const d = readZip(z, () => true)[0].data;
+    expect(d.buffer).toBe(z.buffer);
+    expect(d.byteOffset - z.byteOffset).toBe(30 + "certs/a.0".length);
+  });
+
   it("refuse une taille declaree mensongere", () => {
     const z = buildZip([{ name: "certs/a.0", data: pem("AAAA"), method: 0 }]);
     const cd = z.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));

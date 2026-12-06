@@ -30,9 +30,14 @@ function defaultFaultMessage(fault: string, privilegeId?: string): string {
   }
 }
 
+export interface CallOptions {
+  /** Overrides the transport timeout for this call (Login uses a longer one). */
+  timeoutMs?: number;
+}
+
 export interface SoapTransport {
   /** Sends one SOAP body (the elements inside soapenv:Body) and returns the first child of the answer's Body. */
-  call(body: string): Promise<XmlNode>;
+  call(body: string, opts?: CallOptions): Promise<XmlNode>;
   /** Forgets the session cookie. */
   clearCookie(): void;
 }
@@ -101,7 +106,7 @@ export function createSoapTransport(opts: SoapTransportOptions): SoapTransport {
     clearCookie() {
       cookie = undefined;
     },
-    async call(body: string): Promise<XmlNode> {
+    async call(body: string, callOpts?: CallOptions): Promise<XmlNode> {
       if (!versionOk) throw new TransportError("version d api invalide");
       const payload = Buffer.from(ENVELOPE_START + body + ENVELOPE_END, "utf8");
       const headers: Record<string, string | number> = {
@@ -114,7 +119,7 @@ export function createSoapTransport(opts: SoapTransportOptions): SoapTransport {
         opts.address,
         opts.port,
         { method: "POST", path: "/sdk", headers, body: payload, maxBodyBytes: opts.maxBodyBytes },
-        opts,
+        callOpts?.timeoutMs ? { ...opts, timeoutMs: callOpts.timeoutMs } : opts,
       );
       for (const sc of res.headers["set-cookie"] ?? []) {
         const m = /^\s*vmware_soap_session=([^;]*)/.exec(sc);
