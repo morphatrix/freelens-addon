@@ -217,8 +217,11 @@ export function createSessions(
     };
     // Anti-lockout across restarts: a host blocked before (persisted) gets a session that is blocked from the
     // start, and every new block of this session is persisted.
+    // The store logs a failed write. A dropped session (deactivation, trust-only save) persists only a refused
+    // password: a timeout or a session refused while it was being closed says nothing reliable about the host.
     const onBlocked = (b: LoginBlock) => {
       if (!auth || !built || replaced.has(built)) return;
+      if (dropped.has(built) && !b.refused) return;
       auth.set(hostId, b).catch(() => undefined);
     };
     built = negotiate(host.address, host.port, tls).then((apiVersion) => {

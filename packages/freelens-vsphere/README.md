@@ -51,7 +51,7 @@ Un compte AD se verrouille après quelques échecs. L'extension n'en tente qu'un
 ## Stockage des données
 
 - `hosts.json` (dossier de données de l'extension) : nom, adresse, port, utilisateur, empreinte ou autorité de confiance. Aucun secret.
-- `auth-state.json` (même dossier) : vCenter bloqués après un échec de connexion, avec le message d'erreur. Aucun secret.
+- `auth-state.json` (même dossier) : vCenter bloqués après un échec de connexion, avec le message d'erreur. Aucun secret. S'il est illisible, tous les vCenter enregistrés démarrent bloqués (« état de blocage illisible », « Reconnecter » demande confirmation comme pour un mot de passe refusé) et le fichier est conservé en `auth-state.json.corrupt`.
 - Mot de passe : magasin d'identifiants de Freelens, jamais dans `hosts.json`, jamais renvoyé à l'interface.
 
 ## Installation

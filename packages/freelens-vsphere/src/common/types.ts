@@ -1,5 +1,11 @@
 export const DEFAULT_VC_PORT = 443;
 
+/**
+ * Message of the login block put on a host when its persisted block state cannot be read: the password may already
+ * have been refused, so it is handled like a refused one (no automatic login, confirmation before resending).
+ */
+export const AUTH_STATE_UNREADABLE = "etat de blocage illisible";
+
 export interface HostConfig {
   id: string;
   name: string;

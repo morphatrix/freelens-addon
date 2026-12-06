@@ -1,9 +1,9 @@
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { fixture } from "../../test/vim-server";
-import { IPC } from "../common/types";
+import { AUTH_STATE_UNREADABLE, IPC } from "../common/types";
 import { parseXml, xmlEscape } from "../common/xml";
 import { AuthStateStore } from "./hosts/auth-state";
 import { createSessions, registerHandlers } from "./ipc";
@@ -738,7 +738,7 @@ async function refusedHost(hopts: HarnessOptions = {}) {
 /** Same registry, secrets and auth-state file, new store, new sessions, new watcher: a Freelens restart. */
 async function restart(h: ReturnType<typeof harness>, hopts: HarnessOptions = {}) {
   const h2 = harness({ password: PW2, hosts: h.hosts, secrets: h.secrets, authFile: h.authFile, ...hopts });
-  await h2.auth.load();
+  await h2.auth.load([...h.hosts.keys()]);
   return h2;
 }
 
@@ -849,8 +849,93 @@ describe("auth block persisted across restarts", () => {
     await h.call(IPC.hostsDelete, ID1);
     expect(h.auth.get(ID1)).toBeUndefined();
     const again = new AuthStateStore(h.authFile);
-    await again.load();
+    await again.load([]);
     expect(again.get(ID1)).toBeUndefined();
+  });
+});
+
+describe("unreadable auth state fails safe", () => {
+  /** Two hosts saved with the good password, never blocked; then the auth-state file is overwritten. */
+  async function twoHosts(content: string) {
+    const { h } = await withHost({}, { password: PW });
+    await h.call(IPC.hostsSave, draft({ id: undefined, name: "vc-b" }));
+    expect([...h.hosts.keys()].sort()).toEqual([ID1, ID2].sort());
+    writeFileSync(h.authFile, content);
+    return h;
+  }
+
+  it("corrupt JSON: every registry host is blocked after a restart, zero Login, file renamed", async () => {
+    const h = await twoHosts("{nope");
+    const h2 = await restart(h, { realWatcher: true, password: PW });
+    const w = h2.realWatcher as HostWatcher;
+    w.start();
+    await w.refresh();
+    w.select(ID1);
+    await w.refresh();
+    await expect(h2.call(IPC.events, ID2, null)).rejects.toThrow(AUTH_STATE_UNREADABLE);
+    w.stop();
+    expect(h2.logins()).toBe(0);
+    for (const st of w.states()) {
+      expect(st).toMatchObject({ status: "auth", error: expect.stringContaining(AUTH_STATE_UNREADABLE) });
+    }
+    expect(w.states()).toHaveLength(2);
+    expect(readFileSync(`${h.authFile}.corrupt`, "utf8")).toBe("{nope");
+    const h3 = await restart(h2, { password: PW });
+    await expect((await h3.sessions.get(ID1)).login()).rejects.toThrow(AUTH_STATE_UNREADABLE);
+    expect(h3.logins()).toBe(0);
+  });
+
+  it("an entry with a valid host id but an invalid shape blocks that host only", async () => {
+    const h = await twoHosts(JSON.stringify({ [ID1]: { refused: "yes" } }));
+    const h2 = await restart(h, { password: PW });
+    await expect((await h2.sessions.get(ID1)).login()).rejects.toThrow(AUTH_STATE_UNREADABLE);
+    expect(h2.logins()).toBe(0);
+    await (await h2.sessions.get(ID2)).login();
+    expect(h2.logins()).toBe(1);
+    expect(existsSync(`${h.authFile}.corrupt`)).toBe(false);
+  });
+});
+
+describe("block of a dropped session", () => {
+  /** A Login that hangs until settled by the test. */
+  async function pendingLogin(h: ReturnType<typeof harness>) {
+    const s = await h.sessions.get(ID1);
+    const t = (s as unknown as { t: SoapTransport }).t;
+    const call = t.call.bind(t);
+    let fail!: (e: unknown) => void;
+    t.call = async (body: string, o?: unknown) => {
+      if (body.startsWith("<Login>")) {
+        h.srv.bodies.push(body);
+        return new Promise<XmlNode>((_, reject) => {
+          fail = reject;
+        });
+      }
+      return (call as (b: string, o?: unknown) => Promise<XmlNode>)(body, o);
+    };
+    const login = s.login();
+    login.catch(() => undefined);
+    await settle();
+    return { login, fail: (e: unknown) => fail(e) };
+  }
+
+  it("a timeout received after dropAll is not persisted", async () => {
+    const { h } = await withHost();
+    const { login, fail } = await pendingLogin(h);
+    await h.sessions.dropAll();
+    fail(new Error("timeout apres 60000 ms"));
+    await expect(login).rejects.toThrow("timeout");
+    await settle();
+    expect(h.auth.get(ID1)).toBeUndefined();
+  });
+
+  it("an InvalidLogin received after dropAll is still persisted", async () => {
+    const { h } = await withHost();
+    const { login, fail } = await pendingLogin(h);
+    await h.sessions.dropAll();
+    fail(new VimFault("InvalidLogin"));
+    await expect(login).rejects.toThrow("identifiants refuses");
+    await settle();
+    expect(h.auth.get(ID1)).toEqual({ refused: true, message: "identifiants refuses" });
   });
 });
 

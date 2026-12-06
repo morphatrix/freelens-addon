@@ -67,4 +67,20 @@ describe("AuthBanner", () => {
     expect(confirmOpen).not.toHaveBeenCalled();
     expect(onReconnect).toHaveBeenCalledTimes(1);
   });
+
+  it("unreadable block state: Modifier is primary, Reconnecter asks the same confirmation first", () => {
+    const { onReconnect } = setup(blocked("connexion bloquee apres un echec de login : etat de blocage illisible"));
+    expect(screen.getByText("Modifier").dataset.primary).toBe("yes");
+    expect(screen.getByText(/illisible/)).toBeTruthy();
+    fireEvent.click(screen.getByText("Reconnecter"));
+    expect(onReconnect).not.toHaveBeenCalled();
+    expect(confirmOpen).toHaveBeenCalledTimes(1);
+    const opts = confirmOpen.mock.calls[0]?.[0] as { message: unknown; labelOk: unknown; ok: () => void };
+    const text = typeof opts.message === "string" ? opts.message : "";
+    expect(text).toContain("une nouvelle fois");
+    expect(text).toContain("verrouiller");
+    expect(opts.labelOk).toBe("Envoyer à nouveau");
+    opts.ok();
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+  });
 });

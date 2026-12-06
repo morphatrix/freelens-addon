@@ -55,9 +55,10 @@ export default class VsphereMain extends Main.LensExtension {
     const folder = await this.getExtensionFileFolder();
     const registry = new HostRegistry(join(folder, "hosts.json"), warn);
     await registry.load();
-    // Login blocks survive a restart: a password refused before is not sent again by the next activation.
+    // Login blocks survive a restart: a password refused before is not sent again by the next activation. An
+    // unreadable state blocks every vCenter of the registry.
     const auth = new AuthStateStore(join(folder, "auth-state.json"), warn);
-    await auth.load();
+    await auth.load(registry.list().map((h) => h.id));
     const secrets = new HostSecrets(Common.Credentials.forExtension(this));
     const sessions = createSessions(registry, secrets, { auth });
     this.sessions = sessions;
