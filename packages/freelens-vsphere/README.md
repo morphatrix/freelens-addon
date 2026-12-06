@@ -54,7 +54,7 @@ Section « Snapshots » dans la fiche d'une VM, masquée pour les modèles (temp
 
 - Arbre des snapshots, le snapshot courant est repéré.
 - Créer : nom, description, avec la mémoire (VM allumée) et avec mise au repos du système de fichiers (quiesce, VMware Tools requis).
-- Revenir : retour à un snapshot sans rallumer la VM. Confirmation demandée.
+- Revenir : retour à un snapshot. Un snapshot pris avec la mémoire ramène la VM allumée ; sans la mémoire, la VM reste éteinte (comportement par défaut de vSphere, suppressPowerOn=false). Confirmation demandée.
 - Renommer.
 - Supprimer un snapshot, supprimer avec ses enfants, tout supprimer. Confirmation demandée.
 - Consolider les disques, proposé seulement quand le vCenter signale que la consolidation est nécessaire. Confirmation demandée.
