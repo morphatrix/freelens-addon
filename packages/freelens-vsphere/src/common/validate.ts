@@ -11,6 +11,14 @@ const IPV6_CHARS = /^[0-9A-Fa-f:.]+$/;
 const VM_ACTIONS: readonly VmAction[] = ["powerOn", "powerOff", "suspend", "reset", "shutdownGuest", "rebootGuest"];
 const HOST_ACTIONS: readonly HostAction[] = ["enterMaintenance", "exitMaintenance"];
 
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** Largest binary console frame accepted, in either direction. */
+export const MAX_FRAME_BYTES = 1024 * 1024;
+
+/** Console session id: a lowercase UUID created by the renderer. */
+export const isSessionId = (s: unknown): s is string => typeof s === "string" && SESSION_ID.test(s);
+
 export const isUsername = (s: unknown): s is string =>
   typeof s === "string" && (USER_UPN.test(s) || USER_DOWNLEVEL.test(s));
 export const isMoRef = (s: unknown): s is string => typeof s === "string" && s.length <= 32 && MOREF.test(s);

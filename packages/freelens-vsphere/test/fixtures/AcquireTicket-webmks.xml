@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<soapenv:Envelope xmlns:soapenc="http://schemas.xmlsoap.org/soap/encoding/" xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<soapenv:Body>
+<AcquireTicketResponse xmlns="urn:vim25"><returnval><ticket>811d3474ed258990addf55c4cd188c47</ticket><cfgFile>/vmfs/volumes/00000000-00000000-0000-000000000000/vm/vm.vmx</cfgFile><host>10.0.0.49</host><port>443</port><sslThumbprint>F0:1F:C8:F3:FC:D2:9F:8C:DA:89:DF:DB:53:4C:6A:EE:BF:D5:8F:38</sslThumbprint><url>wss://esxi.example.invalid:443/ticket/811d3474ed258990addf55c4cd188c47</url></returnval></AcquireTicketResponse>
+</soapenv:Body>
+</soapenv:Envelope>

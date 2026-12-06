@@ -159,7 +159,13 @@ export const IPC = {
   privileges: "privileges:get",
   taskInfo: "task:info",
   events: "events:list",
+  consoleStart: "console:start",
+  consoleSend: "console:send",
+  consoleStop: "console:stop",
+  consoleWindow: "console:window",
   evHostsState: "ev:hosts-state",
   evInventory: "ev:inventory",
   evTasks: "ev:tasks",
+  evConsoleBinary: "ev:console-binary",
+  evConsoleEnd: "ev:console-end",
 } as const;

@@ -2,10 +2,11 @@ import { join } from "node:path";
 import { Common, Main } from "@freelensapp/extensions";
 import { observable } from "mobx";
 import { VsphereCategory, vsphereEntity } from "../common/catalog";
+import { ConsoleManager } from "./consoles";
 import { AuthStateStore } from "./hosts/auth-state";
 import { HostRegistry } from "./hosts/registry";
 import { HostSecrets } from "./hosts/secrets";
-import { createSessions, registerHandlers } from "./ipc";
+import { createSessions, registerHandlers, tlsOf } from "./ipc";
 import { HostWatcher } from "./watcher";
 
 import type { Sessions } from "./ipc";
@@ -32,6 +33,7 @@ async function logoutAll(sessions: Sessions | undefined): Promise<void> {
 export default class VsphereMain extends Main.LensExtension {
   private watcher?: HostWatcher;
   private sessions?: Sessions;
+  private consoles?: ConsoleManager;
   private disposeCategory?: () => void;
 
   async onActivate(): Promise<void> {
@@ -39,6 +41,8 @@ export default class VsphereMain extends Main.LensExtension {
     try {
       await this.start(ipc);
     } catch (e) {
+      this.consoles?.stopAll();
+      this.consoles = undefined;
       this.watcher?.stop();
       this.watcher = undefined;
       const sessions = this.sessions;
@@ -62,6 +66,15 @@ export default class VsphereMain extends Main.LensExtension {
     const secrets = new HostSecrets(Common.Credentials.forExtension(this));
     const sessions = createSessions(registry, secrets, { auth });
     this.sessions = sessions;
+    // Console IPC handlers come with the next step; deactivation already closes every console.
+    this.consoles = new ConsoleManager({
+      session: (hostId) => sessions.get(hostId),
+      tls: (hostId) => {
+        const host = registry.get(hostId);
+        return host ? tlsOf(host) : undefined;
+      },
+      emit,
+    });
     const watcher = new HostWatcher({ hosts: () => registry.list(), session: sessions.get, emit });
     this.watcher = watcher;
     registerHandlers(ipc, { registry, secrets, sessions, watcher });
@@ -72,6 +85,8 @@ export default class VsphereMain extends Main.LensExtension {
   }
 
   async onDeactivate(): Promise<void> {
+    this.consoles?.stopAll();
+    this.consoles = undefined;
     this.removeCatalogSource(CATALOG_SOURCE);
     this.disposeCategory?.();
     this.disposeCategory = undefined;

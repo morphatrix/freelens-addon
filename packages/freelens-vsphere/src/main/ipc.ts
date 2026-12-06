@@ -73,7 +73,7 @@ const VM_METHODS: Record<VmAction, { method: string; task: boolean }> = {
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-const tlsOf = (h: { tlsFingerprint?: string; extraCa?: string }): TlsOptions => ({
+export const tlsOf = (h: { tlsFingerprint?: string; extraCa?: string }): TlsOptions => ({
   ...(h.tlsFingerprint ? { tlsFingerprint: h.tlsFingerprint } : {}),
   ...(h.extraCa ? { extraCa: h.extraCa } : {}),
 });
