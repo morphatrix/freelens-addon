@@ -53,8 +53,12 @@ const vm = (over: Partial<VsObject> = {}): VsObject => ({
   ...over,
 });
 
-function setup(o: VsObject = vm(), reply: (ch: string) => unknown = () => "task-1") {
-  const invoke = vi.fn(async (ch: string) => (ch === IPC.vmNotesGet ? "mes notes" : reply(ch)));
+function setup(
+  o: VsObject = vm(),
+  reply: (ch: string) => unknown = () => "task-1",
+  notesGet: () => unknown = () => "mes notes",
+) {
+  const invoke = vi.fn(async (ch: string) => (ch === IPC.vmNotesGet ? notesGet() : reply(ch)));
   const ipc = { invoke, listen: () => () => undefined };
   const store = new VsphereStore();
   runInAction(() => (store.selectedHostId = "a"));
@@ -151,5 +155,40 @@ describe("VmLifecycleSection", () => {
     fireEvent.click(button("Convertir en VM"));
     await (confirmOpen.mock.calls[0]?.[0] as { ok: () => Promise<void> }).ok();
     expect(invoke).toHaveBeenCalledWith(IPC.vmMarkVm, "a", "vm-1");
+  });
+
+  it("keeps Notes disabled until loaded, and after a failed load shows the error", async () => {
+    const t = setup(vm(), undefined, () => {
+      throw new Error("boom");
+    });
+    expect(button("Notes").disabled).toBe(true);
+    expect((await screen.findByText(/boom/)).textContent).toContain("boom");
+    expect(button("Notes").disabled).toBe(true);
+    t.r.unmount();
+    setup();
+    await screen.findByTestId("vm-notes");
+    expect(button("Notes").disabled).toBe(false);
+  });
+
+  it("shows the saved notes at once and re-reads only when the save task ends", async () => {
+    let stored = "mes notes";
+    const t = setup(
+      vm(),
+      () => "task-1",
+      () => stored,
+    );
+    await screen.findByTestId("vm-notes");
+    fireEvent.click(button("Notes"));
+    fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "neuves" } });
+    fireEvent.click(screen.getByText("Enregistrer"));
+    await waitFor(() => expect(t.onTask).toHaveBeenCalledWith("task-1"));
+    await waitFor(() => expect(screen.getByTestId("vm-notes").textContent).toBe("neuves"));
+    const reads = () => t.invoke.mock.calls.filter((c) => c[0] === IPC.vmNotesGet).length;
+    expect(reads()).toBe(1);
+    stored = "neuves";
+    runInAction(() => {
+      t.store.tasks = [{ key: "task-1", descriptionId: "x", entityId: "vm-1", state: "success", queued: "t" }] as never;
+    });
+    await waitFor(() => expect(reads()).toBe(2));
   });
 });

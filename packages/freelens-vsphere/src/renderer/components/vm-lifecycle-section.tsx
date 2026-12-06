@@ -1,6 +1,6 @@
 import { Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { IPC, VM_PRIVILEGE } from "../../common/types";
 import { uiError } from "../format";
 import { confirmText } from "./confirm";
@@ -28,15 +28,19 @@ export const VmLifecycleSection = observer(({ store, ipc, hostId, vm, onTask }: 
   const [busy, setBusy] = useState(false);
   const [notes, setNotes] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
+  const [notesError, setNotesError] = useState<string | null>(null);
+  const seen = useRef<Set<string> | null>(null);
 
   useEffect(() => {
     let live = true;
     void (async () => {
       try {
         const got: unknown = await ipc.invoke(IPC.vmNotesGet, hostId, vm.id);
-        if (live) setNotes(typeof got === "string" ? got : "");
-      } catch {
-        if (live) setNotes(null);
+        if (!live) return;
+        setNotes(typeof got === "string" ? got : "");
+        setNotesError(null);
+      } catch (e) {
+        if (live) setNotesError(uiError(e));
       }
     })();
     return () => {
@@ -44,19 +48,37 @@ export const VmLifecycleSection = observer(({ store, ipc, hostId, vm, onTask }: 
     };
   }, [ipc, hostId, vm.id, tick]);
 
+  // Tasks of this VM that reached a terminal state: the first run records those already there, later ones re-read
+  // the notes (the save task may still run when its ref comes back).
+  const done = store.tasks
+    .filter((t) => t.entityId === vm.id && (t.state === "success" || t.state === "error"))
+    .map((t) => t.key)
+    .sort()
+    .join(",");
+  useEffect(() => {
+    const keys = done === "" ? [] : done.split(",");
+    if (seen.current === null) {
+      seen.current = new Set(keys);
+      return;
+    }
+    const fresh = keys.filter((k) => !seen.current?.has(k));
+    for (const k of fresh) seen.current.add(k);
+    if (fresh.length > 0) setTick((n) => n + 1);
+  }, [done]);
+
   /** Runs an IPC call; a task ref opens the task, no result is a done operation. */
-  const call = async (what: string, channel: string, ...args: unknown[]) => {
+  const call = async (what: string, channel: string, ...args: unknown[]): Promise<boolean> => {
     setBusy(true);
     try {
       const res: unknown = await ipc.invoke(channel, hostId, vm.id, ...args);
-      if (store.selectedHostId !== hostId) return;
-      if (typeof res === "string") {
-        onTask(res);
-        setTick((n) => n + 1);
-      } else Notifications.ok(`${vm.name} : ${what} fait`);
+      if (store.selectedHostId !== hostId) return false;
+      if (typeof res === "string") onTask(res);
+      else Notifications.ok(`${vm.name} : ${what} fait`);
       setMode("none");
+      return true;
     } catch (e) {
       Notifications.error(`${vm.name} : ${uiError(e)}`);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -79,19 +101,23 @@ export const VmLifecycleSection = observer(({ store, ipc, hostId, vm, onTask }: 
     <div style={{ marginBottom: 16 }}>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
         {btn("Renommer", VM_PRIVILEGE.rename, () => setMode("rename"))}
-        {btn("Notes", VM_PRIVILEGE.notes, () => setMode("notes"))}
+        {btn("Notes", VM_PRIVILEGE.notes, () => setMode("notes"), notes === null ? "notes non chargées" : undefined)}
         {template
           ? btn("Convertir en VM", VM_PRIVILEGE.markAsVm, () =>
-              confirmText(`Convertir le modèle « ${vm.name} » en VM ?`, "Convertir", () =>
-                call("Conversion en VM", IPC.vmMarkVm),
+              confirmText(
+                `Convertir le modèle « ${vm.name} » en VM ?`,
+                "Convertir",
+                async () => void (await call("Conversion en VM", IPC.vmMarkVm)),
               ),
             )
           : btn(
               "Convertir en modèle",
               VM_PRIVILEGE.markAsTemplate,
               () =>
-                confirmText(`Convertir la VM « ${vm.name} » en modèle ?`, "Convertir", () =>
-                  call("Conversion en modèle", IPC.vmMarkTemplate),
+                confirmText(
+                  `Convertir la VM « ${vm.name} » en modèle ?`,
+                  "Convertir",
+                  async () => void (await call("Conversion en modèle", IPC.vmMarkTemplate)),
                 ),
               vm.powerState === "poweredOff" ? undefined : "éteindre la VM d’abord",
             )}
@@ -115,7 +141,11 @@ export const VmLifecycleSection = observer(({ store, ipc, hostId, vm, onTask }: 
           notes={notes ?? ""}
           busy={busy}
           onCancel={() => setMode("none")}
-          onSubmit={(n) => void call("Notes", IPC.vmNotesSet, n)}
+          onSubmit={(n) =>
+            void call("Notes", IPC.vmNotesSet, n).then((saved) => {
+              if (saved) setNotes(n);
+            })
+          }
         />
       )}
       {mode === "delete" && (
@@ -126,6 +156,7 @@ export const VmLifecycleSection = observer(({ store, ipc, hostId, vm, onTask }: 
           onSubmit={() => void call("Supprimer", IPC.vmDelete)}
         />
       )}
+      {notesError !== null && notes === null && <div style={{ color: "var(--colorError)" }}>{notesError}</div>}
       {mode !== "notes" && notes !== null && notes !== "" && (
         <div data-testid="vm-notes" style={{ whiteSpace: "pre-wrap", color: "var(--textColorSecondary)" }}>
           {notes}

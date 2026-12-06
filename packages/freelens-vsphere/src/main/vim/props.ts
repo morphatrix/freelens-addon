@@ -25,7 +25,7 @@ export async function fetchPropNodes(
   return out;
 }
 
-/** Properties of one managed object, read on demand: path to the text of its `val` (a MoRef for reference values). */
+/** Properties of one managed object, read on demand: path to the text of its `val` (untrimmed). */
 export async function fetchProps(
   s: VimCaller,
   type: string,
@@ -40,7 +40,7 @@ export async function fetchProps(
     for (const ps of children(o, "propSet")) {
       const name = text(ps, "name");
       const val = child(ps, "val");
-      if (name && val) out.set(name, val.text.trim());
+      if (name && val) out.set(name, val.text);
     }
   }
   return out;
