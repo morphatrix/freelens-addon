@@ -30,11 +30,13 @@ export function ConsolePanel({
   tabs,
   activeKey,
   onEnd,
+  onDetached,
 }: {
   ipc: IpcLike;
   tabs: ConsoleTab[];
   activeKey: string | null;
   onEnd?: (key: string, reason: string | null) => void;
+  onDetached?: (key: string) => void;
 }) {
   const [height, setHeight] = useState(420);
   const [zone, setZone] = useState<number | null>(null);
@@ -88,7 +90,14 @@ export function ConsolePanel({
     >
       <div onMouseDown={startDrag} style={{ height: 5, cursor: "row-resize", flexShrink: 0 }} />
       {tabs.map((t) => (
-        <VncView key={`${t.key}#${t.gen}`} ipc={ipc} tab={t} active={t.key === activeKey} onEnd={onEnd} />
+        <VncView
+          key={`${t.key}#${t.gen}`}
+          ipc={ipc}
+          tab={t}
+          active={t.key === activeKey}
+          onEnd={onEnd}
+          onDetached={onDetached}
+        />
       ))}
     </div>
   );

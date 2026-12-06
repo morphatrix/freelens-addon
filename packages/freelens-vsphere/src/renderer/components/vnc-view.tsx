@@ -34,12 +34,15 @@ export function VncView({
   tab,
   active,
   onEnd: onEndProp,
+  onDetached,
 }: {
   ipc: IpcLike;
   tab: ConsoleTab;
   active: boolean;
   /** The session ended, with main's reason (null for a plain close). */
   onEnd?: (key: string, reason: string | null) => void;
+  /** The console now lives in its own window: close this tab. */
+  onDetached?: (key: string) => void;
 }) {
   const wrapper = useRef<HTMLDivElement>(null);
   const screen = useRef<HTMLDivElement>(null);
@@ -132,6 +135,14 @@ export function VncView({
     ipc.invoke(IPC.consoleWindow, hostId, vmId, vmName).catch((e: unknown) => setWindowError(uiError(e)));
   };
 
+  const detach = () => {
+    setWindowError(null);
+    ipc.invoke(IPC.consoleDetach, hostId, vmId, vmName).then(
+      () => onDetached?.(key),
+      (e: unknown) => setWindowError(uiError(e)),
+    );
+  };
+
   // A tab created or resized while hidden has a zero-size screen: rescale on return and take focus.
   useEffect(() => {
     const rfb = rfbRef.current;
@@ -153,6 +164,7 @@ export function VncView({
     >
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0, padding: "2px 10px" }}>
         <Button label="Ctrl+Alt+Suppr" onClick={() => rfbRef.current?.sendCtrlAltDel()} />
+        <Button label="Détacher" onClick={detach} />
         <Button label="Plein écran" onClick={() => void wrapper.current?.requestFullscreen().catch(() => undefined)} />
         <span title={MODE_TITLE}>
           <Button

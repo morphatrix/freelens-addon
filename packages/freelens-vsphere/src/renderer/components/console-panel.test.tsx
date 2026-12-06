@@ -128,6 +128,30 @@ describe("console tabs of the bottom panel", () => {
     expect(rfbs[0]?.options).toBeUndefined();
   });
 
+  it("Détacher opens the window with the VM then closes the tab", async () => {
+    const { ipc, store, open } = setup();
+    await open();
+    fireEvent.click(screen.getByText("Détacher"));
+    await flush();
+    expect(ipc.calls(IPC.consoleDetach)).toEqual([[IPC.consoleDetach, "a", "vm-1", "web"]]);
+    expect(store.consoleTabs).toEqual([]);
+    expect(ipc.calls(IPC.consoleStop)).toHaveLength(1);
+  });
+
+  it("Détacher keeps the tab and shows the error when main refuses", async () => {
+    const { ipc, store, open } = setup();
+    const invoke = ipc.invoke.bind(ipc);
+    ipc.invoke = async (channel: string, ...args: any[]) => {
+      if (channel === IPC.consoleDetach) throw new Error("fenetre console indisponible");
+      return invoke(channel, ...args);
+    };
+    await open();
+    fireEvent.click(screen.getByText("Détacher"));
+    await flush();
+    expect(store.consoleTabs).toHaveLength(1);
+    expect(screen.getByText(/Fenêtre console indisponible/)).toBeTruthy();
+  });
+
   it("closing the tab stops its session", async () => {
     const { ipc, store, open } = setup();
     await open();

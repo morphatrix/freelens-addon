@@ -6,5 +6,5 @@
     "jsx": "react-jsx",
     "allowArbitraryExtensions": true
   },
-  "include": ["./**/*.test.ts", "./**/*.test.tsx", "./renderer/novnc.d.ts", "../test/**/*"]
+  "include": ["./**/*.test.ts", "./**/*.test.tsx", "./renderer/novnc.d.ts", "./console/bridge.d.ts", "../test/**/*"]
 }

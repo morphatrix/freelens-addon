@@ -2,7 +2,7 @@
 
 Extension Freelens (API v2, Freelens 2.1.0) pour VMware vCenter.
 
-## Fonctionnalités 0.2.0
+## Fonctionnalités 0.2.1
 
 - Un ou plusieurs vCenter, avec arbre d'inventaire (datacenters, clusters, hôtes ESXi, VM) et tableau.
 - Métriques : CPU, mémoire, état, rafraîchis toutes les 5 s pour le vCenter sélectionné uniquement. Les autres vCenter ne sont interrogés que toutes les 30 s, pour leur seul état de connexion (`CurrentTime`), sans métriques.
@@ -38,7 +38,9 @@ Boutons « Console » et « Console vCenter » dans la fiche d'une VM allumée, 
 
 - « Console » : onglet « Console : <nom> » dans le panneau bas, un seul par VM. L'extension demande un ticket webmks au vCenter (`AcquireTicket`), puis ouvre `wss://<esxi>:<port>/ticket/<ticket>` (hôte et port viennent du ticket, 443 en pratique) depuis le process principal de Freelens ; noVNC tourne dans l'onglet, aucun ticket ni mot de passe n'arrive dans l'interface. Le poste doit joindre les ESXi sur le port du ticket, TCP 443 en pratique (pas seulement le vCenter). Le certificat de l'ESXi est accepté si son empreinte SHA-1 correspond à celle renvoyée par le vCenter avec le ticket, ou s'il est signé par la VMCA retenue pour ce vCenter (nom non vérifié : l'adresse vient du vCenter), ou s'il est signé par une autorité du système et porte le nom ou l'adresse utilisé pour la connexion. Un certificat public pour un autre nom est refusé.
 - « Console vCenter » : fenêtre séparée sur la console web du vCenter, en secours (proposée aussi sur « ESXi injoignable » ou « certificat ESXi non reconnu »). Connexion SSO à saisir dans la fenêtre, session non conservée à la fermeture. La fenêtre ne navigue que vers le vCenter, refuse les téléchargements et les permissions (sauf l'écriture dans le presse-papier).
+- « Détacher » (barre de l'onglet console) : ouvre la console dans une fenêtre séparée et redimensionnable, une par VM, puis ferme l'onglet. La fenêtre a sa barre d'outils (clavier, Ctrl+Alt+Suppr, plein écran), met l'écran à l'échelle de la fenêtre, et affiche la raison de la fin de session avec un bouton « Reconnecter ». Elle se ferme avec son hôte (vCenter supprimé ou modifié, désactivation de l'extension). Le ticket reste dans le process principal comme pour l'onglet.
 - Mode clavier, retenu par VM : « position physique » (scancodes, la disposition du clavier invité décide) ou « caractères » (keysyms, invité en clavier US, accents possiblement perdus).
+- Limites clavier mesurées (ESXi, invité Debian en AZERTY) : l'ESXi convertit les keysyms avec une disposition US, sans événements de touche QEMU ; en mode « position physique » l'extension envoie le keysym de la position US, ce qui donne les bonnes lettres, chiffres et ponctuation dans l'invité. La touche ISO `<>` n'a pas d'équivalent US et n'est pas transmise correctement ; Option droite agit comme AltGr.
 - Les consoles d'un vCenter supprimé ou modifié se ferment ; désactiver l'extension les coupe.
 
 ## TLS
@@ -73,4 +75,4 @@ pnpm build
 pnpm pack
 ```
 
-Produit `freelens-vsphere-0.2.0.tgz`. Dans Freelens, ouvrir Extensions, installer le tgz depuis son chemin, puis cliquer sur Enable (tarball local, sans checksum).
+Produit `freelens-vsphere-0.2.1.tgz`. Dans Freelens, ouvrir Extensions, installer le tgz depuis son chemin, puis cliquer sur Enable (tarball local, sans checksum).

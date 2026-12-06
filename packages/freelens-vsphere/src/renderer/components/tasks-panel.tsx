@@ -247,6 +247,7 @@ export const TasksPanel = observer(({ ipc, store, hostId, tasks, active, onOpen,
         tabs={consoles}
         activeKey={tab}
         onEnd={(key, reason) => store.consoleEnded(key, reason)}
+        onDetached={(key) => store.closeConsole(key)}
       />
     </div>
   );

@@ -4,6 +4,6 @@
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "types": []
   },
-  "include": ["./**/*", "../common/**/*"],
+  "include": ["./**/*", "../common/**/*", "../renderer/novnc.d.ts"],
   "exclude": ["../**/*.test.ts", "../**/*.test.tsx"]
 }
