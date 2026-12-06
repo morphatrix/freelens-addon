@@ -78,6 +78,7 @@ export function registerSnapshotHandlers(deps: SnapshotDeps): void {
       const d = descriptionOf(description);
       const m = boolOf(memory);
       const q = boolOf(quiesce);
+      if (m && q) throw new Error("memoire et repos du systeme de fichiers incompatibles");
       const s = await sessions.get(hostId);
       const resp = await s.call(
         `<CreateSnapshot_Task>${vmThis(vmId)}<name>${xmlEscape(n)}</name><description>${xmlEscape(d)}</description>` +

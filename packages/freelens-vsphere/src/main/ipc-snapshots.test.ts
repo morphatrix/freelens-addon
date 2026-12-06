@@ -72,6 +72,7 @@ describe("snapshot handlers", () => {
       ["a", "d", "true", false],
       ["a", "d", true, 0],
       [42, "d", true, false],
+      ["a", "d", true, true],
     ];
     for (const b of bad) await expect(t.call(IPC.snapshotCreate, "h1", "vm-1", ...b)).rejects.toThrow();
     expect(t.bodies).toEqual([]);
