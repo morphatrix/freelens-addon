@@ -189,4 +189,18 @@ describe("VncChannel", () => {
     expect(ch.onopen).not.toHaveBeenCalled();
     expect(ch.readyState).toBe("closed");
   });
+
+  it("tells onEnded how the session ended, once, before noVNC hears the close", async () => {
+    const ipc = new FakeIpc();
+    const order: string[] = [];
+    const onEnded = vi.fn((e?: string) => void order.push(`ended:${e ?? ""}`));
+    const ch = new VncChannel(ipc, "h1", "pve1", onEnded);
+    ch.onclose = vi.fn(() => order.push("close"));
+    await ch.start("qemu", 100);
+    const id = ipc.invokes.find((i) => i[0] === IPC.consoleVncStart)?.[1];
+    ipc.emit(IPC.evConsoleEnd, id, "hôte supprimé ou modifié");
+    ipc.emit(IPC.evConsoleEnd, id, "autre");
+    expect(order).toEqual(["ended:hôte supprimé ou modifié", "close"]);
+    expect(onEnded).toHaveBeenCalledTimes(1);
+  });
 });

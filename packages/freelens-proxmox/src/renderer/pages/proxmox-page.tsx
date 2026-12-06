@@ -275,7 +275,9 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
           onSelect={setActiveTab}
           onClose={closeTab}
           onEnd={onTabEnd}
-          renderVnc={(t, active) => <VncView ipc={ipc} tab={t} active={active} onEnd={onTabEnd} />}
+          renderVnc={(t, active) => (
+            <VncView ipc={ipc} tab={t} active={active} onEnd={onTabEnd} onDetached={closeTab} />
+          )}
         />
       </div>
       <ResourceDetails

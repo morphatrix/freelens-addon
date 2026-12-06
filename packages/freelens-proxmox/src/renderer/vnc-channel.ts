@@ -33,7 +33,8 @@ export class VncChannel {
     if (fn && this.queue.length > 0) queueMicrotask(() => this.flush());
   }
 
-  constructor(ipc: IpcLike, hostId: string, node: string) {
+  /** onEnded, if given, hears how the session ended (main's reason, if any) before noVNC hears the close. */
+  constructor(ipc: IpcLike, hostId: string, node: string, onEnded?: (error?: string) => void) {
     this.session = new ConsoleSession(
       ipc,
       hostId,
@@ -49,6 +50,7 @@ export class VncChannel {
       },
       (error) => {
         if (this.readyState === "closed") return;
+        onEnded?.(error);
         if (error) this.onerror?.(error);
         this.finish(error ? 1011 : 1000, error ?? "", !error);
       },

@@ -1,6 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import RFB from "@novnc/novnc";
 import { useEffect, useRef, useState } from "react";
+import { IPC } from "../../common/types";
 import { errorMessage } from "../format";
 import { applyKeyboardMode, keyboardModeKey, loadKeyboardMode, saveKeyboardMode } from "../keyboard-mode";
 import { VncChannel } from "../vnc-channel";
@@ -33,18 +34,23 @@ export function VncView({
   tab,
   active,
   onEnd: onEndProp,
+  onDetached,
 }: {
   ipc: IpcLike;
   tab: VncTab;
   active: boolean;
   onEnd?: (key: string) => void;
+  /** The console now lives in its own window: close this tab. */
+  onDetached?: (key: string) => void;
 }) {
   const wrapper = useRef<HTMLDivElement>(null);
   const screen = useRef<HTMLDivElement>(null);
   const rfbRef = useRef<RFB | null>(null);
   const [status, setStatus] = useState("Connexion…");
+  const [detaching, setDetaching] = useState(false);
+  const [detachError, setDetachError] = useState<string | null>(null);
 
-  const { key, hostId, node, vmKind, vmid } = tab;
+  const { key, hostId, node, vmKind, vmid, title } = tab;
   const modeKey = keyboardModeKey(hostId, node, vmKind, vmid);
   const [mode, setMode] = useState(() => loadKeyboardMode(safeStorage(), modeKey));
   const modeRef = useRef(mode);
@@ -110,6 +116,19 @@ export function VncView({
     rfbRef.current?.focus();
   };
 
+  const detach = () => {
+    if (detaching) return;
+    setDetachError(null);
+    setDetaching(true);
+    ipc.invoke(IPC.consoleDetach, hostId, node, vmKind, vmid, title).then(
+      () => onDetached?.(key),
+      (e: unknown) => {
+        setDetaching(false);
+        setDetachError(errorMessage(e));
+      },
+    );
+  };
+
   // A tab created or resized while hidden has a zero-size screen: rescale on return and take focus.
   useEffect(() => {
     const rfb = rfbRef.current;
@@ -131,6 +150,7 @@ export function VncView({
     >
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0, padding: "2px 10px" }}>
         <Button label="Ctrl+Alt+Suppr" onClick={() => rfbRef.current?.sendCtrlAltDel()} />
+        <Button label="Détacher" disabled={detaching} onClick={detach} />
         <Button label="Plein écran" onClick={() => void wrapper.current?.requestFullscreen().catch(() => undefined)} />
         <span title={MODE_TITLE}>
           <Button
@@ -139,6 +159,7 @@ export function VncView({
           />
         </span>
         <span style={{ fontSize: 12, color: "var(--textColorTertiary)" }}>{status}</span>
+        {detachError !== null && <span style={{ fontSize: 12, color: "var(--colorError)" }}>{detachError}</span>}
       </div>
       <div style={{ flex: 1, minHeight: 0, position: "relative", overflow: "hidden" }}>
         <div ref={screen} style={{ position: "absolute", inset: 0 }} />

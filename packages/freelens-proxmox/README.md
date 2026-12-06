@@ -37,13 +37,14 @@ Extension Freelens (API v2, Freelens 2.1.0) pour hotes Proxmox VE.
 
 - Shell du noeud : bouton « Shell » sur un noeud en ligne, terminal xterm via termproxy. Au prompt `login:`, taper `root` (compte Linux du noeud) puis son mot de passe, directement dans le terminal.
 - Console graphique des VM et des CT : bouton « Console » sur un invite `running`, ecran noVNC via vncproxy, avec Ctrl+Alt+Suppr et plein ecran. Un onglet par console, ferme avec l onglet.
+- « Détacher » (barre de l onglet console VNC) : ouvre la console dans une fenetre separee et redimensionnable, une par invite (hote, noeud, type, vmid), puis ferme l onglet. La fenetre a sa barre d outils (clavier, Ctrl+Alt+Suppr, plein ecran), met l ecran a l echelle de la fenetre, et affiche la raison de la fin de session avec un bouton « Reconnecter ». Le mode clavier choisi dans cette fenetre est retenu separement de celui de l onglet. Elle se ferme avec son hote (supprime ou modifie, desactivation de l extension). Le shell du noeud n est pas detachable.
 - Console texte des VM et des CT absente : pvedaemon refuse les jetons API sur le `termproxy` des invites (mesure sur PVE 9.1.1, voir la section « Mesures 0.2 » de la spec) ; la console serie des VM attend le transport SSH. Seul le VNC est expose.
-- Le mot de passe RFB a usage unique (VM) ou le ticket (CT) reste en memoire de l onglet, jamais journalise ni persiste. Le secret du jeton ne quitte jamais le processus main.
+- Le mot de passe RFB a usage unique (VM) ou le ticket (CT) reste en memoire de l onglet ou de la fenetre detachee (la page le recoit du process principal par un pont prive, comme l onglet), jamais journalise ni persiste. Le secret du jeton ne quitte jamais le processus main.
 
 ## Installation
 
-1. `pnpm install && pnpm build && pnpm pack` produit `freelens-proxmox-0.6.3.tgz`.
-2. Dans Freelens, ouvrir Extensions, installer le tgz depuis le chemin `freelens-proxmox-0.6.3.tgz`.
+1. `pnpm install && pnpm build && pnpm pack` produit `freelens-proxmox-0.6.4.tgz`.
+2. Dans Freelens, ouvrir Extensions, installer le tgz depuis le chemin `freelens-proxmox-0.6.4.tgz`.
 3. Cliquer sur Enable (tarball local, sans checksum).
 
 ## Creer le jeton
@@ -77,4 +78,4 @@ pveum user delete freelens@pve
 - 0.3 : snapshots et sauvegardes (fait)
 - 0.4 : creation et edition (fait)
 - 0.5 : stockage et reseau (fait)
-- 0.6 : administration
+- 0.6 : administration (0.6.4 : console VNC detachable)
