@@ -3,6 +3,7 @@ import { observer } from "mobx-react";
 import { useEffect, useState } from "react";
 import { svgDataUri, VSPHERE_MARK_SVG } from "../../common/logo";
 import { AuthBanner } from "../components/auth-banner";
+import { CONSOLE_ZONE_ATTR } from "../components/console-panel";
 import { HostForm } from "../components/host-form";
 import { HostList } from "../components/host-list";
 import { InventoryTree } from "../components/inventory-tree";
@@ -139,7 +140,10 @@ export const VspherePage = observer(({ ipc }: VspherePageProps) => {
           />
         )}
       </div>
-      <div style={{ flex: 1, minWidth: 0, height: "100%", display: "flex", flexDirection: "column" }}>
+      <div
+        {...{ [CONSOLE_ZONE_ATTR]: "" }}
+        style={{ flex: 1, minWidth: 0, height: "100%", display: "flex", flexDirection: "column" }}
+      >
         <div
           style={{
             flex: 1,
@@ -212,6 +216,7 @@ export const VspherePage = observer(({ ipc }: VspherePageProps) => {
         {host && (
           <TasksPanel
             ipc={ipc}
+            store={store}
             hostId={host.id}
             tasks={store.tasks}
             active={task}

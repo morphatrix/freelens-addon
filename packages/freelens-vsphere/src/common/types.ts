@@ -125,6 +125,9 @@ export const ACTION_PRIVILEGE: Record<VmAction | HostAction, string> = {
 /** vCenter privilege checked before offering the console of a VM. */
 export const CONSOLE_PRIVILEGE = "VirtualMachine.Interact.ConsoleInteract";
 
+/** Why main ends the consoles of a host when it is deleted or its session replaced; the renderer closes their tabs. */
+export const CONSOLE_HOST_CHANGED = "hote supprime ou modifie";
+
 /** MoRef to privilege id to granted. */
 export type Privileges = Record<string, Record<string, boolean>>;
 

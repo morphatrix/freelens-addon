@@ -209,4 +209,94 @@ describe("ResourceDetails", () => {
     await flush();
     expect((screen.getByText("Démarrer") as HTMLButtonElement).disabled).toBe(false);
   });
+
+  it("greys the console of a VM that is off, with the reason in the tooltip", async () => {
+    const { store, emit } = setup(() => ({}));
+    await flush();
+    emit(IPC.evInventory, "a", [{ ...objs[0], powerState: "poweredOff" } as VsObject], []);
+    store.selectObject("vm-1");
+    render(<ResourceDetails store={store} ipc={noIpc} onTask={vi.fn()} onClose={vi.fn()} />);
+    for (const label of ["Console", "Console vCenter"]) {
+      const b = screen.getByText(label) as HTMLButtonElement;
+      expect(b.disabled).toBe(true);
+      expect(b.title).toBe("VM éteinte");
+    }
+  });
+
+  it("greys the console without the ConsoleInteract privilege", async () => {
+    const { store, emit } = setup(() => ({}));
+    await flush();
+    emit(IPC.evInventory, "a", objs, []);
+    runInAction(() => (store.privileges = { "vm-1": { "VirtualMachine.Interact.ConsoleInteract": false } }));
+    store.selectObject("vm-1");
+    render(<ResourceDetails store={store} ipc={noIpc} onTask={vi.fn()} onClose={vi.fn()} />);
+    const b = screen.getByText("Console") as HTMLButtonElement;
+    expect(b.disabled).toBe(true);
+    expect(b.title).toBe("droit manquant : VirtualMachine.Interact.ConsoleInteract");
+  });
+
+  it("offers no console for a host", async () => {
+    const { store, emit } = setup(() => ({}));
+    await flush();
+    emit(IPC.evInventory, "a", objs, []);
+    store.selectObject("host-1");
+    render(<ResourceDetails store={store} ipc={noIpc} onTask={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.queryByText("Console")).toBeNull();
+  });
+
+  it("opens one console tab per VM, active, however many clicks", async () => {
+    const { store, emit } = setup(() => ({}));
+    await flush();
+    emit(IPC.evInventory, "a", objs, []);
+    store.selectObject("vm-1");
+    render(<ResourceDetails store={store} ipc={noIpc} onTask={vi.fn()} onClose={vi.fn()} />);
+    const b = screen.getByText("Console") as HTMLButtonElement;
+    expect(b.disabled).toBe(false);
+    fireEvent.click(b);
+    store.setPanelTab("tasks");
+    fireEvent.click(b);
+    expect(store.consoleTabs.map((t) => t.title)).toEqual(["Console : web"]);
+    expect(store.panelTab).toBe(store.consoleTabs[0]?.key);
+  });
+
+  it("opens the vCenter console of the VM on its vCenter", async () => {
+    const { store, emit } = setup(() => ({}));
+    await flush();
+    emit(IPC.evInventory, "a", objs, []);
+    store.selectObject("vm-1");
+    const invoke = vi.fn(async () => undefined);
+    render(
+      <ResourceDetails
+        store={store}
+        ipc={{ invoke, listen: () => () => undefined }}
+        onTask={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByText("Console vCenter"));
+    await flush();
+    expect(invoke).toHaveBeenCalledWith(IPC.consoleWindow, "a", "vm-1", "web");
+    expect(store.consoleTabs).toEqual([]);
+  });
+
+  it("shows why the vCenter console did not open", async () => {
+    const { store, emit } = setup(() => ({}));
+    await flush();
+    emit(IPC.evInventory, "a", objs, []);
+    store.selectObject("vm-1");
+    const invoke = vi.fn(async () => {
+      throw new Error("Error invoking remote method 'console:window': Error: fenetre console indisponible");
+    });
+    render(
+      <ResourceDetails
+        store={store}
+        ipc={{ invoke, listen: () => () => undefined }}
+        onTask={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByText("Console vCenter"));
+    await flush();
+    expect(notifyError).toHaveBeenCalledWith("web : Fenêtre console indisponible.");
+  });
 });

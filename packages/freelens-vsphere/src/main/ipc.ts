@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { moRefType } from "../common/inventory";
-import { ACTION_PRIVILEGE, CONSOLE_PRIVILEGE, IPC } from "../common/types";
+import { ACTION_PRIVILEGE, CONSOLE_HOST_CHANGED, CONSOLE_PRIVILEGE, IPC } from "../common/types";
 import {
   isAddress,
   isHostAction,
@@ -74,8 +74,6 @@ export interface IpcDeps {
   ) => Promise<void>;
 }
 
-/** Why the consoles of a host end when it is deleted or its session replaced. */
-export const CONSOLE_HOST_CHANGED = "hote supprime ou modifie";
 /** Why the consoles of a host end when its session gets blocked. */
 export const CONSOLE_BLOCKED = "connexion bloquee";
 

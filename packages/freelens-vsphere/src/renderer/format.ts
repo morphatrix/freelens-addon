@@ -190,6 +190,11 @@ const UI_ERRORS: Record<string, string> = {
   "port invalide": "Port invalide.",
   "nom requis": "Nom requis.",
   "action invalide": "Action invalide.",
+  "connexion bloquee": "Connexion bloquée.",
+  "session arretee": "Session arrêtée.",
+  "extension desactivee": "Extension désactivée.",
+  "fenetre console indisponible": "Fenêtre console indisponible.",
+  "nom de VM invalide": "Nom de VM invalide.",
 };
 
 const UI_PATTERNS: [RegExp, (m: RegExpMatchArray) => string][] = [

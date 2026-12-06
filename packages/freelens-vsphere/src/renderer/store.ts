@@ -1,5 +1,5 @@
 import { action, computed, observable, observableRef, reaction, runInAction } from "mobx";
-import { ACTION_PRIVILEGE, IPC } from "../common/types";
+import { ACTION_PRIVILEGE, CONSOLE_HOST_CHANGED, CONSOLE_PRIVILEGE, IPC } from "../common/types";
 import { errorMessage } from "./format";
 
 import type {
@@ -18,6 +18,16 @@ type HostId = string;
 
 export type Disposer = () => void;
 export type TypeFilter = "all" | "vm" | "host" | "datastore" | "network";
+
+/** A noVNC console in the bottom panel; gen changes when an ended tab is opened again, which starts a new session. */
+export interface ConsoleTab {
+  key: string;
+  hostId: string;
+  vmId: string;
+  vmName: string;
+  title: string;
+  gen: number;
+}
 
 /** The part of `Renderer.Ipc` the store uses, so that tests pass a fake. */
 export interface IpcLike {
@@ -51,6 +61,12 @@ export class VsphereStore {
   @observable accessor hostsLoaded = false;
   @observable accessor loadError: string | null = null;
   @observable accessor watchError: string | null = null;
+  /** Console tabs of every vCenter, kept when another one is selected. */
+  @observableRef accessor consoleTabs: ConsoleTab[] = [];
+  /** Active tab of the bottom panel: "tasks", "events" or the key of a console tab. */
+  @observable accessor panelTab = "tasks";
+  /** Keys of console tabs whose session ended on its own. */
+  private endedConsoles = new Set<string>();
 
   private ipc?: IpcLike;
 
@@ -146,6 +162,49 @@ export class VsphereStore {
     return this.privileges[id]?.[priv] === false ? priv : undefined;
   }
 
+  /** Why the console of the VM is not offered: off, or privilege refused; undefined when offered. */
+  consoleUnavailable(vm: VsObject): string | undefined {
+    if (vm.powerState !== "poweredOn") return "VM éteinte";
+    if (this.privileges[vm.id]?.[CONSOLE_PRIVILEGE] === false) return `droit manquant : ${CONSOLE_PRIVILEGE}`;
+    return undefined;
+  }
+
+  /** Opens the console tab of the VM, or activates it; one whose session ended starts a new one. */
+  @action openConsole(hostId: HostId, vm: Pick<VsObject, "id" | "name">): void {
+    const key = `${hostId}/${vm.id}`;
+    const restart = this.endedConsoles.delete(key);
+    if (!this.consoleTabs.some((t) => t.key === key)) {
+      this.consoleTabs = [
+        ...this.consoleTabs,
+        { key, hostId, vmId: vm.id, vmName: vm.name, title: `Console : ${vm.name}`, gen: 0 },
+      ];
+    } else if (restart) {
+      this.consoleTabs = this.consoleTabs.map((t) => (t.key === key ? { ...t, gen: t.gen + 1 } : t));
+    }
+    this.panelTab = key;
+  }
+
+  /** Closing the tab unmounts its view, which stops the session. */
+  @action closeConsole(key: string): void {
+    const idx = this.consoleTabs.findIndex((t) => t.key === key);
+    if (idx < 0) return;
+    const rest = this.consoleTabs.filter((t) => t.key !== key);
+    this.endedConsoles.delete(key);
+    this.consoleTabs = rest;
+    if (this.panelTab === key) this.panelTab = (rest[idx] ?? rest[idx - 1])?.key ?? "tasks";
+  }
+
+  /** The session of the tab ended; a tab whose vCenter was deleted or modified has nothing left to show. */
+  @action consoleEnded(key: string, reason: string | null): void {
+    if (!this.consoleTabs.some((t) => t.key === key)) return;
+    if (reason === CONSOLE_HOST_CHANGED) this.closeConsole(key);
+    else this.endedConsoles.add(key);
+  }
+
+  @action setPanelTab(tab: string): void {
+    this.panelTab = tab;
+  }
+
   poweredOnVmsOf(hostId: string): number {
     return this.objects.filter((o) => o.kind === "vm" && o.host === hostId && o.powerState === "poweredOn").length;
   }
@@ -217,6 +276,8 @@ export class VsphereStore {
     runInAction(() => {
       this.hosts = hosts;
       this.hostsLoaded = true;
+      const known = new Set(hosts.map((h) => h.id));
+      for (const t of this.consoleTabs) if (!known.has(t.hostId)) this.closeConsole(t.key);
       this.loadError = null;
       this.setStates(states);
       if (this.selectedHostId === null || !hosts.some((h) => h.id === this.selectedHostId)) {

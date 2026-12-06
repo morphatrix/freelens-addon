@@ -3,10 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { fixture } from "../../test/vim-server";
-import { AUTH_STATE_UNREADABLE, CONSOLE_PRIVILEGE, IPC } from "../common/types";
+import { AUTH_STATE_UNREADABLE, CONSOLE_HOST_CHANGED, CONSOLE_PRIVILEGE, IPC } from "../common/types";
 import { parseXml, xmlEscape } from "../common/xml";
 import { AuthStateStore } from "./hosts/auth-state";
-import { CONSOLE_BLOCKED, CONSOLE_HOST_CHANGED, createSessions, registerHandlers } from "./ipc";
+import { CONSOLE_BLOCKED, createSessions, registerHandlers } from "./ipc";
 import { VimFault } from "./vim/soap";
 import { HostWatcher } from "./watcher";
 

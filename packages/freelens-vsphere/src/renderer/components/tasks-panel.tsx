@@ -3,9 +3,10 @@ import { observer } from "mobx-react";
 import { useEffect, useState } from "react";
 import { IPC } from "../../common/types";
 import { formatDate, formatTaskName, formatTaskState, taskStateColor, uiError } from "../format";
+import { ConsolePanel } from "./console-panel";
 
 import type { VsEvent, VsTask } from "../../common/types";
-import type { IpcLike } from "../store";
+import type { IpcLike, VsphereStore } from "../store";
 
 const { Button, DrawerItem, Icon, Spinner, Tab, Table, TableCell, TableHead, TableRow, Tabs } = Renderer.Component;
 
@@ -155,6 +156,8 @@ export function TaskDetail({
 
 export interface TasksPanelProps {
   ipc: IpcLike;
+  /** Holds the active tab and the console tabs, which belong to every vCenter. */
+  store: VsphereStore;
   hostId: string;
   tasks: VsTask[];
   /** Key of the task whose detail is open. */
@@ -163,19 +166,40 @@ export interface TasksPanelProps {
   onUpdate: (t: VsTask) => void;
 }
 
-type PanelTab = "tasks" | "events";
-
-export const TasksPanel = observer(({ ipc, hostId, tasks, active, onOpen, onUpdate }: TasksPanelProps) => {
-  const [tab, setTab] = useState<PanelTab>("tasks");
+/** Bottom panel: recent tasks and events of the selected vCenter, then one closable tab per console. */
+export const TasksPanel = observer(({ ipc, store, hostId, tasks, active, onOpen, onUpdate }: TasksPanelProps) => {
+  const consoles = store.consoleTabs;
+  const tab = store.panelTab === "events" || consoles.some((t) => t.key === store.panelTab) ? store.panelTab : "tasks";
   return (
     <div
       style={{ borderTop: "1px solid var(--borderFaintColor)", padding: "0 calc(var(--padding) * 2) var(--padding)" }}
     >
-      <Tabs<PanelTab> value={tab} onChange={setTab}>
+      <Tabs<string> value={tab} onChange={(v) => store.setPanelTab(v)}>
         <Tab value="tasks" label="Tâches récentes" />
         <Tab value="events" label="Événements" />
+        {consoles.map((t) => (
+          <Tab
+            key={t.key}
+            value={t.key}
+            label={
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                {t.title}
+                <Icon
+                  material="close"
+                  small
+                  interactive
+                  tooltip="Fermer"
+                  onClick={(e: React.MouseEvent) => {
+                    e.stopPropagation();
+                    store.closeConsole(t.key);
+                  }}
+                />
+              </span>
+            }
+          />
+        ))}
       </Tabs>
-      {tab === "tasks" ? (
+      {tab === "tasks" && (
         <div style={{ display: "flex", gap: 16, marginTop: 8 }}>
           <div style={{ flex: 2, minWidth: 0, maxHeight: 260, overflow: "auto" }}>
             {tasks.length === 0 && <div style={{ color: "var(--textColorSecondary)" }}>Aucune tâche récente</div>}
@@ -212,11 +236,18 @@ export const TasksPanel = observer(({ ipc, hostId, tasks, active, onOpen, onUpda
             </div>
           )}
         </div>
-      ) : (
+      )}
+      {tab === "events" && (
         <div style={{ maxHeight: 260, overflow: "auto", marginTop: 8 }}>
           <EventList ipc={ipc} hostId={hostId} entityId={null} />
         </div>
       )}
+      <ConsolePanel
+        ipc={ipc}
+        tabs={consoles}
+        activeKey={tab}
+        onEnd={(key, reason) => store.consoleEnded(key, reason)}
+      />
     </div>
   );
 });
