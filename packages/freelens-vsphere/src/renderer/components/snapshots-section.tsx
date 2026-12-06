@@ -178,7 +178,11 @@ export const SnapshotsSection = observer(({ store, ipc, hostId, vm, onTask }: Sn
         <div style={{ color: "var(--textColorSecondary)" }}>Aucun snapshot</div>
       )}
       {rows.map(({ snap, depth }) => (
-        <div key={snap.id} data-testid={`snap-${snap.id}`} style={{ paddingLeft: Math.min(depth, MAX_INDENT) * 16, marginBottom: 8 }}>
+        <div
+          key={snap.id}
+          data-testid={`snap-${snap.id}`}
+          style={{ paddingLeft: Math.min(depth, MAX_INDENT) * 16, marginBottom: 8 }}
+        >
           <div>
             <b>{snap.name}</b>
             {snap.id === info?.current && <span style={{ color: "var(--colorSuccess)" }}> (courant)</span>}
