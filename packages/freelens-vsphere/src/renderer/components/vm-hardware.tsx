@@ -136,6 +136,7 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
   const [mode, setMode] = useState<Mode>({ k: "none" });
   const [busy, setBusy] = useState(false);
   const seen = useRef<Set<string> | null>(null);
+  const busyRef = useRef(false);
   const [f1, setF1] = useState("");
   const [f2, setF2] = useState("");
 
@@ -182,6 +183,9 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
   const close = () => setMode({ k: "none" });
 
   const apply = async (what: string, change: VmChange): Promise<void> => {
+    // A confirmation dialog stays open while another change runs: its callback must not start a second one.
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       const res: unknown = await ipc.invoke(IPC.vmReconfigure, hostId, vm.id, change);
@@ -195,17 +199,19 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
     } catch (e) {
       Notifications.error(`${vm.name} : ${uiError(e)}`);
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
 
   const btn = (label: string, priv: string, onClick: () => void, off?: string) => {
     const m = store.missingPrivilegeId(vm.id, priv);
+    const reason = hw?.template === true ? "modèle : convertir en VM d’abord" : off;
     return (
       <Button
         label={label}
-        disabled={busy || m !== undefined || off !== undefined}
-        title={m !== undefined ? `droit manquant : ${m}` : off}
+        disabled={busy || m !== undefined || reason !== undefined}
+        title={m !== undefined ? `droit manquant : ${m}` : reason}
         onClick={onClick}
       />
     );
@@ -233,6 +239,14 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
       ok: () => apply("Retirer le disque", { kind: "diskRemove", key: d.key, deleteFile: choice.deleteFile }),
     });
   };
+  const hotReason = (cur: number, next: number, what: string): string | undefined =>
+    hw.poweredOn && Number.isFinite(next) && next < cur ? `${what} : réduction impossible à chaud` : undefined;
+  const cpuHint =
+    mode.k === "cpu" && hw.poweredOn
+      ? (hotReason(hw.numCPU, num(f1), "vCPU") ??
+        (num(f2) !== hw.coresPerSocket ? "cœurs par socket : modification impossible à chaud" : undefined))
+      : undefined;
+  const memHint = mode.k === "mem" ? hotReason(hw.memoryMB, num(f1), "Mémoire") : undefined;
   const removeNic = (n: VmNic) =>
     confirmText(`Retirer la carte réseau « ${n.label} » de la VM « ${vm.name} » ?`, "Retirer", () =>
       apply("Retirer la carte réseau", { kind: "nicRemove", key: n.key }),
@@ -308,6 +322,7 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
 
   return (
     <div style={{ marginBottom: 16 }}>
+      {error !== null && <div style={{ color: "var(--colorError)", marginBottom: 8 }}>{error}</div>}
       <div style={rowStyle}>
         <span>
           CPU : {hw.numCPU} vCPU ({hw.coresPerSocket} cœur{hw.coresPerSocket > 1 ? "s" : ""} par socket)
@@ -323,7 +338,11 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
       {mode.k === "cpu" && (
         <MiniForm
           label="Modifier le CPU"
-          ok={validCpu(num(f1), num(f2)) && (num(f1) !== hw.numCPU || num(f2) !== hw.coresPerSocket)}
+          ok={
+            validCpu(num(f1), num(f2)) &&
+            cpuHint === undefined &&
+            (num(f1) !== hw.numCPU || num(f2) !== hw.coresPerSocket)
+          }
           busy={busy}
           submitLabel="Appliquer"
           onSubmit={() => void apply("CPU", { kind: "cpu", numCPU: num(f1), coresPerSocket: num(f2) })}
@@ -331,6 +350,7 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
         >
           <NumberField label="vCPU (1 à 128)" value={f1} onChange={setF1} />
           <NumberField label="Cœurs par socket (diviseur du nombre de vCPU)" value={f2} onChange={setF2} />
+          {cpuHint !== undefined && <div style={{ color: "var(--colorWarning)", marginBottom: 8 }}>{cpuHint}</div>}
         </MiniForm>
       )}
       <div style={rowStyle}>
@@ -341,13 +361,14 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
       {mode.k === "mem" && (
         <MiniForm
           label="Modifier la mémoire"
-          ok={validMemory(num(f1)) && num(f1) !== hw.memoryMB}
+          ok={validMemory(num(f1)) && memHint === undefined && num(f1) !== hw.memoryMB}
           busy={busy}
           submitLabel="Appliquer"
           onSubmit={() => void apply("Mémoire", { kind: "memory", memoryMB: num(f1) })}
           onCancel={close}
         >
           <NumberField label="Mémoire (Mio, multiple de 4, 128 à 1048576)" value={f1} onChange={setF1} />
+          {memHint !== undefined && <div style={{ color: "var(--colorWarning)", marginBottom: 8 }}>{memHint}</div>}
         </MiniForm>
       )}
 

@@ -265,4 +265,107 @@ describe("VmHardwareSection", () => {
     setup(hardware({ template: true }), { ...vm, template: true });
     expect(await screen.findByText("Mémoire : 2048 Mio")).toBeTruthy();
   });
+
+  it("disables every edit on a template, with the reason", async () => {
+    setup(hardware({ template: true }), { ...vm, template: true });
+    await screen.findByText("Modifier le CPU");
+    for (const l of [
+      "Modifier le CPU",
+      "Modifier la mémoire",
+      "Agrandir",
+      "Ajouter un disque",
+      "Changer de réseau",
+      "Ajouter une carte réseau",
+      "Monter un ISO",
+    ]) {
+      expect(button(l).disabled).toBe(true);
+      expect(button(l).title).toBe("modèle : convertir en VM d’abord");
+    }
+    for (const b of screen.getAllByText("Retirer")) expect((b as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("refuses a hot reduction and a cores change before submit", async () => {
+    setup(hardware({ poweredOn: true, cpuHotAdd: true, memoryHotAdd: true }));
+    await screen.findByText("Modifier le CPU");
+    fireEvent.click(button("Modifier le CPU"));
+    fireEvent.change(screen.getByLabelText("vCPU (1 à 128)"), { target: { value: "1" } });
+    expect(screen.getByText("vCPU : réduction impossible à chaud")).toBeTruthy();
+    expect(submit("Appliquer").disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("vCPU (1 à 128)"), { target: { value: "4" } });
+    fireEvent.change(screen.getByLabelText("Cœurs par socket (diviseur du nombre de vCPU)"), {
+      target: { value: "2" },
+    });
+    expect(screen.getByText("cœurs par socket : modification impossible à chaud")).toBeTruthy();
+    expect(submit("Appliquer").disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Cœurs par socket (diviseur du nombre de vCPU)"), {
+      target: { value: "1" },
+    });
+    expect(submit("Appliquer").disabled).toBe(false);
+    cleanup();
+    setup(hardware({ poweredOn: true, memoryHotAdd: true }));
+    await screen.findByText("Modifier la mémoire");
+    fireEvent.click(button("Modifier la mémoire"));
+    fireEvent.change(screen.getByLabelText("Mémoire (Mio, multiple de 4, 128 à 1048576)"), {
+      target: { value: "1024" },
+    });
+    expect(screen.getByText("Mémoire : réduction impossible à chaud")).toBeTruthy();
+    expect(submit("Appliquer").disabled).toBe(true);
+  });
+
+  it("shows a re-read error above the stale data", async () => {
+    let fail = false;
+    const invoke = vi.fn(async (ch: string) => {
+      if (ch === IPC.vmHardware) {
+        if (fail) throw new Error("boom");
+        return hardware();
+      }
+      return "task-1";
+    });
+    const store = new VsphereStore();
+    runInAction(() => (store.selectedHostId = "a"));
+    vi.spyOn(store, "networksOf").mockReturnValue([]);
+    render(
+      <VmHardwareSection
+        store={store}
+        ipc={{ invoke, listen: () => () => undefined }}
+        hostId="a"
+        vm={vm}
+        onTask={vi.fn()}
+      />,
+    );
+    await screen.findByText("Mémoire : 2048 Mio");
+    fail = true;
+    fireEvent.click(button("Ajouter un disque"));
+    fireEvent.change(screen.getByLabelText("Taille (Gio), 1 au minimum"), { target: { value: "5" } });
+    runInAction(() => (store.tasks = [{ key: "t9", descriptionId: "x", entityId: "vm-1", state: "success" } as never]));
+    expect(await screen.findByText(/boom/)).toBeTruthy();
+    expect(screen.getByText("Mémoire : 2048 Mio")).toBeTruthy();
+  });
+
+  it("ignores a confirmation callback while a change is running", async () => {
+    let release: (v: string) => void = () => undefined;
+    const invoke = vi.fn(async (ch: string) =>
+      ch === IPC.vmHardware ? hardware() : new Promise<string>((r) => (release = r)),
+    );
+    const store = new VsphereStore();
+    runInAction(() => (store.selectedHostId = "a"));
+    vi.spyOn(store, "networksOf").mockReturnValue([]);
+    render(
+      <VmHardwareSection
+        store={store}
+        ipc={{ invoke, listen: () => () => undefined }}
+        hostId="a"
+        vm={vm}
+        onTask={vi.fn()}
+      />,
+    );
+    await screen.findByText("Mémoire : 2048 Mio");
+    fireEvent.click(screen.getAllByText("Retirer")[1]!);
+    fireEvent.click(screen.getAllByText("Retirer")[0]!);
+    const [nic, disk] = [confirmOpen.mock.calls[0]![0], confirmOpen.mock.calls[1]![0]] as { ok: () => void }[];
+    await act(async () => void nic.ok());
+    await act(async () => void disk.ok());
+    expect(invoke.mock.calls.filter((c) => c[0] === IPC.vmReconfigure).length).toBe(1);
+    await act(async () => release("task-1"));
+  });
 });
