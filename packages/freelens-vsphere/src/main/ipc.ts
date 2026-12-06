@@ -7,6 +7,7 @@ import {
   CONSOLE_PRIVILEGE,
   IPC,
   SNAPSHOT_PRIVILEGE,
+  VM_PRIVILEGE,
 } from "../common/types";
 import {
   isAddress,
@@ -20,6 +21,7 @@ import {
 } from "../common/validate";
 import { child, xmlEscape } from "../common/xml";
 import { registerSnapshotHandlers } from "./ipc-snapshots";
+import { registerVmHandlers } from "./ipc-vm";
 import { fetchEvents, fetchPrivileges, fetchTask } from "./vim/inventory";
 import { VimSession } from "./vim/session";
 import { createSoapTransport, negotiateApiVersion, VimFault } from "./vim/soap";
@@ -97,7 +99,12 @@ const MAX_PASSWORD = 1024;
 const MAX_PRIVILEGE_IDS = 1000;
 const PRIVILEGE_TTL_MS = 5 * 60_000;
 const PRIV_IDS = [
-  ...new Set([...Object.values(ACTION_PRIVILEGE), CONSOLE_PRIVILEGE, ...Object.values(SNAPSHOT_PRIVILEGE)]),
+  ...new Set([
+    ...Object.values(ACTION_PRIVILEGE),
+    CONSOLE_PRIVILEGE,
+    ...Object.values(SNAPSHOT_PRIVILEGE),
+    ...Object.values(VM_PRIVILEGE),
+  ]),
 ];
 const MAX_VM_NAME = 255;
 
@@ -571,6 +578,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
   });
 
   registerSnapshotHandlers({ on, knownHost, sessions, refresh, taskRefOf });
+  registerVmHandlers({ on, knownHost, sessions, refresh, taskRefOf });
 
   on(IPC.hostAction, async (hostId: string, hostRef: string, action: string): Promise<string> => {
     knownHost(hostId);

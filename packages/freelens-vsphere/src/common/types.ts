@@ -133,6 +133,15 @@ export const SNAPSHOT_PRIVILEGE = {
   remove: "VirtualMachine.State.RemoveSnapshot",
 } as const;
 
+/** vCenter privileges checked on the VM before offering the lifecycle actions. */
+export const VM_PRIVILEGE = {
+  delete: "VirtualMachine.Inventory.Delete",
+  rename: "VirtualMachine.Config.Rename",
+  notes: "VirtualMachine.Config.Annotation",
+  markAsTemplate: "VirtualMachine.Provisioning.MarkAsTemplate",
+  markAsVm: "VirtualMachine.Provisioning.MarkAsVM",
+} as const;
+
 /** A snapshot of a VM; id is the snapshot MoRef (snapshot-N). */
 export interface VsSnapshot {
   id: string;
@@ -203,6 +212,12 @@ export const IPC = {
   snapshotRemove: "snapshot:remove",
   snapshotRemoveAll: "snapshot:remove-all",
   snapshotConsolidate: "vm:consolidate",
+  vmDelete: "vm:delete",
+  vmRename: "vm:rename",
+  vmNotesGet: "vm:notes-get",
+  vmNotesSet: "vm:notes-set",
+  vmMarkTemplate: "vm:mark-template",
+  vmMarkVm: "vm:mark-vm",
   privileges: "privileges:get",
   taskInfo: "task:info",
   events: "events:list",

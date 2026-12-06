@@ -113,6 +113,26 @@ describe("ResourceDetails", () => {
     expect(screen.getByText("Arrêter l’invité")).toBeTruthy();
   });
 
+  it("offers a template neither power actions, console nor snapshots, but its lifecycle", async () => {
+    const { store, emit } = setup(() => "");
+    await flush();
+    emit(IPC.evInventory, "a", [{ id: "vm-2", kind: "vm", name: "tpl", powerState: "poweredOff", template: true }], []);
+    store.selectObject("vm-2");
+    render(
+      <ResourceDetails
+        store={store}
+        ipc={{ invoke: vi.fn(), listen: () => () => undefined }}
+        onTask={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.queryByText("Allumer")).toBeNull();
+    expect(screen.queryByText("Console")).toBeNull();
+    expect(screen.queryByText("Créer un snapshot")).toBeNull();
+    expect(screen.getByText("Convertir en VM")).toBeTruthy();
+    expect(screen.getByText("Supprimer la VM")).toBeTruthy();
+  });
+
   it("confirms enterMaintenance with the DRS warning, then shows a missing privilege from main", async () => {
     const { store, emit } = setup((ch) => {
       if (ch === IPC.hostAction)

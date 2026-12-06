@@ -8,6 +8,7 @@ import { confirmAction, maintenanceWarning } from "./confirm";
 import { memText, storageText } from "./resource-table";
 import { SnapshotsSection } from "./snapshots-section";
 import { EventList } from "./tasks-panel";
+import { VmLifecycleSection } from "./vm-lifecycle-section";
 
 import type { HostAction, VmAction, VsObject } from "../../common/types";
 import type { IpcLike, VsphereStore } from "../store";
@@ -117,7 +118,7 @@ export const ResourceDetails = observer(({ store, ipc, onTask, onClose }: Resour
               })}
             </div>
           )}
-          {o.kind === "vm" && hostId !== null && (
+          {o.kind === "vm" && hostId !== null && !o.template && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
               <Button
                 label="Console"
@@ -159,6 +160,19 @@ export const ResourceDetails = observer(({ store, ipc, onTask, onClose }: Resour
             <DrawerItem name="Réseau">
               {o.netKind === "distributed" ? "Groupe de ports distribué" : "Standard"}
             </DrawerItem>
+          )}
+          {o.kind === "vm" && hostId !== null && (
+            <>
+              <DrawerTitle>Cycle de vie</DrawerTitle>
+              <VmLifecycleSection
+                key={`${hostId}/${o.id}`}
+                store={store}
+                ipc={ipc}
+                hostId={hostId}
+                vm={o}
+                onTask={onTask}
+              />
+            </>
           )}
           {o.kind === "vm" && hostId !== null && !o.template && (
             <>
