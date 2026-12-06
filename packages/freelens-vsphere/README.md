@@ -2,7 +2,7 @@
 
 Extension Freelens (API v2, Freelens 2.1.0) pour VMware vCenter.
 
-## Fonctionnalités 0.1.0
+## Fonctionnalités 0.2.0
 
 - Un ou plusieurs vCenter, avec arbre d'inventaire (datacenters, clusters, hôtes ESXi, VM) et tableau.
 - Métriques : CPU, mémoire, état, rafraîchis toutes les 5 s pour le vCenter sélectionné uniquement. Les autres vCenter ne sont interrogés que toutes les 30 s, pour leur seul état de connexion (`CurrentTime`), sans métriques.
@@ -10,6 +10,7 @@ Extension Freelens (API v2, Freelens 2.1.0) pour VMware vCenter.
 - Actions sur les hôtes : entrer en maintenance, quitter la maintenance (confirmation pour l'entrée).
 - Tâches récentes et événements.
 - Une action dont le privilège manque au compte est grisée.
+- Console des VM allumées : noVNC dans le panneau bas, ou console web du vCenter dans une fenêtre (voir Console).
 
 ## Prérequis
 
@@ -20,15 +21,25 @@ Extension Freelens (API v2, Freelens 2.1.0) pour VMware vCenter.
 
 Inventaire, métriques, tâches et événements : rôle en lecture seule (`System.View`, `Read-only`) sur la racine du vCenter, propagé.
 
-| Action                                         | Privilège                          |
-| ---------------------------------------------- | ---------------------------------- |
-| Démarrer                                       | `VirtualMachine.Interact.PowerOn`  |
-| Arrêter, arrêt de l'OS invité                  | `VirtualMachine.Interact.PowerOff` |
-| Suspendre                                      | `VirtualMachine.Interact.Suspend`  |
-| Redémarrer (reset), redémarrage de l'OS invité | `VirtualMachine.Interact.Reset`    |
-| Entrer ou quitter la maintenance               | `Host.Config.Maintenance`          |
+| Action                                         | Privilège                                 |
+| ---------------------------------------------- | ----------------------------------------- |
+| Démarrer                                       | `VirtualMachine.Interact.PowerOn`         |
+| Arrêter, arrêt de l'OS invité                  | `VirtualMachine.Interact.PowerOff`        |
+| Suspendre                                      | `VirtualMachine.Interact.Suspend`         |
+| Redémarrer (reset), redémarrage de l'OS invité | `VirtualMachine.Interact.Reset`           |
+| Entrer ou quitter la maintenance               | `Host.Config.Maintenance`                 |
+| Console (noVNC et fenêtre vCenter)             | `VirtualMachine.Interact.ConsoleInteract` |
 
 Un compte en lecture seule fonctionne : les actions sont simplement grisées.
+
+## Console
+
+Boutons « Console » et « Console vCenter » dans la fiche d'une VM allumée, grisés si la VM est éteinte ou si le privilège `VirtualMachine.Interact.ConsoleInteract` manque.
+
+- « Console » : onglet « Console : <nom> » dans le panneau bas, un seul par VM. L'extension demande un ticket webmks au vCenter (`AcquireTicket`), puis ouvre `wss://<esxi>:443/ticket/<ticket>` depuis le process principal de Freelens ; noVNC tourne dans l'onglet, aucun ticket ni mot de passe n'arrive dans l'interface. Le poste doit joindre les ESXi en TCP 443 (pas seulement le vCenter). Le certificat de l'ESXi est accepté s'il est signé par une autorité reconnue (système, ou VMCA retenue pour ce vCenter), ou si son empreinte SHA-1 correspond à celle renvoyée par le vCenter avec le ticket. Le nom n'est pas vérifié : l'adresse vient du vCenter.
+- « Console vCenter » : fenêtre séparée sur la console web du vCenter, en secours (proposée aussi sur « ESXi injoignable » ou « certificat ESXi non reconnu »). Connexion SSO à saisir dans la fenêtre, session non conservée à la fermeture. La fenêtre ne navigue que vers le vCenter, refuse les téléchargements et les permissions (sauf l'écriture dans le presse-papier).
+- Mode clavier, retenu par VM : « position physique » (scancodes, la disposition du clavier invité décide) ou « caractères » (keysyms, invité en clavier US, accents possiblement perdus).
+- Les consoles d'un vCenter supprimé ou modifié se ferment ; désactiver l'extension les coupe.
 
 ## TLS
 
@@ -62,4 +73,4 @@ pnpm build
 pnpm pack
 ```
 
-Produit `freelens-vsphere-0.1.1.tgz`. Dans Freelens, ouvrir Extensions, installer le tgz depuis son chemin, puis cliquer sur Enable (tarball local, sans checksum).
+Produit `freelens-vsphere-0.2.0.tgz`. Dans Freelens, ouvrir Extensions, installer le tgz depuis son chemin, puis cliquer sur Enable (tarball local, sans checksum).
