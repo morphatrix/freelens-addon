@@ -13,8 +13,11 @@ const HOST_ACTIONS: readonly HostAction[] = ["enterMaintenance", "exitMaintenanc
 
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-/** Largest binary console frame accepted, in either direction. */
+/** Largest binary console frame accepted from the renderer. */
 export const MAX_FRAME_BYTES = 1024 * 1024;
+
+/** Largest WebSocket message accepted from the ESXi: a full framebuffer update is one message (measured 4 MB). */
+export const MAX_INCOMING_FRAME_BYTES = 64 * 1024 * 1024;
 
 /** Console session id: a lowercase UUID created by the renderer. */
 export const isSessionId = (s: unknown): s is string => typeof s === "string" && SESSION_ID.test(s);

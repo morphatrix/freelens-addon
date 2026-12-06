@@ -2,7 +2,7 @@ import net from "node:net";
 import tls from "node:tls";
 import { WebSocket } from "ws";
 import { moRefType } from "../../common/inventory";
-import { isAddress, isMoRef, isPort, MAX_FRAME_BYTES } from "../../common/validate";
+import { isAddress, isMoRef, isPort, MAX_INCOMING_FRAME_BYTES } from "../../common/validate";
 import { child, text } from "../../common/xml";
 import { caList, normalizeFingerprint, serverName } from "./tls";
 import type { Duplex } from "node:stream";
@@ -95,7 +95,7 @@ export function openWebmks(t: WebmksTicket, opts: TlsOptions, timeoutMs = OPEN_T
     const ws = new WebSocket(`wss://${urlHost}:${t.port}/ticket/${t.ticket}`, ["binary"], {
       createConnection: connect,
       handshakeTimeout: timeoutMs,
-      maxPayload: MAX_FRAME_BYTES,
+      maxPayload: MAX_INCOMING_FRAME_BYTES,
       perMessageDeflate: false,
     });
     const fail = (e: Error) => {

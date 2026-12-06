@@ -103,7 +103,8 @@ describe("ConsoleManager", () => {
     const s = setup();
     await s.mgr.start(new FakeOwner(), A, "h1", "vm-14");
     expect(() => s.mgr.send(A, new Uint8Array(1024 * 1024 + 1))).toThrow("trame trop grande");
-    expect(() => s.mgr.send(A, "x" as unknown as Uint8Array)).toThrow("trame trop grande");
+    expect(() => s.mgr.send(A, "x" as unknown as Uint8Array)).toThrow("trame invalide");
+    expect(() => s.mgr.send(A, [1, 2] as unknown as Uint8Array)).toThrow("trame invalide");
     s.mgr.send(A, new Uint8Array(1024 * 1024));
     expect(s.sockets[0]!.sent).toHaveLength(1);
   });
@@ -262,6 +263,66 @@ describe("ConsoleManager", () => {
     await p2;
     expect(w1.closed).toBe(1);
     expect(w2.closed).toBe(0);
+  });
+
+  it("un nouveau start qui echoue laisse intacte la console qui marche", async () => {
+    let fail = false;
+    const s = setup();
+    const sockets: FakeWs[] = [];
+    const mgr = new ConsoleManager({
+      session: () => s.session,
+      tls: () => ({}),
+      emit: s.emit,
+      open: () => {
+        if (fail) return Promise.reject(new Error("ESXi injoignable (10.0.0.49:443)"));
+        const ws = new FakeWs();
+        sockets.push(ws);
+        return Promise.resolve(ws as unknown as WebSocket);
+      },
+    });
+    await mgr.start(new FakeOwner(), A, "h1", "vm-14");
+    fail = true;
+    await expect(mgr.start(new FakeOwner(), B, "h1", "vm-14")).rejects.toThrow("ESXi injoignable");
+    expect(sockets[0]!.closed).toBe(0);
+    expect(s.ends()).toEqual([]);
+    mgr.send(A, new Uint8Array([7]));
+    expect(sockets[0]!.sent).toHaveLength(1);
+  });
+
+  it("la console existante reste ouverte tant que la nouvelle n est pas ouverte", async () => {
+    let resolve!: (ws: FakeWs) => void;
+    let first = true;
+    const s = setup({
+      open: () => {
+        if (first) {
+          first = false;
+          return Promise.resolve(new FakeWs());
+        }
+        return new Promise<FakeWs>((r) => (resolve = r));
+      },
+    });
+    await s.mgr.start(new FakeOwner(), A, "h1", "vm-14");
+    const p = s.mgr.start(new FakeOwner(), B, "h1", "vm-14");
+    await vi.waitFor(() => expect(s.opened).toHaveLength(2));
+    expect(s.ends()).toEqual([]);
+    resolve(new FakeWs());
+    await p;
+    expect(s.ends()).toEqual([[IPC.evConsoleEnd, A, "console ouverte dans un autre onglet"]]);
+  });
+
+  it("ouverture rejetee apres annulation: start echoue avec la raison de l annulation", async () => {
+    let reject!: (e: Error) => void;
+    const s = setup({ open: () => new Promise<FakeWs>((_r, j) => (reject = j)) });
+    const p = s.mgr.start(new FakeOwner(), A, "h1", "vm-14");
+    await vi.waitFor(() => expect(s.opened).toHaveLength(1));
+    s.mgr.stopHost("h1", "hote supprime ou modifie");
+    reject(new Error("ESXi injoignable (10.0.0.49:443)"));
+    await expect(p).rejects.toThrow("hote supprime ou modifie");
+    const q = s.mgr.start(new FakeOwner(), B, "h1", "vm-14");
+    await vi.waitFor(() => expect(s.opened).toHaveLength(2));
+    s.mgr.stop(B);
+    reject(new Error("ESXi injoignable (10.0.0.49:443)"));
+    await expect(q).rejects.toThrow("session arretee");
   });
 
   it("echec de l ouverture: start echoue, aucune session ne reste", async () => {

@@ -82,7 +82,8 @@ export class ConsoleManager {
     if (!isMoRef(vmId) || moRefType(vmId) !== "VirtualMachine") throw new Error("vm invalide");
     if (this.sessions.has(id) || this.pending.has(id)) throw new Error("identifiant de session deja utilise");
     const key = vmKey(hostId, vmId);
-    this.replace(key);
+    // Only one start per VM at a time; the console already open stays until the new one is open.
+    for (const other of this.pending.values()) if (other.key === key) this.cancel(other, REPLACED);
     const p: Pending = { hostId, key, cancelled: false };
     this.pending.set(id, p);
     this.bind(id, owner);
@@ -101,7 +102,11 @@ export class ConsoleManager {
         this.finish(s);
         throw this.cancelled(p);
       }
+      for (const [other, o] of [...this.sessions]) if (o.key === key) this.end(other, REPLACED);
       this.sessions.set(id, s);
+    } catch (e) {
+      // Once cancelled, the reason of the cancellation is what the caller is told, not a later network error.
+      throw p.cancelled ? this.cancelled(p) : e;
     } finally {
       this.pending.delete(id);
       if (!this.sessions.has(id)) this.unbind(id);
@@ -111,7 +116,8 @@ export class ConsoleManager {
   send(id: string, data: Uint8Array): void {
     const s = this.sessions.get(id);
     if (!s) return;
-    if (!(data instanceof Uint8Array) || data.byteLength > MAX_FRAME_BYTES) throw new Error("trame trop grande");
+    if (!(data instanceof Uint8Array)) throw new Error("trame invalide");
+    if (data.byteLength > MAX_FRAME_BYTES) throw new Error("trame trop grande");
     if (s.ws.readyState === WS_OPEN) s.ws.send(data);
   }
 
@@ -141,12 +147,6 @@ export class ConsoleManager {
     const entry = this.owners.get(owner);
     if (!entry) return;
     for (const id of [...entry.ids]) this.stop(id);
-  }
-
-  /** A new console of the VM replaces the one open or opening. */
-  private replace(key: string): void {
-    for (const p of this.pending.values()) if (p.key === key) this.cancel(p, REPLACED);
-    for (const [id, s] of [...this.sessions]) if (s.key === key) this.end(id, REPLACED);
   }
 
   private cancel(p: Pending, reason: string): void {

@@ -100,6 +100,7 @@ describe("openWebmks", () => {
   let wss: WebSocketServer;
   let port: number;
   let requests: { url?: string; protocol?: string }[] = [];
+  let big = false;
 
   beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "webmks-test-"));
@@ -115,7 +116,11 @@ describe("openWebmks", () => {
     wss = new WebSocketServer({ noServer: true });
     server.on("upgrade", (req, socket, head) => {
       requests.push({ url: req.url, protocol: String(req.headers["sec-websocket-protocol"] ?? "") });
-      wss.handleUpgrade(req, socket, head, (ws) => ws.send(Buffer.from("RFB 003.008\n")));
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        ws.send(Buffer.from("RFB 003.008\n"));
+        // Measured on the lab: a full framebuffer update is one message of about 4 MB.
+        if (big) ws.send(Buffer.alloc(5 * 1024 * 1024, 7));
+      });
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     port = (server.address() as AddressInfo).port;
@@ -131,6 +136,7 @@ describe("openWebmks", () => {
 
   beforeEach(() => {
     requests = [];
+    big = false;
   });
 
   const ticket = (over: Partial<WebmksTicket> = {}): WebmksTicket => ({
@@ -150,6 +156,24 @@ describe("openWebmks", () => {
       expect(ws.protocol).toBe("binary");
       expect(await firstMessage(ws)).toBe("RFB 003.008\n");
       expect(requests).toEqual([{ url: `/ticket/${TICKET}`, protocol: "binary" }]);
+    } finally {
+      ws.close();
+    }
+  });
+
+  it("recoit un message de 5 Mo (mise a jour complete de l ecran)", async () => {
+    big = true;
+    const ws = await openWebmks(ticket(), { ca: [], extraCa: vmca.cert });
+    try {
+      const sizes = await new Promise<number[]>((resolve, reject) => {
+        const got: number[] = [];
+        ws.on("message", (d: Buffer) => {
+          got.push(d.length);
+          if (got.length === 2) resolve(got);
+        });
+        ws.on("close", (code: number) => reject(new Error(`ferme ${code}`)));
+      });
+      expect(sizes).toEqual([12, 5 * 1024 * 1024]);
     } finally {
       ws.close();
     }
