@@ -19,7 +19,7 @@ function safeStorage(): Storage | undefined {
 }
 
 const MODE_TITLE =
-  "Position physique : la disposition du clavier invité décide (recommandé si l’invité est configuré comme le Mac). " +
+  "Position physique : la disposition de l’invité s’applique (invité en AZERTY : choisir ce mode). " +
   "Caractères : les caractères tapés sur le Mac sont envoyés (invité en clavier US, accents possiblement perdus).";
 
 /** Errors for which the ESXi cannot be used from here, while the vCenter's own console may still work. */
