@@ -162,6 +162,11 @@ export class VsphereStore {
     return this.privileges[id]?.[priv] === false ? priv : undefined;
   }
 
+  /** The privilege id given, when it is known to be refused on the object; undefined when granted or not known yet. */
+  missingPrivilegeId(id: string, priv: string): string | undefined {
+    return this.privileges[id]?.[priv] === false ? priv : undefined;
+  }
+
   /** Why the console of the VM is not offered: off, or privilege refused; undefined when offered. */
   consoleUnavailable(vm: VsObject): string | undefined {
     if (vm.powerState !== "poweredOn") return "VM éteinte";

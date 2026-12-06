@@ -6,6 +6,7 @@ import { hostActionsFor, vmActionsFor } from "../../common/validate";
 import { actionLabel, formatMhz, KIND_LABEL, objectState, uiError } from "../format";
 import { confirmAction, maintenanceWarning } from "./confirm";
 import { memText, storageText } from "./resource-table";
+import { SnapshotsSection } from "./snapshots-section";
 import { EventList } from "./tasks-panel";
 
 import type { HostAction, VmAction, VsObject } from "../../common/types";
@@ -158,6 +159,19 @@ export const ResourceDetails = observer(({ store, ipc, onTask, onClose }: Resour
             <DrawerItem name="Réseau">
               {o.netKind === "distributed" ? "Groupe de ports distribué" : "Standard"}
             </DrawerItem>
+          )}
+          {o.kind === "vm" && hostId !== null && !o.template && (
+            <>
+              <DrawerTitle>Snapshots</DrawerTitle>
+              <SnapshotsSection
+                key={`${hostId}/${o.id}`}
+                store={store}
+                ipc={ipc}
+                hostId={hostId}
+                vm={o}
+                onTask={onTask}
+              />
+            </>
           )}
           {hostId !== null && (
             <>

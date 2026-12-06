@@ -50,3 +50,13 @@ export function confirmAction(
     ok: run,
   });
 }
+
+/** A confirmation with its own question and button label, for what is not a VmAction or HostAction. */
+export function confirmText(message: string, labelOk: string, run: () => void | Promise<void>): void {
+  Renderer.Component.ConfirmDialog.open({
+    message: <div style={{ maxWidth: 480 }}>{message}</div>,
+    labelOk,
+    labelCancel: "Annuler",
+    ok: run,
+  });
+}
