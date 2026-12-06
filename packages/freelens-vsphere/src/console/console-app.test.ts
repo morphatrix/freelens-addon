@@ -74,6 +74,9 @@ class FakeBridge {
   }
 }
 
+const r_set = (r: any, v: boolean) => {
+  r._qemuExtKeyEventSupported = v;
+};
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const find = (app: HTMLElement, label: string) =>
   [...app.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLButtonElement | undefined;
@@ -135,6 +138,42 @@ describe("detached console page", () => {
     expect(ids).toHaveLength(2);
     expect(ids[1]).not.toBe(ids[0]);
     expect(find(app, "Reconnecter")?.hidden).toBe(true);
+  });
+
+  it("gives the keyboard back to the VM after the toolbar buttons", async () => {
+    const { bridge, app } = await setup();
+    const before = rfbs[0].focused;
+    find(app, "Ctrl+Alt+Suppr")?.click();
+    expect(rfbs[0].focused).toBe(before + 1);
+    find(app, "Plein écran")?.click();
+    expect(rfbs[0].focused).toBe(before + 2);
+    bridge.emit(IPC.evConsoleEnd, bridge.calls(IPC.consoleStart)[0]?.[1], null);
+    find(app, "Reconnecter")?.click();
+    await flush();
+    expect(rfbs[1].focused).toBeGreaterThan(0);
+  });
+
+  it("applies the keyboard mode to each new RFB", async () => {
+    const { bridge, app } = await setup();
+    const masks = (r: any) => Object.getOwnPropertyDescriptor(r, "_qemuExtKeyEventSupported");
+    r_set(rfbs[0], true);
+    expect(rfbs[0]._qemuExtKeyEventSupported).toBe(true);
+    find(app, "Clavier : position physique")?.click();
+    expect(rfbs[0]._qemuExtKeyEventSupported).toBe(false);
+    bridge.emit(IPC.evConsoleEnd, bridge.calls(IPC.consoleStart)[0]?.[1], null);
+    find(app, "Reconnecter")?.click();
+    await flush();
+    expect(masks(rfbs[1])).toBeTruthy();
+    r_set(rfbs[1], true);
+    expect(rfbs[1]._qemuExtKeyEventSupported).toBe(false);
+  });
+
+  it("pagehide stops the session", async () => {
+    const { bridge } = await setup();
+    const id = bridge.calls(IPC.consoleStart)[0]?.[1];
+    window.dispatchEvent(new Event("pagehide"));
+    expect(rfbs[0].disconnected).toBe(true);
+    expect(bridge.calls(IPC.consoleStop)).toEqual([[IPC.consoleStop, id]]);
   });
 
   it("offers Reconnecter when the start fails", async () => {

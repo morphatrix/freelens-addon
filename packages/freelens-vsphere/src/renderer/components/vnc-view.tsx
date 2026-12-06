@@ -49,6 +49,7 @@ export function VncView({
   const rfbRef = useRef<RFB | null>(null);
   const [status, setStatus] = useState("Connexion…");
   const [fallback, setFallback] = useState(false);
+  const [detaching, setDetaching] = useState(false);
   const [windowError, setWindowError] = useState<string | null>(null);
 
   const { key, hostId, vmId, vmName } = tab;
@@ -136,10 +137,15 @@ export function VncView({
   };
 
   const detach = () => {
+    if (detaching) return;
     setWindowError(null);
+    setDetaching(true);
     ipc.invoke(IPC.consoleDetach, hostId, vmId, vmName).then(
       () => onDetached?.(key),
-      (e: unknown) => setWindowError(uiError(e)),
+      (e: unknown) => {
+        setDetaching(false);
+        setWindowError(uiError(e));
+      },
     );
   };
 
@@ -164,7 +170,7 @@ export function VncView({
     >
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0, padding: "2px 10px" }}>
         <Button label="Ctrl+Alt+Suppr" onClick={() => rfbRef.current?.sendCtrlAltDel()} />
-        <Button label="Détacher" onClick={detach} />
+        <Button label="Détacher" disabled={detaching} onClick={detach} />
         <Button label="Plein écran" onClick={() => void wrapper.current?.requestFullscreen().catch(() => undefined)} />
         <span title={MODE_TITLE}>
           <Button

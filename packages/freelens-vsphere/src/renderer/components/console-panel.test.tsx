@@ -42,8 +42,8 @@ vi.mock("@freelensapp/extensions", () => {
   return {
     Renderer: {
       Component: {
-        Button: ({ label, onClick }: { label?: string; onClick?: () => void }) => (
-          <button type="button" onClick={onClick}>
+        Button: ({ label, onClick, disabled }: { label?: string; onClick?: () => void; disabled?: boolean }) => (
+          <button type="button" onClick={onClick} disabled={disabled}>
             {label}
           </button>
         ),
@@ -136,6 +136,26 @@ describe("console tabs of the bottom panel", () => {
     expect(ipc.calls(IPC.consoleDetach)).toEqual([[IPC.consoleDetach, "a", "vm-1", "web"]]);
     expect(store.consoleTabs).toEqual([]);
     expect(ipc.calls(IPC.consoleStop)).toHaveLength(1);
+  });
+
+  it("Détacher is disabled while the request is pending", async () => {
+    const { ipc, open } = setup();
+    let release: () => void = () => undefined;
+    const invoke = ipc.invoke.bind(ipc);
+    let detaches = 0;
+    ipc.invoke = (channel: string, ...args: any[]) => {
+      if (channel !== IPC.consoleDetach) return invoke(channel, ...args);
+      detaches++;
+      return new Promise<void>((r) => (release = r));
+    };
+    await open();
+    fireEvent.click(screen.getByText("Détacher"));
+    await flush();
+    expect((screen.getByText("Détacher") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByText("Détacher"));
+    expect(detaches).toBe(1);
+    release();
+    await flush();
   });
 
   it("Détacher keeps the tab and shows the error when main refuses", async () => {

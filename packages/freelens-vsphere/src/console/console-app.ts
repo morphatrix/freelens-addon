@@ -76,10 +76,14 @@ export async function mountConsole(app: HTMLElement, bridge: ConsoleBridge): Pro
     rfb?.focus();
   });
   modeButton.title = MODE_TITLE;
-  const cad = button("Ctrl+Alt+Suppr", () => rfb?.sendCtrlAltDel());
+  const cad = button("Ctrl+Alt+Suppr", () => {
+    rfb?.sendCtrlAltDel();
+    rfb?.focus();
+  });
   const fs = button("Plein écran", () => {
     fullScreen = !fullScreen;
     bridge.setFullScreen(fullScreen);
+    rfb?.focus();
   });
   const reconnect = button("Reconnecter", () => connect());
   reconnect.hidden = true;
@@ -124,6 +128,7 @@ export async function mountConsole(app: HTMLElement, bridge: ConsoleBridge): Pro
         applyKeyboardMode(r, mode);
         r.scaleViewport = true;
         r.resizeSession = false;
+        r.focus();
         r.addEventListener("connect", () => {
           status.textContent = "Connecté";
           r.focus();
@@ -143,7 +148,7 @@ export async function mountConsole(app: HTMLElement, bridge: ConsoleBridge): Pro
     );
   };
 
-  window.addEventListener("pagehide", teardown);
+  window.addEventListener("pagehide", teardown, { once: true });
   connect();
 }
 
