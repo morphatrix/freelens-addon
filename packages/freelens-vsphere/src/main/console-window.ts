@@ -24,13 +24,23 @@ export interface CertificateRequest {
 
 type VerifyProc = (request: CertificateRequest, callback: (verificationResult: number) => void) => void;
 
+type Listener = (...args: any[]) => void;
+
 /** The part of an Electron session the window uses. */
 export interface ConsoleWindowSession {
   setCertificateVerifyProc(proc: VerifyProc | null): void;
+  setPermissionRequestHandler(
+    handler: ((wc: any, permission: string, callback: (granted: boolean) => void) => void) | null,
+  ): void;
+  setPermissionCheckHandler(handler: ((wc: any, permission: string) => boolean) | null): void;
+  webRequest: {
+    onBeforeRequest(
+      listener: ((details: { url: string }, callback: (r: { cancel?: boolean }) => void) => void) | null,
+    ): void;
+  };
+  on(event: "will-download", listener: Listener): unknown;
   clearStorageData(): Promise<void>;
 }
-
-type Listener = (...args: any[]) => void;
 
 /** The part of an Electron BrowserWindow the window uses. */
 export interface ConsoleBrowserWindow {
@@ -40,6 +50,40 @@ export interface ConsoleBrowserWindow {
   };
   on(event: "closed", listener: () => void): unknown;
   loadURL(url: string): Promise<void>;
+  close(): void;
+}
+
+/** The console windows open, per host, so that they close with the host's session. */
+export class ConsoleWindows {
+  private readonly byHost = new Map<string, Set<ConsoleBrowserWindow>>();
+
+  track(hostId: string, win: ConsoleBrowserWindow): void {
+    let set = this.byHost.get(hostId);
+    if (!set) {
+      set = new Set();
+      this.byHost.set(hostId, set);
+    }
+    set.add(win);
+    win.on("closed", () => {
+      const current = this.byHost.get(hostId);
+      current?.delete(win);
+      if (current?.size === 0) this.byHost.delete(hostId);
+    });
+  }
+
+  /** Closes the windows of the host, or every window without hostId. */
+  close(hostId?: string): void {
+    const sets = hostId === undefined ? [...this.byHost.values()] : [this.byHost.get(hostId)];
+    for (const set of sets) {
+      for (const win of [...(set ?? [])]) {
+        try {
+          win.close();
+        } catch {
+          // Already destroyed.
+        }
+      }
+    }
+  }
 }
 
 export interface ConsoleWindowOptions {
@@ -54,6 +98,7 @@ export interface ConsoleWindowDeps {
   fromPartition: (partition: string) => ConsoleWindowSession;
   /** The host's vCenter session, read for content.about.instanceUuid only. */
   session: Pick<VimCaller, "call" | "serviceContent">;
+  windows: ConsoleWindows;
   newId?: () => string;
 }
 
@@ -68,6 +113,10 @@ const ACCEPT = 0;
 const REFUSE = -2;
 const CHROMIUM = -3;
 const MAX_CHAIN = 10;
+/** The only permission the web console gets: copy from the guest to the local clipboard. */
+const ALLOWED_PERMISSION = "clipboard-sanitized-write";
+const LOCAL_SCHEMES = new Set(["data:", "blob:", "devtools:"]);
+const NET_SCHEMES: Record<string, string> = { "https:": "https:", "wss:": "https:", "http:": "http:", "ws:": "http:" };
 
 /** One read per vCenter session: the session object is the key, so a new session reads it again. */
 const uuidCache = new WeakMap<object, Promise<string>>();
@@ -121,6 +170,27 @@ const originOf = (url: unknown): string | undefined => {
     return undefined;
   }
 };
+
+/** Origin with ws/wss read as http/https, so that the console WebSocket matches the page. */
+function netOrigin(url: string): string | undefined {
+  try {
+    const u = new URL(url);
+    const scheme = NET_SCHEMES[u.protocol];
+    if (!scheme) return undefined;
+    const port = u.port === "" || (scheme === "https:" && u.port === "443") ? "" : `:${u.port}`;
+    return `${scheme}//${u.hostname.toLowerCase()}${port}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Local schemes pass; network requests only to the vCenter origin; anything else is cancelled. */
+export function allowedRequest(url: string, origin: string): boolean {
+  const scheme = /^[a-z][a-z0-9+.-]*:/i.exec(url)?.[0].toLowerCase();
+  if (scheme && LOCAL_SCHEMES.has(scheme)) return true;
+  const o = netOrigin(url);
+  return o !== undefined && o === netOrigin(origin);
+}
 
 const sameHost = (a: string, b: string): boolean =>
   a.replace(/^\[|\]$/g, "").toLowerCase() === b.replace(/^\[|\]$/g, "").toLowerCase();
@@ -198,12 +268,20 @@ export async function openConsoleWindow(deps: ConsoleWindowDeps, host: HostConfi
   const partition = `vsphere-console-${(deps.newId ?? randomUUID)()}`;
   const ses = deps.fromPartition(partition);
   ses.setCertificateVerifyProc(verifyProc(host));
+  ses.setPermissionRequestHandler((_wc, permission, callback) => callback(permission === ALLOWED_PERMISSION));
+  ses.setPermissionCheckHandler((_wc, permission) => permission === ALLOWED_PERMISSION);
+  // Frames, scripts, XHR and WebSockets included: nothing leaves for another origin.
+  ses.webRequest.onBeforeRequest((details, callback) => {
+    callback({ cancel: !allowedRequest(details.url, origin ?? "") });
+  });
+  ses.on("will-download", (event: { preventDefault(): void }) => event.preventDefault());
   const win = new deps.BrowserWindow({
     title: `Console ${vm.name}`,
     width: 1280,
     height: 860,
     webPreferences: { partition, sandbox: true, contextIsolation: true, nodeIntegration: false },
   });
+  deps.windows.track(host.id, win);
   const wc = win.webContents;
   wc.setWindowOpenHandler(() => ({ action: "deny" }));
   const guard = (event: { preventDefault(): void; url?: string }, legacyUrl?: string) => {
@@ -222,6 +300,7 @@ export async function openConsoleWindow(deps: ConsoleWindowDeps, host: HostConfi
   });
   win.on("closed", () => {
     ses.setCertificateVerifyProc(null);
+    ses.webRequest.onBeforeRequest(null);
     void ses.clearStorageData().catch(() => undefined);
   });
   // A failed load (certificate refused, vCenter unreachable) shows in the window itself.

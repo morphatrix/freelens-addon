@@ -5,7 +5,7 @@ import path from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { makeCa, makeLeaf } from "../../test/vim-server";
 import { parseXml } from "../common/xml";
-import { consoleUrl, instanceUuid, openConsoleWindow } from "./console-window";
+import { ConsoleWindows, consoleUrl, instanceUuid, openConsoleWindow } from "./console-window";
 
 import type { HostConfig } from "../common/types";
 import type { XmlNode } from "../common/xml";
@@ -50,6 +50,24 @@ function fakes() {
   class FakeSession {
     proc?: (req: CertificateRequest, cb: (code: number) => void) => void;
     cleared = 0;
+    permissionRequest?: (wc: unknown, permission: string, cb: (granted: boolean) => void) => void;
+    permissionCheck?: (wc: unknown, permission: string) => boolean;
+    beforeRequest?: (details: { url: string }, cb: (r: { cancel?: boolean }) => void) => void;
+    events = new Map<string, Listener[]>();
+    webRequest = {
+      onBeforeRequest: (fn: FakeSession["beforeRequest"] | null) => {
+        this.beforeRequest = fn ?? undefined;
+      },
+    };
+    setPermissionRequestHandler(fn: FakeSession["permissionRequest"] | null) {
+      this.permissionRequest = fn ?? undefined;
+    }
+    setPermissionCheckHandler(fn: FakeSession["permissionCheck"] | null) {
+      this.permissionCheck = fn ?? undefined;
+    }
+    on(ev: string, fn: Listener) {
+      this.events.set(ev, [...(this.events.get(ev) ?? []), fn]);
+    }
     setCertificateVerifyProc(p: FakeSession["proc"] | null) {
       this.proc = p ?? undefined;
     }
@@ -61,6 +79,7 @@ function fakes() {
     listeners = new Map<string, Listener[]>();
     wc = new Map<string, Listener[]>();
     loaded: string[] = [];
+    closeCalls = 0;
     openHandler?: (d: { url: string }) => { action: string };
     webContents = {
       setWindowOpenHandler: (h: (d: { url: string }) => { action: "deny" }) => {
@@ -76,6 +95,10 @@ function fakes() {
     on(ev: string, fn: Listener) {
       this.listeners.set(ev, [...(this.listeners.get(ev) ?? []), fn]);
     }
+    close() {
+      this.closeCalls++;
+      this.emit("closed");
+    }
     async loadURL(url: string) {
       this.loaded.push(url);
     }
@@ -86,7 +109,9 @@ function fakes() {
       for (const fn of this.wc.get(ev) ?? []) fn(...a);
     }
   }
+  const tracker = new ConsoleWindows();
   const deps = (session = vimSession()): ConsoleWindowDeps => ({
+    windows: tracker,
     BrowserWindow: FakeWindow,
     fromPartition: (partition: string) => {
       const s = new FakeSession();
@@ -96,7 +121,7 @@ function fakes() {
     session,
     newId: () => ID,
   });
-  return { windows, sessions, deps };
+  return { windows, sessions, deps, tracker };
 }
 
 const URL_OK =
@@ -190,6 +215,82 @@ describe("openConsoleWindow", () => {
     expect(f.sessions[0]?.s.cleared).toBe(0);
     f.windows[0]!.emit("closed");
     expect(f.sessions[0]?.s.cleared).toBe(1);
+  });
+
+  it("grants only the sanitized clipboard write permission", async () => {
+    const f = fakes();
+    await openConsoleWindow(f.deps(), host(), { id: "vm-14", name: "a" });
+    const s = f.sessions[0]!.s;
+    const asked = (perm: string) => {
+      let granted: boolean | undefined;
+      s.permissionRequest?.({}, perm, (g) => {
+        granted = g;
+      });
+      return granted;
+    };
+    expect(asked("clipboard-sanitized-write")).toBe(true);
+    for (const perm of ["clipboard-read", "media", "notifications", "geolocation", "openExternal", "fullscreen"]) {
+      expect(asked(perm)).toBe(false);
+      expect(s.permissionCheck?.({}, perm)).toBe(false);
+    }
+    expect(s.permissionCheck?.({}, "clipboard-sanitized-write")).toBe(true);
+  });
+
+  it("locks every request, frames and sub-resources included, to the vCenter origin", async () => {
+    const f = fakes();
+    await openConsoleWindow(f.deps(), host(), { id: "vm-14", name: "a" });
+    const s = f.sessions[0]!.s;
+    const cancelled = (url: string) => {
+      let r: { cancel?: boolean } | undefined;
+      s.beforeRequest?.({ url }, (x) => {
+        r = x;
+      });
+      if (!r) throw new Error("no answer");
+      return r.cancel === true;
+    };
+    expect(cancelled("https://localhost/ui/webconsole.html")).toBe(false);
+    expect(cancelled("https://localhost:443/ui/x.js")).toBe(false);
+    expect(cancelled("wss://localhost/ticket/abc")).toBe(false);
+    expect(cancelled("wss://LOCALHOST:443/x")).toBe(false);
+    expect(cancelled("data:image/png;base64,AAAA")).toBe(false);
+    expect(cancelled("blob:https://localhost/1234")).toBe(false);
+    expect(cancelled("devtools://devtools/bundled/x")).toBe(false);
+    expect(cancelled("http://localhost/ui/")).toBe(true);
+    expect(cancelled("ws://localhost/x")).toBe(true);
+    expect(cancelled("https://localhost:8443/x")).toBe(true);
+    expect(cancelled("wss://10.0.0.49/ticket/abc")).toBe(true);
+    expect(cancelled("https://evil.example/x")).toBe(true);
+    expect(cancelled("file:///etc/passwd")).toBe(true);
+    expect(cancelled("ftp://localhost/x")).toBe(true);
+    expect(cancelled("not a url")).toBe(true);
+  });
+
+  it("refuses every download", async () => {
+    const f = fakes();
+    await openConsoleWindow(f.deps(), host(), { id: "vm-14", name: "a" });
+    const e = { preventDefault: vi.fn() };
+    for (const fn of f.sessions[0]!.s.events.get("will-download") ?? []) fn(e, {}, {});
+    expect(e.preventDefault).toHaveBeenCalled();
+  });
+
+  it("tracks the windows per host and closes them on demand", async () => {
+    const f = fakes();
+    const d = f.deps();
+    await openConsoleWindow(d, host(), { id: "vm-14", name: "a" });
+    await openConsoleWindow(d, host(), { id: "vm-15", name: "b" });
+    await openConsoleWindow(d, host({ id: "22222222-2222-4222-8222-222222222222" }), { id: "vm-16", name: "c" });
+    const [w1, w2, w3] = f.windows;
+    f.tracker.close("11111111-1111-4111-8111-111111111111");
+    expect([w1!.closeCalls, w2!.closeCalls, w3!.closeCalls]).toEqual([1, 1, 0]);
+    expect(f.sessions[0]?.s.cleared).toBe(1);
+    f.tracker.close("11111111-1111-4111-8111-111111111111");
+    expect(w1!.closeCalls).toBe(1);
+    w3!.emit("closed");
+    f.tracker.close();
+    expect(w3!.closeCalls).toBe(0);
+    await openConsoleWindow(d, host(), { id: "vm-14", name: "a" });
+    f.tracker.close();
+    expect(f.windows[3]!.closeCalls).toBe(1);
   });
 
   it("refuses an invalid VM before opening anything", async () => {

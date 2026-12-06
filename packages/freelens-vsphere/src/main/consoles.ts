@@ -113,16 +113,21 @@ export class ConsoleManager {
     }
   }
 
-  send(id: string, data: Uint8Array): void {
+  /** With owner (IPC), a frame from another webContents than the one that started the session is ignored. */
+  send(id: string, data: Uint8Array, owner?: ConsoleOwner): void {
     const s = this.sessions.get(id);
-    if (!s) return;
+    if (!s || !this.ownedBy(id, owner)) return;
     if (!(data instanceof Uint8Array)) throw new Error("trame invalide");
     if (data.byteLength > MAX_FRAME_BYTES) throw new Error("trame trop grande");
     if (s.ws.readyState === WS_OPEN) s.ws.send(data);
   }
 
-  /** Local stop: the view that asked for it is gone, nothing is emitted. */
-  stop(id: string): void {
+  /**
+   * Local stop: the view that asked for it is gone, nothing is emitted. With owner (IPC), a stop from another
+   * webContents than the one that started the session does nothing.
+   */
+  stop(id: string, owner?: ConsoleOwner): void {
+    if (!this.ownedBy(id, owner)) return;
     const p = this.pending.get(id);
     if (p) p.cancelled = true;
     const s = this.sessions.get(id);
@@ -147,6 +152,10 @@ export class ConsoleManager {
     const entry = this.owners.get(owner);
     if (!entry) return;
     for (const id of [...entry.ids]) this.stop(id);
+  }
+
+  private ownedBy(id: string, owner: ConsoleOwner | undefined): boolean {
+    return owner === undefined || this.ownerOf.get(id) === owner;
   }
 
   private cancel(p: Pending, reason: string): void {

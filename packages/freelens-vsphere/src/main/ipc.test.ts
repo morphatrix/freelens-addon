@@ -165,6 +165,11 @@ function harness(opts: HarnessOptions = {}) {
     stop: vi.fn(),
     stopHost: vi.fn(),
   };
+  const closeConsoleWindows = vi.fn();
+  const endConsoles = (id: string, reason: string) => {
+    consoles.stopHost(id, reason);
+    closeConsoleWindows(id);
+  };
   const consoleWindow = vi.fn(
     async (_host: HostConfig, _s: { call: (b: string) => Promise<unknown> }, _vm: unknown): Promise<void> => undefined,
   );
@@ -172,7 +177,7 @@ function harness(opts: HarnessOptions = {}) {
     negotiate,
     createTransport: srv.create,
     auth,
-    onBlocked: (id) => consoles.stopHost(id, CONSOLE_BLOCKED),
+    onBlocked: (id) => endConsoles(id, CONSOLE_BLOCKED),
   });
   const emitted: unknown[][] = [];
   const emit = (ch: string, ...a: unknown[]) => void emitted.push([ch, ...a]);
@@ -205,6 +210,7 @@ function harness(opts: HarnessOptions = {}) {
     now: () => now,
     consoles,
     consoleWindow,
+    closeConsoleWindows,
   };
   registerHandlers({ handle: (ch, fn) => void handlers.set(ch, fn) }, deps);
   const call = (ch: string, ...a: unknown[]) => handlers.get(ch)!(undefined, ...a);
@@ -219,6 +225,7 @@ function harness(opts: HarnessOptions = {}) {
     callFrom,
     consoles,
     consoleWindow,
+    closeConsoleWindows,
     hosts,
     secrets,
     srv,
@@ -1041,15 +1048,18 @@ describe("console", () => {
     expect(h.consoles.start).not.toHaveBeenCalled();
   });
 
-  it("send and stop validate the session id", async () => {
+  it("send and stop validate the session id and pass the sender; without a sender they are ignored", async () => {
     const { h } = await withHost();
+    const wc = owner();
     const frame = new Uint8Array([1, 2]);
+    await h.callFrom(wc, IPC.consoleSend, SID, frame);
+    expect(h.consoles.send).toHaveBeenCalledWith(SID, frame, wc);
+    await h.callFrom(wc, IPC.consoleStop, SID);
+    expect(h.consoles.stop).toHaveBeenCalledWith(SID, wc);
+    await expect(h.callFrom(wc, IPC.consoleSend, "x", frame)).rejects.toThrow("session invalide");
+    await expect(h.callFrom(wc, IPC.consoleStop, 3)).rejects.toThrow("session invalide");
     await h.call(IPC.consoleSend, SID, frame);
-    expect(h.consoles.send).toHaveBeenCalledWith(SID, frame);
     await h.call(IPC.consoleStop, SID);
-    expect(h.consoles.stop).toHaveBeenCalledWith(SID);
-    await expect(h.call(IPC.consoleSend, "x", frame)).rejects.toThrow("session invalide");
-    await expect(h.call(IPC.consoleStop, 3)).rejects.toThrow("session invalide");
     expect(h.consoles.send).toHaveBeenCalledTimes(1);
     expect(h.consoles.stop).toHaveBeenCalledTimes(1);
   });
@@ -1058,14 +1068,17 @@ describe("console", () => {
     const { h } = await withHost();
     await h.call(IPC.hostsDelete, ID1);
     expect(h.consoles.stopHost).toHaveBeenCalledWith(ID1, CONSOLE_HOST_CHANGED);
+    expect(h.closeConsoleWindows).toHaveBeenCalledWith(ID1);
   });
 
   it("hostsSave stops the consoles when the session is replaced, not on a rename", async () => {
     const { h } = await withHost();
     await h.call(IPC.hostsSave, draft({ id: ID1, name: "Renamed" }));
     expect(h.consoles.stopHost).not.toHaveBeenCalled();
+    expect(h.closeConsoleWindows).not.toHaveBeenCalled();
     await h.call(IPC.hostsSave, draft({ id: ID1, password: PW2 }));
     expect(h.consoles.stopHost).toHaveBeenCalledWith(ID1, CONSOLE_HOST_CHANGED);
+    expect(h.closeConsoleWindows).toHaveBeenCalledWith(ID1);
     h.consoles.stopHost.mockClear();
     await h.call(IPC.hostsSave, draft({ id: ID1, password: undefined, tlsFingerprint: FP }));
     expect(h.consoles.stopHost).toHaveBeenCalledWith(ID1, CONSOLE_HOST_CHANGED);
@@ -1075,6 +1088,7 @@ describe("console", () => {
     const { h } = await withHost({ password: "wrong" });
     await expect((await h.sessions.get(ID1)).login()).rejects.toThrow();
     expect(h.consoles.stopHost).toHaveBeenCalledWith(ID1, CONSOLE_BLOCKED);
+    expect(h.closeConsoleWindows).toHaveBeenCalledWith(ID1);
   });
 
   it("a dropped session that gets blocked does not stop the consoles again", async () => {

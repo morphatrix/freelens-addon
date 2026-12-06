@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { Common, Main } from "@freelensapp/extensions";
 import { observable } from "mobx";
 import { VsphereCategory, vsphereEntity } from "../common/catalog";
-import { openConsoleWindow } from "./console-window";
+import { ConsoleWindows, openConsoleWindow } from "./console-window";
 import { ConsoleManager } from "./consoles";
 import { AuthStateStore } from "./hosts/auth-state";
 import { HostRegistry } from "./hosts/registry";
@@ -45,6 +45,7 @@ export default class VsphereMain extends Main.LensExtension {
   private watcher?: HostWatcher;
   private sessions?: Sessions;
   private consoles?: ConsoleManager;
+  private consoleWindows?: ConsoleWindows;
   private disposeCategory?: () => void;
 
   async onActivate(): Promise<void> {
@@ -54,6 +55,8 @@ export default class VsphereMain extends Main.LensExtension {
     } catch (e) {
       this.consoles?.stopAll();
       this.consoles = undefined;
+      this.consoleWindows?.close();
+      this.consoleWindows = undefined;
       this.watcher?.stop();
       this.watcher = undefined;
       const sessions = this.sessions;
@@ -75,10 +78,15 @@ export default class VsphereMain extends Main.LensExtension {
     const auth = new AuthStateStore(join(folder, "auth-state.json"), warn);
     await auth.load(registry.list().map((h) => h.id));
     const secrets = new HostSecrets(Common.Credentials.forExtension(this));
-    // A session that gets blocked ends the consoles of its host: no new ticket can be asked with it.
+    const consoleWindows = new ConsoleWindows();
+    this.consoleWindows = consoleWindows;
+    // A session that gets blocked ends the consoles and console windows of its host.
     const sessions = createSessions(registry, secrets, {
       auth,
-      onBlocked: (hostId) => this.consoles?.stopHost(hostId, CONSOLE_BLOCKED),
+      onBlocked: (hostId) => {
+        this.consoles?.stopHost(hostId, CONSOLE_BLOCKED);
+        consoleWindows.close(hostId);
+      },
     });
     this.sessions = sessions;
     // Console events are broadcast: the extension IPC API has no send to one webContents. The session id, a random
@@ -100,7 +108,9 @@ export default class VsphereMain extends Main.LensExtension {
       sessions,
       watcher,
       consoles,
-      consoleWindow: async (host, session, vm) => openConsoleWindow({ ...(await electronWindow()), session }, host, vm),
+      closeConsoleWindows: (hostId) => consoleWindows.close(hostId),
+      consoleWindow: async (host, session, vm) =>
+        openConsoleWindow({ ...(await electronWindow()), session, windows: consoleWindows }, host, vm),
     });
     watcher.start();
     // Main's entity registry keeps only the entities whose category it knows.
@@ -111,6 +121,8 @@ export default class VsphereMain extends Main.LensExtension {
   async onDeactivate(): Promise<void> {
     this.consoles?.stopAll();
     this.consoles = undefined;
+    this.consoleWindows?.close();
+    this.consoleWindows = undefined;
     this.removeCatalogSource(CATALOG_SOURCE);
     this.disposeCategory?.();
     this.disposeCategory = undefined;

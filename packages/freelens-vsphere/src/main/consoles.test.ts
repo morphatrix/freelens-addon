@@ -92,6 +92,35 @@ describe("ConsoleManager", () => {
     expect(ws.sent).toEqual([out]);
   });
 
+  it("send et stop venant d un autre webContents que le proprietaire sont ignores", async () => {
+    const s = setup();
+    const own = new FakeOwner();
+    const other = new FakeOwner();
+    await s.mgr.start(own, A, "h1", "vm-14");
+    const ws = s.sockets[0]!;
+    s.mgr.send(A, new Uint8Array([1]), other);
+    expect(ws.sent).toEqual([]);
+    s.mgr.stop(A, other);
+    expect(ws.closed).toBe(0);
+    s.mgr.send(A, new Uint8Array([2]), own);
+    expect(ws.sent).toEqual([new Uint8Array([2])]);
+    s.mgr.stop(A, own);
+    expect(ws.closed).toBe(1);
+  });
+
+  it("stop d un autre webContents n annule pas une ouverture en cours", async () => {
+    let resolve!: (ws: FakeWs) => void;
+    const s = setup({ open: () => new Promise<FakeWs>((r) => (resolve = r)) });
+    const own = new FakeOwner();
+    const p = s.mgr.start(own, A, "h1", "vm-14");
+    await vi.waitFor(() => expect(s.opened).toHaveLength(1));
+    s.mgr.stop(A, new FakeOwner());
+    const ws = new FakeWs();
+    resolve(ws);
+    await p;
+    expect(ws.closed).toBe(0);
+  });
+
   it("n emet jamais le ticket", async () => {
     const s = setup();
     await s.mgr.start(new FakeOwner(), A, "h1", "vm-14");

@@ -64,6 +64,8 @@ export interface IpcDeps {
   newId?: () => string;
   now?: () => number;
   consoles: Pick<ConsoleManager, "start" | "send" | "stop" | "stopHost">;
+  /** Closes the vCenter console windows of the host. */
+  closeConsoleWindows?: (hostId: string) => void;
   /** Opens the vCenter web console window (Electron); absent, the fallback is refused. */
   consoleWindow?: (
     host: HostConfig,
@@ -362,6 +364,11 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     if (typeof id !== "string" || !registry.get(id)) throw new Error("hote inconnu");
     return id;
   };
+  /** The host was deleted or its session replaced: its consoles and console windows end. */
+  const endConsoles = (hostId: string) => {
+    consoles.stopHost(hostId, CONSOLE_HOST_CHANGED);
+    deps.closeConsoleWindows?.(hostId);
+  };
   const sessionId = (id: unknown): string => {
     if (!isSessionId(id)) throw new Error("session invalide");
     return id;
@@ -399,7 +406,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
       const release = replace ? sessions.hold(host.id) : undefined;
       try {
         if (replace) {
-          consoles.stopHost(host.id, CONSOLE_HOST_CHANGED);
+          endConsoles(host.id);
           clearPrivileges(host.id);
           void sessions.drop(host.id, credentialsChanged).catch(() => undefined);
           watcher.invalidate(host.id);
@@ -432,7 +439,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     knownHost(id);
     // A poll in flight is dropped before anything is removed; the Logout is best effort and not awaited.
     watcher.invalidate(id);
-    consoles.stopHost(id, CONSOLE_HOST_CHANGED);
+    endConsoles(id);
     await registry.delete(id);
     clearPrivileges(id);
     void sessions.drop(id, true).catch(() => undefined);
@@ -615,12 +622,15 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     await consoles.start(owner, id as string, hostId as string, vmId as string);
   });
 
-  on(IPC.consoleSend, (id: unknown, data: Uint8Array): void => {
-    consoles.send(sessionId(id), data);
+  // Only the webContents that started a session may write to it or stop it; a call without sender is ignored.
+  onFrom(IPC.consoleSend, (owner, id: unknown, data: Uint8Array): void => {
+    const sid = sessionId(id);
+    if (owner) consoles.send(sid, data, owner);
   });
 
-  on(IPC.consoleStop, (id: unknown): void => {
-    consoles.stop(sessionId(id));
+  onFrom(IPC.consoleStop, (owner, id: unknown): void => {
+    const sid = sessionId(id);
+    if (owner) consoles.stop(sid, owner);
   });
 
   on(IPC.consoleWindow, async (hostId: unknown, vmId: unknown, vmName: unknown): Promise<void> => {
