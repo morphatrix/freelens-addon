@@ -26,7 +26,7 @@ export default class VsphereRenderer extends Renderer.LensExtension {
     {
       id: VSPHERE_PAGE_ID,
       components: {
-        Page: () => <VspherePage />,
+        Page: () => <VspherePage ipc={VsphereIpcRenderer.getInstance()} />,
       },
     },
   ].map((registration) => withPageErrorBoundary(this, registration));

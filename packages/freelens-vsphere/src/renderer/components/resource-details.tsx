@@ -1,0 +1,146 @@
+import { Renderer } from "@freelensapp/extensions";
+import { observer } from "mobx-react";
+import { useState } from "react";
+import { CONFIRM_ACTIONS } from "../../common/types";
+import { hostActionsFor, vmActionsFor } from "../../common/validate";
+import { actionLabel, formatMhz, KIND_LABEL, objectState, uiError } from "../format";
+import { confirmAction, maintenanceWarning } from "./confirm";
+import { memText, storageText } from "./resource-table";
+import { EventList } from "./tasks-panel";
+
+import type { HostAction, VmAction, VsObject } from "../../common/types";
+import type { IpcLike, VsphereStore } from "../store";
+
+const { Button, Drawer, DrawerItem, DrawerTitle, Notifications } = Renderer.Component;
+
+type Act = VmAction | HostAction;
+
+export interface ResourceDetailsProps {
+  store: VsphereStore;
+  ipc: IpcLike;
+  /** Opens the detail of the task an action started. */
+  onTask: (key: string) => void;
+  onClose: () => void;
+}
+
+const TOOLS: Record<string, string> = {
+  guestToolsRunning: "En marche",
+  guestToolsNotRunning: "Arrêtés",
+  guestToolsExecutingScripts: "Exécution de scripts",
+};
+
+function cpuDetail(o: VsObject): string {
+  if (o.kind === "host") {
+    const cores = o.cpuCount === undefined ? "" : ` (${o.cpuCount} cœurs)`;
+    const total = o.cpuMhzTotal === undefined ? "" : ` / ${formatMhz(o.cpuMhzTotal)}`;
+    return `${formatMhz(o.cpuUsageMhz)}${total}${cores}`;
+  }
+  const count = o.cpuCount === undefined ? "" : ` (${o.cpuCount} vCPU)`;
+  return `${formatMhz(o.cpuUsageMhz)}${count}`;
+}
+
+export const ResourceDetails = observer(({ store, ipc, onTask, onClose }: ResourceDetailsProps) => {
+  const [busy, setBusy] = useState(false);
+  const o = store.selectedObject;
+  const hostId = store.selectedHostId;
+
+  const run = async (target: VsObject, act: Act) => {
+    setBusy(true);
+    try {
+      const key =
+        target.kind === "vm"
+          ? await store.vmAction(target.id, act as VmAction)
+          : await store.hostAction(target.id, act as HostAction);
+      if (key !== null) onTask(key);
+      else Notifications.ok(`${actionLabel(act)} : demande envoyée à ${target.name}`);
+    } catch (e) {
+      Notifications.error(`${target.name} : ${uiError(e)}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const trigger = (target: VsObject, act: Act) => {
+    if (!CONFIRM_ACTIONS.has(act)) {
+      void run(target, act);
+      return;
+    }
+    const warning =
+      act === "enterMaintenance"
+        ? maintenanceWarning(store.poweredOnVmsOf(target.id), store.inCluster(target.id))
+        : undefined;
+    // Disabled while the dialog is open, so that it cannot be opened twice.
+    setBusy(true);
+    confirmAction(
+      target,
+      act,
+      warning,
+      () => run(target, act),
+      () => setBusy(false),
+    );
+  };
+
+  const actions: Act[] = o ? (o.kind === "vm" ? vmActionsFor(o) : hostActionsFor(o)) : [];
+  const state = o ? objectState(o) : undefined;
+  const hostOf = o?.kind === "vm" && o.host !== undefined ? store.byId.get(o.host) : undefined;
+
+  return (
+    <Drawer open={o !== undefined} title={o?.name ?? ""} onClose={onClose} size="520px">
+      {o && (
+        <div style={{ padding: "var(--padding)" }}>
+          {actions.length > 0 && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
+              {actions.map((a) => {
+                const missing = store.missingPrivilege(o.id, a);
+                return (
+                  <Button
+                    key={a}
+                    primary={a === "powerOn" || a === "exitMaintenance"}
+                    label={actionLabel(a)}
+                    disabled={busy || missing !== undefined}
+                    // Native title: a disabled button gets no mouse events, so the host tooltip would not show.
+                    title={missing !== undefined ? `droit manquant : ${missing}` : undefined}
+                    onClick={() => trigger(o, a)}
+                  />
+                );
+              })}
+            </div>
+          )}
+          <DrawerItem name="Type">{KIND_LABEL[o.kind]}</DrawerItem>
+          <DrawerItem name="État">
+            <span style={{ color: state?.color }}>{state?.label}</span>
+            {o.template ? " (modèle)" : ""}
+          </DrawerItem>
+          <DrawerItem name="Identifiant">{o.id}</DrawerItem>
+          {o.kind === "vm" && <DrawerItem name="Hôte">{hostOf?.name ?? o.host ?? "-"}</DrawerItem>}
+          {o.kind === "vm" && <DrawerItem name="Système invité">{o.guestOs ?? "-"}</DrawerItem>}
+          {o.kind === "vm" && (
+            <DrawerItem name="VMware Tools">
+              {o.toolsStatus === undefined ? "-" : (TOOLS[o.toolsStatus] ?? o.toolsStatus)}
+            </DrawerItem>
+          )}
+          {o.kind === "vm" && <DrawerItem name="Adresse IP">{o.ip ?? "-"}</DrawerItem>}
+          {(o.kind === "vm" || o.kind === "host") && <DrawerItem name="CPU">{cpuDetail(o)}</DrawerItem>}
+          {(o.kind === "vm" || o.kind === "host") && <DrawerItem name="Mémoire">{memText(o)}</DrawerItem>}
+          {(o.kind === "vm" || o.kind === "datastore") && (
+            <DrawerItem name="Stockage">
+              {storageText(o)}
+              {o.dsType ? ` (${o.dsType})` : ""}
+            </DrawerItem>
+          )}
+          {o.kind === "network" && (
+            <DrawerItem name="Réseau">
+              {o.netKind === "distributed" ? "Groupe de ports distribué" : "Standard"}
+            </DrawerItem>
+          )}
+          {hostId !== null && (
+            <>
+              <DrawerTitle>Événements</DrawerTitle>
+              <EventList key={`${hostId}/${o.id}`} ipc={ipc} hostId={hostId} entityId={o.id} />
+            </>
+          )}
+        </div>
+      )}
+    </Drawer>
+  );
+});
