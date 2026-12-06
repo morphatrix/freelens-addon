@@ -1,0 +1,189 @@
+import { describe, expect, it, vi } from "vitest";
+import { fixture } from "../../../test/vim-server";
+import { parseXml } from "../../common/xml";
+import {
+  createInventoryView,
+  fetchEvents,
+  fetchInventory,
+  fetchPrivileges,
+  fetchRecentTasks,
+  fetchTask,
+} from "./inventory";
+
+import type { VimCaller } from "./inventory";
+import type { ServiceContent } from "./session";
+
+const body = (name: string) => {
+  const env = parseXml(fixture(name));
+  const resp = env.children.find((c) => c.name === "Body")?.children[0];
+  if (!resp) throw new Error("reponse absente");
+  return resp;
+};
+
+const sc = {
+  rootFolder: "group-d1",
+  propertyCollector: "propertyCollector",
+  viewManager: "ViewManager",
+  taskManager: "TaskManager",
+  eventManager: "EventManager",
+  authorizationManager: "AuthorizationManager",
+} as unknown as ServiceContent;
+
+const fake = (replies: string[]) => {
+  const bodies: string[] = [];
+  const s: VimCaller = {
+    serviceContent: async () => sc,
+    sessionKey: () => "key&<1>",
+    call: async (b: string) => {
+      bodies.push(b);
+      const r = replies.shift();
+      if (!r) throw new Error("plus de reponse");
+      return body(r);
+    },
+  };
+  return { s, bodies };
+};
+
+describe("createInventoryView", () => {
+  it("creates a recursive container view and returns its id", async () => {
+    const { s, bodies } = fake(["CreateContainerView.xml"]);
+    const id = await createInventoryView(s);
+    expect(id).toMatch(/^session\[/);
+    expect(bodies[0]).toContain(`<_this type="ViewManager">ViewManager</_this>`);
+    expect(bodies[0]).toContain(`<container type="Folder">group-d1</container>`);
+    expect(bodies[0]).toContain("<type>DistributedVirtualPortgroup</type>");
+    expect(bodies[0]).toContain("<type>VirtualApp</type>");
+    expect(bodies[0]).toContain("<recursive>true</recursive>");
+  });
+});
+
+describe("fetchInventory", () => {
+  it("sends the property sets and reads one page", async () => {
+    const { s, bodies } = fake(["RetrievePropertiesEx-inventory.xml"]);
+    const objs = await fetchInventory(s, "view-1");
+    expect(objs.map((o) => o.id)).toContain("vm-14");
+    const b = bodies[0];
+    expect(b).toContain(`<_this type="PropertyCollector">propertyCollector</_this>`);
+    expect(b).toContain(`<obj type="ContainerView">view-1</obj>`);
+    expect(b).toContain(`<path>view</path>`);
+    expect(b).toContain("<maxObjects>500</maxObjects>");
+    for (const p of [
+      "runtime.host",
+      "summary.quickStats.guestMemoryUsage",
+      "summary.storage.uncommitted",
+      "guest.ipAddress",
+      "runtime.inMaintenanceMode",
+      "summary.hardware.memorySize",
+      "summary.freeSpace",
+      "summary.accessible",
+    ]) {
+      expect(b).toContain(`<pathSet>${p}</pathSet>`);
+    }
+  });
+
+  it("escapes the view id", async () => {
+    const { s, bodies } = fake(["RetrievePropertiesEx-inventory.xml"]);
+    await fetchInventory(s, "a<b&c");
+    expect(bodies[0]).toContain("a&lt;b&amp;c");
+  });
+
+  it("follows tokens until the last page without losing objects", async () => {
+    const { s, bodies } = fake([
+      "RetrievePropertiesEx-page1.xml",
+      "ContinueRetrievePropertiesEx-page2.xml",
+      "ContinueRetrievePropertiesEx-page3.xml",
+    ]);
+    const objs = await fetchInventory(s, "v");
+    expect(objs).toHaveLength(12);
+    expect(new Set(objs.map((o) => o.id)).size).toBe(12);
+    expect(bodies).toHaveLength(3);
+    expect(bodies[1]).toContain("<ContinueRetrievePropertiesEx>");
+    expect(bodies[1]).toContain("<token>0</token>");
+    expect(bodies[2]).toContain("<token>1</token>");
+  });
+});
+
+describe("tasks", () => {
+  it("returns nothing when no recent task", async () => {
+    const { s } = fake(["RetrievePropertiesEx-empty.xml"]);
+    expect(await fetchRecentTasks(s)).toEqual([]);
+  });
+
+  it("reads recentTask info through a TraversalSpec in one call", async () => {
+    const { s, bodies } = fake(["tasks-error.xml"]);
+    const tasks = await fetchRecentTasks(s);
+    expect(tasks.map((t) => t.key)).toEqual(["task-101", "task-100"]);
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toContain(`<obj type="TaskManager">TaskManager</obj>`);
+    expect(bodies[0]).toContain(`<path>recentTask</path>`);
+    expect(bodies[0]).toContain(`xsi:type="TraversalSpec"`);
+    expect(bodies[0]).toContain(`<type>Task</type><all>false</all><pathSet>info</pathSet>`);
+  });
+
+  it("fetchTask reads a single task", async () => {
+    const { s, bodies } = fake(["tasks-error.xml"]);
+    const t = await fetchTask(s, "task-100");
+    expect(t.key).toBe("task-100");
+    expect(bodies[0]).toContain(`<obj type="Task">task-100</obj>`);
+  });
+
+  it("fetchTask rejects an unknown task", async () => {
+    const { s } = fake(["recentTask.xml"]);
+    await expect(fetchTask(s, "task-1")).rejects.toThrow("tache introuvable");
+  });
+});
+
+describe("fetchEvents", () => {
+  it("queries the last 24 hours without filter entity", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-06T12:00:00.000Z"));
+    try {
+      const { s, bodies } = fake(["QueryEvents-vm.xml"]);
+      const ev = await fetchEvents(s);
+      expect(ev.length).toBeGreaterThan(0);
+      expect(ev.length).toBeLessThanOrEqual(100);
+      expect(bodies[0]).toContain(`<_this type="EventManager">EventManager</_this>`);
+      expect(bodies[0]).toContain("<beginTime>2026-12-05T12:00:00.000Z</beginTime>");
+      expect(bodies[0]).not.toContain("<entity>");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("filters on an entity with self recursion", async () => {
+    const { s, bodies } = fake(["QueryEvents-vm.xml"]);
+    await fetchEvents(s, "vm-14");
+    expect(bodies[0]).toContain(
+      `<entity><entity type="VirtualMachine">vm-14</entity><recursion>self</recursion></entity>`,
+    );
+  });
+
+  it("rejects an invalid entity id", async () => {
+    const { s } = fake([]);
+    await expect(fetchEvents(s, "x<y")).rejects.toThrow("identifiant invalide");
+  });
+});
+
+describe("fetchPrivileges", () => {
+  it("batches all ids in one call with the session key", async () => {
+    const { s, bodies } = fake(["HasPrivilegeOnEntities-denied.xml"]);
+    const p = await fetchPrivileges(s, ["vm-14", "host-9"], ["VirtualMachine.Interact.PowerOn"]);
+    expect(p).toEqual({ "vm-14": { "VirtualMachine.Interact.PowerOn": false } });
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toContain(`<entity type="VirtualMachine">vm-14</entity>`);
+    expect(bodies[0]).toContain(`<entity type="HostSystem">host-9</entity>`);
+    expect(bodies[0]).toContain("<sessionId>key&amp;&lt;1&gt;</sessionId>");
+    expect(bodies[0]).toContain("<privId>VirtualMachine.Interact.PowerOn</privId>");
+  });
+
+  it("returns empty without a call when no ids", async () => {
+    const { s, bodies } = fake([]);
+    expect(await fetchPrivileges(s, [], ["x"])).toEqual({});
+    expect(bodies).toHaveLength(0);
+  });
+
+  it("rejects invalid ids", async () => {
+    const { s } = fake([]);
+    await expect(fetchPrivileges(s, ["bad id"], ["x"])).rejects.toThrow("identifiant invalide");
+  });
+});
