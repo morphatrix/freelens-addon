@@ -32,6 +32,9 @@ describe("DockerEntity", () => {
     expect(DOCKER_ICON).not.toBe("deployed_code");
     expect(DOCKER_ICON).toBe("inventory_2");
     expect(new DockerCategory().metadata.icon).toBe(DOCKER_ICON);
-    expect(dockerEntity().spec.icon).toEqual({ material: DOCKER_ICON, background: expect.any(String) });
+    expect(dockerEntity().spec.icon).toEqual({
+      src: expect.stringMatching(/^data:image\/svg\+xml/),
+      background: expect.any(String),
+    });
   });
 });

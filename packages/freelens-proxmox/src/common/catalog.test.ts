@@ -30,6 +30,9 @@ describe("ProxmoxEntity", () => {
 
   it("uses the dns Material Icons ligature on an orange tile", () => {
     expect(PROXMOX_ICON).toBe("dns");
-    expect(proxmoxEntity().spec.icon).toEqual({ material: "dns", background: "#e57000" });
+    expect(proxmoxEntity().spec.icon).toEqual({
+      src: expect.stringMatching(/^data:image\/svg\+xml/),
+      background: "#e57000",
+    });
   });
 });

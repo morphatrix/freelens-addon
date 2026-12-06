@@ -71,6 +71,7 @@ export const HostList = observer(({ store, onAdd, onEdit }: HostListProps) => {
     ConfirmDialog.open({
       message: `Supprimer l'hôte ${host.name} et son secret ?`,
       labelOk: "Supprimer",
+      labelCancel: "Annuler",
       ok: () => store.deleteHost(host.id).catch((e: unknown) => Notifications.error(uiError(e))),
     });
 

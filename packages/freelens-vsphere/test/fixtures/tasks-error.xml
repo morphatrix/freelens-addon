@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<soapenv:Envelope xmlns:soapenc="http://schemas.xmlsoap.org/soap/encoding/"
+ xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"
+ xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+ xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<soapenv:Body>
+<RetrievePropertiesExResponse xmlns="urn:vim25"><returnval><objects><obj type="Task">task-100</obj><propSet><name>info</name><val xsi:type="TaskInfo"><key>task-100</key><task type="Task">task-100</task><name>PowerOnVM_Task</name><descriptionId>VirtualMachine.powerOn</descriptionId><entity type="VirtualMachine">vm-14</entity><entityName>test</entityName><state>error</state><cancelled>false</cancelled><cancelable>false</cancelable><error xsi:type="InvalidPowerState"><localizedMessage>La machine est deja allumee</localizedMessage></error><reason xsi:type="TaskReasonUser"><userName>VSPHERE.LOCAL\Administrator</userName></reason><queueTime>2026-12-06T10:00:00.1Z</queueTime><startTime>2026-12-06T10:00:01.1Z</startTime><completeTime>2026-12-06T10:00:02.1Z</completeTime></val></propSet></objects><objects><obj type="Task">task-101</obj><propSet><name>info</name><val xsi:type="TaskInfo"><key>task-101</key><descriptionId>Folder.createVm</descriptionId><state>running</state><progress>40</progress><reason xsi:type="TaskReasonSystem"/><queueTime>2026-12-06T11:00:00.1Z</queueTime></val></propSet></objects></returnval></RetrievePropertiesExResponse>
+</soapenv:Body>
+</soapenv:Envelope>

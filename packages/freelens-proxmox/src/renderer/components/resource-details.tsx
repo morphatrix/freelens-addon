@@ -5,14 +5,17 @@ import { DESTRUCTIVE_ACTIONS, IPC } from "../../common/types";
 import { availableActions } from "../../common/validate";
 import { actionLabel, formatBytes, formatPercent, formatUptime, stateColor, stateLabel, uiError } from "../format";
 import { destroyBlocker } from "../guest-forms";
+import { FirewallSection } from "./admin/firewall-section";
 import { BackupNowButton } from "./backup-now-dialog";
 import { BackupsSection } from "./backups-section";
 import { CloneDialog, DestroyDialog, MigrateDialog } from "./clone-dialog";
 import { type EditCtx, useGuestConfig } from "./config-dialogs";
 import { confirmAction, confirmTemplate } from "./confirm";
 import { HardwareSection } from "./hardware-section";
+import { NetworkPanel } from "./network-panel";
 import { OptionsSection } from "./options-section";
 import { SnapshotsSection } from "./snapshots-section";
+import { StorageContentPanel } from "./storage-content-panel";
 
 import type { GuestAction, NodeCaps, PveResource, PveTask } from "../../common/types";
 import type { IpcLike } from "../store";
@@ -282,6 +285,37 @@ export function ResourceDetails({
           {anyGuest && hostId !== undefined && (
             <GuestConfigSections
               key={`config:${hostId}/${r.id}`}
+              ipc={ipc}
+              hostId={hostId}
+              resource={r}
+              tasks={tasks}
+              onTask={onTask}
+            />
+          )}
+          {guest && hostId !== undefined && r.vmid !== undefined && (
+            <FirewallSection
+              key={`firewall:${hostId}/${r.id}`}
+              ipc={ipc}
+              hostId={hostId}
+              node={r.node}
+              type={r.type === "lxc" ? "lxc" : "qemu"}
+              vmid={r.vmid}
+            />
+          )}
+          {hostId !== undefined && r.type === "storage" && (
+            <StorageContentPanel
+              key={`content:${hostId}/${r.id}`}
+              ipc={ipc}
+              hostId={hostId}
+              resource={r}
+              resources={resources}
+              tasks={tasks}
+              onTask={onTask}
+            />
+          )}
+          {hostId !== undefined && r.type === "node" && (
+            <NetworkPanel
+              key={`network:${hostId}/${r.id}`}
               ipc={ipc}
               hostId={hostId}
               resource={r}

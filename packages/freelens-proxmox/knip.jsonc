@@ -54,6 +54,9 @@
     // --production --strict pass reports as unlisted
     "@freelensapp/extensions",
     "@types/react",
+    // electron is provided by Freelens too: vite.config.mjs externalizes it
+    // and it is declared for its types alone, imported dynamically by main
+    "electron",
     "mobx",
     "mobx-react",
     "react"

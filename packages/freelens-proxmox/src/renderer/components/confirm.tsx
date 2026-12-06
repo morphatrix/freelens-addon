@@ -2,6 +2,7 @@ import { Renderer } from "@freelensapp/extensions";
 import { actionLabel } from "../format";
 
 import type { GuestAction, PveResource } from "../../common/types";
+import type { NetRisk } from "../storage-view";
 
 /** The question asked before a destructive action. */
 export function confirmMessage(r: PveResource, act: GuestAction): string {
@@ -17,6 +18,7 @@ export function confirmAction(
   Renderer.Component.ConfirmDialog.open({
     message: confirmMessage(r, act),
     labelOk: actionLabel(act),
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });
@@ -43,6 +45,7 @@ export function confirmSnapshot(
   Renderer.Component.ConfirmDialog.open({
     message: snapshotConfirmMessage(r, op, snapshot),
     labelOk: op === "rollback" ? "Revenir" : "Supprimer",
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });
@@ -57,6 +60,7 @@ export function confirmBackupDelete(volid: string, run: () => void | Promise<voi
   Renderer.Component.ConfirmDialog.open({
     message: backupDeleteMessage(volid),
     labelOk: "Supprimer",
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });
@@ -83,6 +87,7 @@ export function confirmRestore(s: RestoreSummary, run: () => void | Promise<void
   Renderer.Component.ConfirmDialog.open({
     message: restoreConfirmMessage(s),
     labelOk: "Restaurer",
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });
@@ -102,6 +107,7 @@ export function confirmJobDelete(
   Renderer.Component.ConfirmDialog.open({
     message: jobDeleteMessage(id, schedule),
     labelOk: "Supprimer",
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });
@@ -121,6 +127,7 @@ export function confirmDetach(
   Renderer.Component.ConfirmDialog.open({
     message: detachMessage(r, key),
     labelOk: "Détacher",
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });
@@ -141,6 +148,7 @@ export function confirmDeleteUnused(
   Renderer.Component.ConfirmDialog.open({
     message: deleteUnusedMessage(r, key, volume),
     labelOk: "Supprimer",
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });
@@ -155,6 +163,7 @@ export function confirmTemplate(r: PveResource, run: () => void | Promise<void>,
   Renderer.Component.ConfirmDialog.open({
     message: templateMessage(r),
     labelOk: "Convertir",
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });
@@ -176,6 +185,7 @@ export function confirmMigrate(
   Renderer.Component.ConfirmDialog.open({
     message: migrateMessage(r, target, online),
     labelOk: "Migrer",
+    labelCancel: "Annuler",
     ok: run,
     cancel: onDismiss,
   });
@@ -184,3 +194,81 @@ export function confirmMigrate(
 /** True once the typed text is the vmid of the guest to destroy, spaces ignored. */
 export const destroyTyped = (vmid: number | undefined, typed: string): boolean =>
   vmid !== undefined && typed.trim() === String(vmid);
+
+/** The question asked before deleting a volume of a storage. */
+export function volumeDeleteMessage(volid: string): string {
+  return `Supprimer le volume ${volid} ? Cette opération est irréversible.`;
+}
+
+export function confirmVolumeDelete(volid: string, run: () => void | Promise<void>, onDismiss?: () => void): void {
+  Renderer.Component.ConfirmDialog.open({
+    message: volumeDeleteMessage(volid),
+    labelOk: "Supprimer",
+    labelCancel: "Annuler",
+    ok: run,
+    cancel: onDismiss,
+  });
+}
+
+/** Warning shown when a network change may cut the connection to the host. */
+export const hostWarning = (risk: NetRisk): string =>
+  `Attention : la connexion à l’hôte peut être perdue (${risk.reason}).`;
+
+/** The question asked before deleting a network interface; the change waits for « Appliquer ». */
+export function netDeleteMessage(iface: string, risk: NetRisk): string {
+  const head = `Supprimer l’interface ${iface} ? La suppression reste en attente jusqu’à « Appliquer ».`;
+  return risk.warn ? `${head} ${hostWarning(risk)}` : head;
+}
+
+export function confirmNetDelete(
+  iface: string,
+  risk: NetRisk,
+  run: () => void | Promise<void>,
+  onDismiss?: () => void,
+): void {
+  Renderer.Component.ConfirmDialog.open({
+    message: netDeleteMessage(iface, risk),
+    labelOk: "Supprimer",
+    labelCancel: "Annuler",
+    ok: run,
+    cancel: onDismiss,
+  });
+}
+
+/** The question asked before applying the pending network configuration: the diff, and the host warning. */
+export function confirmNetApply(
+  node: string,
+  changes: string,
+  risk: NetRisk,
+  run: () => void | Promise<void>,
+  onDismiss?: () => void,
+): void {
+  Renderer.Component.ConfirmDialog.open({
+    message: (
+      <div style={{ maxWidth: 560 }}>
+        <div>Appliquer la configuration réseau de {node} ?</div>
+        <pre style={{ maxHeight: 240, overflow: "auto", margin: "8px 0" }}>{changes}</pre>
+        {risk.warn && <div style={{ color: "var(--colorError)" }}>{hostWarning(risk)}</div>}
+      </div>
+    ),
+    labelOk: "Appliquer",
+    labelCancel: "Annuler",
+    ok: run,
+    cancel: onDismiss,
+  });
+}
+
+/** The question asked before discarding the pending network configuration. */
+export function netRevertMessage(node: string): string {
+  return `Annuler les changements réseau en attente sur ${node} ? Ils seront perdus.`;
+}
+
+export function confirmNetRevert(node: string, run: () => void | Promise<void>, onDismiss?: () => void): void {
+  Renderer.Component.ConfirmDialog.open({
+    message: netRevertMessage(node),
+    labelOk: "Annuler les changements",
+    labelCancel: "Annuler",
+    ok: run,
+    cancel: onDismiss,
+  });
+}
