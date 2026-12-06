@@ -2,13 +2,14 @@ import { Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
 import { useEffect, useState } from "react";
 import { svgDataUri, VSPHERE_MARK_SVG } from "../../common/logo";
+import { AuthBanner } from "../components/auth-banner";
 import { HostForm } from "../components/host-form";
 import { HostList } from "../components/host-list";
 import { InventoryTree } from "../components/inventory-tree";
 import { ResourceDetails } from "../components/resource-details";
 import { ResourceTable } from "../components/resource-table";
 import { TasksPanel } from "../components/tasks-panel";
-import { errorMessage, hostStatusLabel, uiError } from "../format";
+import { errorMessage, uiError } from "../format";
 import { VsphereStore } from "../store";
 
 import type { HostConfig } from "../../common/types";
@@ -106,8 +107,6 @@ export const VspherePage = observer(({ ipc }: VspherePageProps) => {
 
   const host = store.selectedHost;
   const state = host ? store.states.get(host.id) : undefined;
-  const refused = state?.status === "auth" && state.error?.startsWith("identifiants refuses") === true;
-
   // Re-entering the same password does not unblock: main needs an explicit request.
   const unblock = async (id: string) => {
     setUnblocking(true);
@@ -186,30 +185,12 @@ export const VspherePage = observer(({ ipc }: VspherePageProps) => {
             <div style={{ color: "var(--colorError)", marginBottom: 12 }}>{store.watchError}</div>
           )}
           {host && state?.status === "auth" && (
-            <div
-              style={{
-                display: "flex",
-                flexWrap: "wrap",
-                alignItems: "center",
-                gap: 12,
-                marginBottom: 12,
-                color: "var(--colorError)",
-              }}
-            >
-              <span style={{ flex: "1 1 240px" }}>
-                {refused
-                  ? "Mot de passe refusé : aucune nouvelle tentative automatique. Modifiez le vCenter pour saisir le bon mot de passe."
-                  : `${hostStatusLabel(state)} : ${uiError(state.error ?? "")}`}
-              </span>
-              <Button label="Modifier" onClick={() => openHostForm(host)} />
-              <Button
-                primary
-                label="Reconnecter"
-                waiting={unblocking}
-                disabled={unblocking}
-                onClick={() => void unblock(host.id)}
-              />
-            </div>
+            <AuthBanner
+              state={state}
+              waiting={unblocking}
+              onEdit={() => openHostForm(host)}
+              onReconnect={() => void unblock(host.id)}
+            />
           )}
           {state?.status === "down" && (
             <div style={{ color: "var(--colorError)", marginBottom: 12 }}>{uiError(state.error ?? "injoignable")}</div>

@@ -125,6 +125,22 @@ describe("VsphereStore", () => {
     expect(store.objects).toEqual([]);
   });
 
+  it("selecting the vCenter already selected keeps what is shown and asks main nothing", async () => {
+    const { ipc, store } = await setup();
+    ipc.emit(IPC.evInventory, "a", objects, tree);
+    ipc.emit(IPC.evTasks, "a", [task("task-1", "2026-12-06T10:00:00Z")]);
+    store.selectObject("vm-1");
+    store.selectTreeNode("domain-c1");
+    const selects = ipc.calls(IPC.watchSelect).length;
+    store.select("a");
+    expect(store.objects).toBe(objects);
+    expect(store.tree).toBe(tree);
+    expect(store.tasks.map((t) => t.key)).toEqual(["task-1"]);
+    expect(store.selectedId).toBe("vm-1");
+    expect(store.selectedTreeId).toBe("domain-c1");
+    expect(ipc.calls(IPC.watchSelect)).toHaveLength(selects);
+  });
+
   it("lists VMs, hosts, datastores and networks, sorted by type then name, with their displayed parent", async () => {
     const { ipc, store } = await setup();
     ipc.emit(IPC.evInventory, "a", objects, tree);

@@ -225,8 +225,12 @@ export class VsphereStore {
     });
   }
 
-  /** Main polls the selected vCenter every 5 s; whatever was shown for the previous one is dropped. */
+  /**
+   * Main polls the selected vCenter every 5 s; whatever was shown for the previous one is dropped. Selecting the
+   * vCenter already selected changes nothing.
+   */
   @action select(id: HostId | null): void {
+    if (id === this.selectedHostId) return;
     this.selectedHostId = id;
     this.objects = [];
     this.tree = [];
