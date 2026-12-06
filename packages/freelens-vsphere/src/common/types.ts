@@ -144,6 +144,7 @@ export const IPC = {
   hostsSave: "hosts:save",
   hostsDelete: "hosts:delete",
   hostsTest: "hosts:test",
+  hostsUnblock: "hosts:unblock",
   watchSelect: "watch:select",
   watchRefresh: "watch:refresh",
   hostsTrustVmca: "hosts:trust-vmca",
