@@ -2,7 +2,7 @@
 
 Extension Freelens (API v2, Freelens 2.1.0) pour VMware vCenter.
 
-## Fonctionnalités 0.2.1
+## Fonctionnalités 0.3.0
 
 - Un ou plusieurs vCenter, avec arbre d'inventaire (datacenters, clusters, hôtes ESXi, VM) et tableau.
 - Métriques : CPU, mémoire, état, rafraîchis toutes les 5 s pour le vCenter sélectionné uniquement. Les autres vCenter ne sont interrogés que toutes les 30 s, pour leur seul état de connexion (`CurrentTime`), sans métriques.
@@ -11,6 +11,7 @@ Extension Freelens (API v2, Freelens 2.1.0) pour VMware vCenter.
 - Tâches récentes et événements.
 - Une action dont le privilège manque au compte est grisée.
 - Console des VM allumées : noVNC dans le panneau bas, console détachée dans sa propre fenêtre, ou console web du vCenter dans une fenêtre (voir Console).
+- Snapshots : section « Snapshots » dans la fiche d'une VM (voir Snapshots).
 
 ## Prérequis
 
@@ -21,14 +22,18 @@ Extension Freelens (API v2, Freelens 2.1.0) pour VMware vCenter.
 
 Inventaire, métriques, tâches et événements : rôle en lecture seule (`System.View`, `Read-only`) sur la racine du vCenter, propagé.
 
-| Action                                         | Privilège                                 |
-| ---------------------------------------------- | ----------------------------------------- |
-| Démarrer                                       | `VirtualMachine.Interact.PowerOn`         |
-| Arrêter, arrêt de l'OS invité                  | `VirtualMachine.Interact.PowerOff`        |
-| Suspendre                                      | `VirtualMachine.Interact.Suspend`         |
-| Redémarrer (reset), redémarrage de l'OS invité | `VirtualMachine.Interact.Reset`           |
-| Entrer ou quitter la maintenance               | `Host.Config.Maintenance`                 |
-| Console (noVNC et fenêtre vCenter)             | `VirtualMachine.Interact.ConsoleInteract` |
+| Action                                                            | Privilège                                 |
+| ----------------------------------------------------------------- | ----------------------------------------- |
+| Démarrer                                                          | `VirtualMachine.Interact.PowerOn`         |
+| Arrêter, arrêt de l'OS invité                                     | `VirtualMachine.Interact.PowerOff`        |
+| Suspendre                                                         | `VirtualMachine.Interact.Suspend`         |
+| Redémarrer (reset), redémarrage de l'OS invité                    | `VirtualMachine.Interact.Reset`           |
+| Entrer ou quitter la maintenance                                  | `Host.Config.Maintenance`                 |
+| Console (noVNC et fenêtre vCenter)                                | `VirtualMachine.Interact.ConsoleInteract` |
+| Créer un snapshot                                                 | `VirtualMachine.State.CreateSnapshot`     |
+| Revenir à un snapshot                                             | `VirtualMachine.State.RevertToSnapshot`   |
+| Renommer un snapshot                                              | `VirtualMachine.State.RenameSnapshot`     |
+| Supprimer, supprimer avec les enfants, tout supprimer, consolider | `VirtualMachine.State.RemoveSnapshot`     |
 
 Un compte en lecture seule fonctionne : les actions sont simplement grisées.
 
@@ -42,6 +47,20 @@ Boutons « Console » et « Console vCenter » dans la fiche d'une VM allumée, 
 - Mode clavier, retenu par VM : « position physique » (scancodes, la disposition du clavier invité décide) ou « caractères » (keysyms, invité en clavier US, accents possiblement perdus).
 - Limites clavier mesurées (ESXi, invité Debian en AZERTY) : l'ESXi convertit les keysyms avec une disposition US, sans événements de touche QEMU ; en mode « position physique » l'extension envoie le keysym de la position US, ce qui donne les bonnes lettres, chiffres et ponctuation dans l'invité. La touche ISO `<>` n'a pas d'équivalent US et n'est pas transmise correctement ; Option droite agit comme AltGr.
 - Les consoles d'un vCenter supprimé ou modifié se ferment ; désactiver l'extension les coupe.
+
+## Snapshots
+
+Section « Snapshots » dans la fiche d'une VM, masquée pour les modèles (templates).
+
+- Arbre des snapshots, le snapshot courant est repéré.
+- Créer : nom, description, avec la mémoire (VM allumée) et avec mise au repos du système de fichiers (quiesce, VMware Tools requis).
+- Revenir : retour à un snapshot sans rallumer la VM. Confirmation demandée.
+- Renommer.
+- Supprimer un snapshot, supprimer avec ses enfants, tout supprimer. Confirmation demandée.
+- Consolider les disques, proposé seulement quand le vCenter signale que la consolidation est nécessaire. Confirmation demandée.
+- Chaque bouton dont le privilège manque est grisé, avec le privilège manquant en infobulle.
+
+Limite : l'analyse de l'arbre n'a pas encore été vérifiée sur un vrai vCenter avec des snapshots (couverte par les tests unitaires uniquement).
 
 ## TLS
 
@@ -75,4 +94,4 @@ pnpm build
 pnpm pack
 ```
 
-Produit `freelens-vsphere-0.2.1.tgz`. Dans Freelens, ouvrir Extensions, installer le tgz depuis son chemin, puis cliquer sur Enable (tarball local, sans checksum).
+Produit `freelens-vsphere-0.3.0.tgz`. Dans Freelens, ouvrir Extensions, installer le tgz depuis son chemin, puis cliquer sur Enable (tarball local, sans checksum).

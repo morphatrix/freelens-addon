@@ -147,7 +147,7 @@ describe("SnapshotsSection", () => {
     fireEvent.change(screen.getByLabelText("Nom"), { target: { value: "   " } });
     expect(create.disabled).toBe(true);
     fireEvent.submit(screen.getByRole("form", { name: "Créer un snapshot" }));
-    expect(invoke).not.toHaveBeenCalledWith(IPC.snapshotCreate, expect.anything());
+    expect(invoke.mock.calls.some((c) => c[0] === IPC.snapshotCreate)).toBe(false);
   });
 
   it("asks confirmation before revert, remove, remove all and consolidate", async () => {
@@ -163,7 +163,7 @@ describe("SnapshotsSection", () => {
       confirmOpen.mockReset();
       fireEvent.click(screen.getAllByText(label)[0] as HTMLElement);
       expect(confirmOpen).toHaveBeenCalledTimes(1);
-      expect(invoke).not.toHaveBeenCalledWith(channel, expect.anything(), expect.anything(), expect.anything());
+      expect(invoke.mock.calls.some((c) => c[0] === channel)).toBe(false);
       const opts = confirmOpen.mock.calls[0]?.[0] as { ok: () => Promise<void> };
       await opts.ok();
       expect(invoke.mock.calls.some((c) => c[0] === channel)).toBe(true);
