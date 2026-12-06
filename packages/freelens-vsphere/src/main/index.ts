@@ -4,6 +4,7 @@ import { observable } from "mobx";
 import { VsphereCategory, vsphereEntity } from "../common/catalog";
 import { ConsoleWindows, openConsoleWindow } from "./console-window";
 import { ConsoleManager } from "./consoles";
+import { DetachedConsoles } from "./detached-console";
 import { AuthStateStore } from "./hosts/auth-state";
 import { HostRegistry } from "./hosts/registry";
 import { HostSecrets } from "./hosts/secrets";
@@ -11,6 +12,7 @@ import { CONSOLE_BLOCKED, createSessions, registerHandlers, tlsOf } from "./ipc"
 import { HostWatcher } from "./watcher";
 
 import type { ConsoleWindowDeps } from "./console-window";
+import type { DetachedElectron, DetachedSession } from "./detached-console";
 import type { Sessions } from "./ipc";
 
 export class VsphereIpcMain extends Main.Ipc {}
@@ -25,6 +27,16 @@ async function electronWindow(): Promise<Pick<ConsoleWindowDeps, "BrowserWindow"
   return {
     BrowserWindow,
     fromPartition: (partition) => session.fromPartition(partition),
+  };
+}
+
+/** Electron, loaded when the first detached console opens. */
+async function detachedElectron(): Promise<DetachedElectron> {
+  const { BrowserWindow, ipcMain, session } = await import("electron");
+  return {
+    BrowserWindow: BrowserWindow as unknown as DetachedElectron["BrowserWindow"],
+    ipcMain: ipcMain as unknown as DetachedElectron["ipcMain"],
+    fromPartition: (partition) => session.fromPartition(partition) as unknown as DetachedSession,
   };
 }
 
@@ -46,6 +58,7 @@ export default class VsphereMain extends Main.LensExtension {
   private sessions?: Sessions;
   private consoles?: ConsoleManager;
   private consoleWindows?: ConsoleWindows;
+  private detached?: DetachedConsoles;
   private disposeCategory?: () => void;
 
   async onActivate(): Promise<void> {
@@ -57,6 +70,8 @@ export default class VsphereMain extends Main.LensExtension {
       this.consoles = undefined;
       this.consoleWindows?.close();
       this.consoleWindows = undefined;
+      this.detached?.close();
+      this.detached = undefined;
       this.watcher?.stop();
       this.watcher = undefined;
       const sessions = this.sessions;
@@ -86,6 +101,7 @@ export default class VsphereMain extends Main.LensExtension {
       onBlocked: (hostId) => {
         this.consoles?.stopHost(hostId, CONSOLE_BLOCKED);
         consoleWindows.close(hostId);
+        this.detached?.close(hostId);
       },
     });
     this.sessions = sessions;
@@ -100,6 +116,8 @@ export default class VsphereMain extends Main.LensExtension {
       emit,
     });
     this.consoles = consoles;
+    const detached = new DetachedConsoles({ electron: detachedElectron, consoles, dir: import.meta.dirname });
+    this.detached = detached;
     const watcher = new HostWatcher({ hosts: () => registry.list(), session: sessions.get, emit });
     this.watcher = watcher;
     registerHandlers(ipc, {
@@ -109,6 +127,8 @@ export default class VsphereMain extends Main.LensExtension {
       watcher,
       consoles,
       closeConsoleWindows: (hostId) => consoleWindows.close(hostId),
+      closeDetachedConsoles: (hostId) => detached.close(hostId),
+      consoleDetach: (host, vm) => detached.open(host, vm),
       consoleWindow: async (host, session, vm) =>
         openConsoleWindow({ ...(await electronWindow()), session, windows: consoleWindows }, host, vm),
     });
@@ -123,6 +143,8 @@ export default class VsphereMain extends Main.LensExtension {
     this.consoles = undefined;
     this.consoleWindows?.close();
     this.consoleWindows = undefined;
+    this.detached?.close();
+    this.detached = undefined;
     this.removeCatalogSource(CATALOG_SOURCE);
     this.disposeCategory?.();
     this.disposeCategory = undefined;

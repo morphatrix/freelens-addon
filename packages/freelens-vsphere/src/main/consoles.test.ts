@@ -92,6 +92,21 @@ describe("ConsoleManager", () => {
     expect(ws.sent).toEqual([out]);
   });
 
+  it("une session avec sink envoie trames et fin au sink seulement", async () => {
+    const s = setup();
+    const sink = vi.fn();
+    await s.mgr.start(new FakeOwner(), A, "h1", "vm-14", sink);
+    await s.mgr.start(new FakeOwner(), B, "h1", "vm-15");
+    s.sockets[0]!.emit("message", Buffer.from("x"));
+    s.sockets[1]!.emit("message", Buffer.from("y"));
+    expect(sink).toHaveBeenCalledWith(IPC.evConsoleBinary, A, new Uint8Array([120]));
+    expect(s.emit).toHaveBeenCalledTimes(1);
+    expect(s.emit).toHaveBeenCalledWith(IPC.evConsoleBinary, B, new Uint8Array([121]));
+    s.sockets[0]!.emit("close", 1006);
+    expect(sink).toHaveBeenLastCalledWith(IPC.evConsoleEnd, A, null);
+    expect(s.ends()).toEqual([]);
+  });
+
   it("send et stop venant d un autre webContents que le proprietaire sont ignores", async () => {
     const s = setup();
     const own = new FakeOwner();

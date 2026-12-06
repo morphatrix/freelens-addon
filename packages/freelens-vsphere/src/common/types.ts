@@ -172,6 +172,7 @@ export const IPC = {
   consoleSend: "console:send",
   consoleStop: "console:stop",
   consoleWindow: "console:window",
+  consoleDetach: "console:detach",
   evHostsState: "ev:hosts-state",
   evInventory: "ev:inventory",
   evTasks: "ev:tasks",

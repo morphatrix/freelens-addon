@@ -22,6 +22,9 @@ export interface ConsoleManagerDeps {
   open?: (t: WebmksTicket, tls: TlsOptions) => Promise<WebSocket>;
 }
 
+/** Where the frames and the end of one session go; deps.emit (broadcast) by default. */
+export type ConsoleSink = (channel: string, ...args: unknown[]) => void;
+
 /** The part of an Electron webContents the manager listens to; anything with on and removeListener fits. */
 export interface ConsoleOwner {
   on(event: string, listener: (...args: any[]) => void): unknown;
@@ -73,10 +76,12 @@ export class ConsoleManager {
   /** One set of listeners per webContents, not per session. */
   private readonly owners = new Map<ConsoleOwner, OwnerEntry>();
   private readonly ownerOf = new Map<string, ConsoleOwner>();
+  /** Sessions that have their own sink; the others use deps.emit. */
+  private readonly sinkOf = new Map<string, ConsoleSink>();
 
   constructor(private readonly deps: ConsoleManagerDeps) {}
 
-  async start(owner: ConsoleOwner, id: string, hostId: string, vmId: string): Promise<void> {
+  async start(owner: ConsoleOwner, id: string, hostId: string, vmId: string, sink?: ConsoleSink): Promise<void> {
     if (!isSessionId(id)) throw new Error("identifiant de session invalide");
     if (typeof hostId !== "string" || !this.deps.tls(hostId)) throw new Error("hote inconnu");
     if (!isMoRef(vmId) || moRefType(vmId) !== "VirtualMachine") throw new Error("vm invalide");
@@ -87,6 +92,7 @@ export class ConsoleManager {
     const p: Pending = { hostId, key, cancelled: false };
     this.pending.set(id, p);
     this.bind(id, owner);
+    if (sink) this.sinkOf.set(id, sink);
     try {
       const session = await this.deps.session(hostId);
       const tls = this.deps.tls(hostId);
@@ -200,6 +206,7 @@ export class ConsoleManager {
     const owner = this.ownerOf.get(id);
     if (!owner) return;
     this.ownerOf.delete(id);
+    this.sinkOf.delete(id);
     const entry = this.owners.get(owner);
     if (!entry) return;
     entry.ids.delete(id);
@@ -214,7 +221,7 @@ export class ConsoleManager {
     s.ws.on("message", (data: unknown) => {
       if (!current()) return;
       const buf = toBuffer(data);
-      if (buf.length) this.deps.emit(IPC.evConsoleBinary, id, new Uint8Array(buf));
+      if (buf.length) this.emitTo(id, IPC.evConsoleBinary, id, new Uint8Array(buf));
     });
     s.ws.on("error", (e: Error) => {
       if (current()) this.end(id, messageOf(e));
@@ -240,8 +247,13 @@ export class ConsoleManager {
   private end(id: string, reason: string | null): void {
     const s = this.sessions.get(id);
     if (!s) return;
+    const sink = this.sinkOf.get(id);
     this.forget(id);
     this.finish(s);
-    this.deps.emit(IPC.evConsoleEnd, id, reason);
+    (sink ?? this.deps.emit)(IPC.evConsoleEnd, id, reason);
+  }
+
+  private emitTo(id: string, channel: string, ...args: unknown[]): void {
+    (this.sinkOf.get(id) ?? this.deps.emit)(channel, ...args);
   }
 }

@@ -66,6 +66,10 @@ export interface IpcDeps {
   consoles: Pick<ConsoleManager, "start" | "send" | "stop" | "stopHost">;
   /** Closes the vCenter console windows of the host. */
   closeConsoleWindows?: (hostId: string) => void;
+  /** Closes the detached console windows of the host. */
+  closeDetachedConsoles?: (hostId: string) => void;
+  /** Opens the detached console window (Electron) of a VM; absent, the detachment is refused. */
+  consoleDetach?: (host: HostConfig, vm: ConsoleVm) => Promise<void>;
   /** Opens the vCenter web console window (Electron); absent, the fallback is refused. */
   consoleWindow?: (
     host: HostConfig,
@@ -366,6 +370,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
   const endConsoles = (hostId: string) => {
     consoles.stopHost(hostId, CONSOLE_HOST_CHANGED);
     deps.closeConsoleWindows?.(hostId);
+    deps.closeDetachedConsoles?.(hostId);
   };
   const sessionId = (id: unknown): string => {
     if (!isSessionId(id)) throw new Error("session invalide");
@@ -631,7 +636,8 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     if (owner) consoles.stop(sid, owner);
   });
 
-  on(IPC.consoleWindow, async (hostId: unknown, vmId: unknown, vmName: unknown): Promise<void> => {
+  /** hostId, vmId and vmName of a console window, validated; the host is the registered one. */
+  const windowTarget = (hostId: unknown, vmId: unknown, vmName: unknown) => {
     const host = registry.get(knownHost(hostId));
     const id = vmRef(vmId);
     if (
@@ -642,7 +648,18 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     ) {
       throw new Error("nom de VM invalide");
     }
+    return { host, vm: { id, name: vmName } };
+  };
+
+  on(IPC.consoleWindow, async (hostId: unknown, vmId: unknown, vmName: unknown): Promise<void> => {
+    const { host, vm } = windowTarget(hostId, vmId, vmName);
     if (!host || !deps.consoleWindow) throw new Error("fenetre console indisponible");
-    await deps.consoleWindow(host, await sessions.get(host.id), { id, name: vmName });
+    await deps.consoleWindow(host, await sessions.get(host.id), vm);
+  });
+
+  on(IPC.consoleDetach, async (hostId: unknown, vmId: unknown, vmName: unknown): Promise<void> => {
+    const { host, vm } = windowTarget(hostId, vmId, vmName);
+    if (!host || !deps.consoleDetach) throw new Error("fenetre console indisponible");
+    await deps.consoleDetach(host, vm);
   });
 }
