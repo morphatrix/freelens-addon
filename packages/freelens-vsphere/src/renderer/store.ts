@@ -266,15 +266,19 @@ export class VsphereStore {
     this.typeFilter = t;
   }
 
-  /** Resolves to the task key (null for the guest operations, which have no task); rejects with main's message. */
-  async vmAction(vmId: string, act: VmAction): Promise<string | null> {
-    if (!this.ipc || this.selectedHostId === null) throw new Error("aucun vCenter");
-    return await this.ipc.invoke(IPC.vmAction, this.selectedHostId, vmId, act);
+  /**
+   * Runs the action on the given vCenter: the caller passes the host of the object it confirmed, never the one
+   * selected when the call is made. Resolves to the task key (null for the guest operations, which have no task);
+   * rejects with main's message.
+   */
+  async vmAction(hostId: HostId, vmId: string, act: VmAction): Promise<string | null> {
+    if (!this.ipc) throw new Error("aucun vCenter");
+    return await this.ipc.invoke(IPC.vmAction, hostId, vmId, act);
   }
 
-  async hostAction(hostRef: string, act: HostAction): Promise<string> {
-    if (!this.ipc || this.selectedHostId === null) throw new Error("aucun vCenter");
-    return await this.ipc.invoke(IPC.hostAction, this.selectedHostId, hostRef, act);
+  async hostAction(hostId: HostId, hostRef: string, act: HostAction): Promise<string> {
+    if (!this.ipc) throw new Error("aucun vCenter");
+    return await this.ipc.invoke(IPC.hostAction, hostId, hostRef, act);
   }
 
   /** Lets main try the stored password again after an auth failure. */

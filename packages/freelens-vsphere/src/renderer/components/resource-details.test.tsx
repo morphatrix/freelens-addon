@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const confirmOpen = vi.fn();
 const notifyError = vi.fn();
+const notifyOk = vi.fn();
 
 vi.mock("@freelensapp/extensions", () => {
   const box = ({ children }: { children?: unknown }) => <div>{children as never}</div>;
@@ -33,7 +34,7 @@ vi.mock("@freelensapp/extensions", () => {
         DrawerItem: box,
         DrawerTitle: box,
         Icon: () => <span />,
-        Notifications: { error: (m: string) => notifyError(m), ok: vi.fn() },
+        Notifications: { error: (m: string) => notifyError(m), ok: (m: string) => notifyOk(m) },
         Spinner: () => <span />,
         Table: box,
         TableHead: box,
@@ -58,6 +59,7 @@ afterEach(() => {
   cleanup();
   confirmOpen.mockReset();
   notifyError.mockReset();
+  notifyOk.mockReset();
 });
 
 const objs: VsObject[] = [
@@ -85,6 +87,7 @@ function setup(invoke: (ch: string, ...a: unknown[]) => unknown) {
   return { ipc, store, emit: (ch: string, ...a: unknown[]) => listeners.get(ch)?.({}, ...a) };
 }
 
+const noIpc: IpcLike = { invoke: vi.fn(), listen: () => () => undefined };
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
 describe("ResourceDetails", () => {
@@ -155,5 +158,55 @@ describe("ResourceDetails", () => {
     await flush();
     expect(confirmOpen).not.toHaveBeenCalled();
     expect(onTask).toHaveBeenCalledWith("task-9");
+  });
+  it("sends a confirmed action to the host of the confirmed object and drops its result after a host change", async () => {
+    const { ipc, store, emit } = setup((ch) => (ch === IPC.vmAction ? "task-9" : {}));
+    await flush();
+    emit(IPC.evInventory, "a", objs, []);
+    store.selectObject("vm-1");
+    const onTask = vi.fn();
+    render(<ResourceDetails store={store} ipc={noIpc} onTask={onTask} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByText("Éteindre"));
+    const opts = confirmOpen.mock.calls[0]?.[0] as { ok: () => Promise<void> };
+    // The host changes while the dialog is open, e.g. after a save of another vCenter.
+    runInAction(() => {
+      store.hosts = [...store.hosts, { id: "b", name: "b", address: "vc2", port: 443, username: "u@d" }];
+    });
+    store.select("b");
+    await opts.ok();
+    expect(ipc.invoke).toHaveBeenCalledWith(IPC.vmAction, "a", "vm-1", "powerOff");
+    expect(ipc.invoke).not.toHaveBeenCalledWith(IPC.vmAction, "b", "vm-1", "powerOff");
+    expect(onTask).not.toHaveBeenCalled();
+    expect(notifyOk).not.toHaveBeenCalled();
+  });
+
+  it("keeps the buttons enabled when the confirmation closes without ok nor cancel", async () => {
+    const { store, emit } = setup(() => ({}));
+    await flush();
+    emit(IPC.evInventory, "a", objs, []);
+    store.selectObject("vm-1");
+    render(<ResourceDetails store={store} ipc={noIpc} onTask={vi.fn()} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByText("Éteindre"));
+    expect(confirmOpen).toHaveBeenCalledTimes(1);
+    // Escape or a click on the backdrop: the dialog calls neither callback.
+    expect((screen.getByText("Éteindre") as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByText("Réinitialiser") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("enables the buttons again when another object is shown while an action runs", async () => {
+    const { store, emit } = setup((ch) => (ch === IPC.vmAction ? new Promise(() => undefined) : {}));
+    await flush();
+    emit(IPC.evInventory, "a", [...objs, { id: "vm-2", kind: "vm", name: "db", powerState: "poweredOff" }], []);
+    store.selectObject("vm-1");
+    const view = render(<ResourceDetails store={store} ipc={noIpc} onTask={vi.fn()} onClose={vi.fn()} />);
+    fireEvent.click(screen.getByText("Réinitialiser"));
+    const opts = confirmOpen.mock.calls[0]?.[0] as { ok: () => Promise<void> };
+    void opts.ok();
+    await flush();
+    view.rerender(<ResourceDetails store={store} ipc={noIpc} onTask={vi.fn()} onClose={vi.fn()} />);
+    expect((screen.getByText("Éteindre") as HTMLButtonElement).disabled).toBe(true);
+    store.selectObject("vm-2");
+    await flush();
+    expect((screen.getByText("Démarrer") as HTMLButtonElement).disabled).toBe(false);
   });
 });

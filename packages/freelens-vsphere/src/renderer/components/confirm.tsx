@@ -36,7 +36,6 @@ export function confirmAction(
   act: VmAction | HostAction,
   warning: string | undefined,
   run: () => void | Promise<void>,
-  onDismiss?: () => void,
 ): void {
   Renderer.Component.ConfirmDialog.open({
     message: (
@@ -47,7 +46,7 @@ export function confirmAction(
     ),
     labelOk: actionLabel(act),
     labelCancel: "Annuler",
+    // No cancel callback: whether the dialog calls it on Escape or a click outside is not documented.
     ok: run,
-    cancel: onDismiss,
   });
 }

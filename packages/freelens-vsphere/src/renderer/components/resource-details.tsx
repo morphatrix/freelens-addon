@@ -40,44 +40,45 @@ function cpuDetail(o: VsObject): string {
 }
 
 export const ResourceDetails = observer(({ store, ipc, onTask, onClose }: ResourceDetailsProps) => {
-  const [busy, setBusy] = useState(false);
+  // Key (host and object) of the action in flight: the buttons of another object are never disabled by it.
+  const [running, setRunning] = useState<string | null>(null);
   const o = store.selectedObject;
   const hostId = store.selectedHostId;
+  const busy = o !== undefined && running === `${hostId}/${o.id}`;
 
-  const run = async (target: VsObject, act: Act) => {
-    setBusy(true);
+  /** Runs on the host captured with the object; the result is dropped once another host is selected. */
+  const run = async (host: string, target: VsObject, act: Act) => {
+    const key = `${host}/${target.id}`;
+    setRunning(key);
     try {
-      const key =
+      const task =
         target.kind === "vm"
-          ? await store.vmAction(target.id, act as VmAction)
-          : await store.hostAction(target.id, act as HostAction);
-      if (key !== null) onTask(key);
+          ? await store.vmAction(host, target.id, act as VmAction)
+          : await store.hostAction(host, target.id, act as HostAction);
+      if (store.selectedHostId !== host) return;
+      if (task !== null) onTask(task);
       else Notifications.ok(`${actionLabel(act)} : demande envoyée à ${target.name}`);
     } catch (e) {
       Notifications.error(`${target.name} : ${uiError(e)}`);
     } finally {
-      setBusy(false);
+      setRunning((cur) => (cur === key ? null : cur));
     }
   };
 
   const trigger = (target: VsObject, act: Act) => {
+    if (hostId === null) return;
+    const host = hostId;
     if (!CONFIRM_ACTIONS.has(act)) {
-      void run(target, act);
+      void run(host, target, act);
       return;
     }
     const warning =
       act === "enterMaintenance"
         ? maintenanceWarning(store.poweredOnVmsOf(target.id), store.inCluster(target.id))
         : undefined;
-    // Disabled while the dialog is open, so that it cannot be opened twice.
-    setBusy(true);
-    confirmAction(
-      target,
-      act,
-      warning,
-      () => run(target, act),
-      () => setBusy(false),
-    );
+    // Nothing is disabled while the dialog is open: it is modal, and whether it calls cancel on Escape or on a
+    // click outside is not documented, so no state may wait for that call.
+    confirmAction(target, act, warning, () => run(host, target, act));
   };
 
   const actions: Act[] = o ? (o.kind === "vm" ? vmActionsFor(o) : hostActionsFor(o)) : [];

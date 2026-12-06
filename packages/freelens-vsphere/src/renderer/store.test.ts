@@ -265,12 +265,13 @@ describe("VsphereStore", () => {
     expect(store.tasks[0]?.key).toBe("task-159");
   });
 
-  it("runs actions on the selected host and returns the task key", async () => {
+  it("runs actions on the host given by the caller, not on the one selected at call time", async () => {
     const { ipc, store } = await setup();
     ipc.replies[IPC.vmAction] = "task-7";
     ipc.replies[IPC.hostAction] = "task-8";
-    await expect(store.vmAction("vm-1", "powerOff")).resolves.toBe("task-7");
-    await expect(store.hostAction("host-1", "enterMaintenance")).resolves.toBe("task-8");
+    store.select("b");
+    await expect(store.vmAction("a", "vm-1", "powerOff")).resolves.toBe("task-7");
+    await expect(store.hostAction("a", "host-1", "enterMaintenance")).resolves.toBe("task-8");
     expect(ipc.invokes).toContainEqual([IPC.vmAction, "a", "vm-1", "powerOff"]);
     expect(ipc.invokes).toContainEqual([IPC.hostAction, "a", "host-1", "enterMaintenance"]);
   });
