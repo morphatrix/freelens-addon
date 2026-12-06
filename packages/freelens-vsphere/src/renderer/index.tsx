@@ -46,7 +46,7 @@ export default class VsphereRenderer extends Renderer.LensExtension {
         Item: () => (
           <ErrorBoundary extension={this} fallback="nothing">
             <div className="flex items-center gaps hover-highlight" onClick={() => void this.navigate(VSPHERE_PAGE_ID)}>
-              <img src={svgDataUri(VSPHERE_MARK_SVG)} width={14} height={14} alt="" />
+              <img src={svgDataUri(VSPHERE_MARK_SVG)} width={60} height={10} alt="" />
               <span>vSphere</span>
             </div>
           </ErrorBoundary>

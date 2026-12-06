@@ -97,7 +97,7 @@ export const VspherePage = observer(({ ipc }: VspherePageProps) => {
   if (store.hosts.length === 0) {
     return (
       <div style={centered}>
-        <img src={svgDataUri(VSPHERE_MARK_SVG)} width={32} height={32} alt="" />
+        <img src={svgDataUri(VSPHERE_MARK_SVG)} width={120} height={20} alt="" />
         <p>Aucun vCenter</p>
         <Button primary label="Ajouter" onClick={() => openHostForm()} />
         {hostFormDialog}
