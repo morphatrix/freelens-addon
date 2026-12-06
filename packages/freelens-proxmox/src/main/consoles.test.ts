@@ -426,3 +426,48 @@ describe("owner", () => {
     expect(total(a)).toBe(0);
   });
 });
+
+describe("per-session sink", () => {
+  const vnc = { response: { port: 5901, ticket: "T", password: "P" } };
+
+  it("sends frames and the end to the sink only, not to the broadcast", async () => {
+    const s = setup(vnc);
+    const sink = vi.fn();
+    await s.mgr.startVnc(A, "h", "n1", "qemu", 101, new FakeSender(), sink);
+    s.ws.emit("message", Buffer.from("x"));
+    expect(sink).toHaveBeenCalledWith(IPC.evConsoleBinary, A, new Uint8Array([120]));
+    s.ws.emit("close", 1006);
+    expect(sink).toHaveBeenLastCalledWith(IPC.evConsoleEnd, A);
+    expect(s.emit).not.toHaveBeenCalled();
+  });
+
+  it("a session without sink keeps the broadcast", async () => {
+    const s = setup(vnc);
+    await s.mgr.startVnc(A, "h", "n1", "qemu", 101, new FakeSender());
+    s.ws.emit("message", Buffer.from("x"));
+    expect(s.emit).toHaveBeenCalledWith(IPC.evConsoleBinary, A, new Uint8Array([120]));
+  });
+
+  it("stopHost tells the sink why the session ended", async () => {
+    const s = setup(vnc);
+    const sink = vi.fn();
+    await s.mgr.startVnc(A, "h", "n1", "qemu", 101, new FakeSender(), sink);
+    s.mgr.stopHost("h");
+    expect(sink).toHaveBeenCalledWith(IPC.evConsoleEnd, A, expect.stringContaining("supprim"));
+    expect(s.emit).not.toHaveBeenCalled();
+  });
+
+  it("send and stop from another webContents than the owner are ignored", async () => {
+    const s = setup(vnc);
+    const own = new FakeSender();
+    await s.mgr.startVnc(A, "h", "n1", "qemu", 101, own, vi.fn());
+    s.mgr.send(A, new Uint8Array([1]), new FakeSender());
+    s.mgr.stop(A, new FakeSender());
+    expect(s.ws.sent).toEqual([]);
+    expect(s.ws.closed).toBe(0);
+    s.mgr.send(A, new Uint8Array([2]), own);
+    s.mgr.stop(A, own);
+    expect(s.ws.sent).toEqual([new Uint8Array([2])]);
+    expect(s.ws.closed).toBe(1);
+  });
+});

@@ -69,6 +69,7 @@ import type {
   TaskLogLine,
   TaskStatus,
   VmDraft,
+  VncKind,
   VncStart,
 } from "../common/types";
 import type { ConsoleManager, ConsoleOwner } from "./consoles";
@@ -87,6 +88,13 @@ export interface IpcDeps {
   watcher: Pick<HostWatcher, "states" | "select" | "refresh">;
   transports: Transports;
   consoles: Pick<ConsoleManager, "startTerm" | "startVnc" | "input" | "resize" | "send" | "stop" | "stopHost">;
+  /** Closes the detached console windows of the host. */
+  closeDetachedConsoles?: (hostId: string) => void;
+  /** Opens the detached console window (Electron) of a guest; absent, the detachment is refused. */
+  consoleDetach?: (
+    host: HostConfig,
+    guest: { node: string; kind: VncKind; vmid: number; name: string },
+  ) => Promise<void>;
   probeTls?: typeof probeTls;
   createTransport?: (opts: HttpsTransportOptions) => PveTransport;
   newId?: () => string;
@@ -95,6 +103,7 @@ export interface IpcDeps {
 
 const FINGERPRINT = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
 const LOG_LIMIT = 500;
+const MAX_GUEST_NAME = 200;
 const isSize = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 1000;
 
 export type Transports = ReturnType<typeof createTransports>;
@@ -184,6 +193,11 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
         throw new Error(messageOf(err));
       }
     });
+  /** The host is gone or changed: its tabs are told, its detached windows close. */
+  const endConsoles = (hostId: string) => {
+    consoles.stopHost(hostId);
+    deps.closeDetachedConsoles?.(hostId);
+  };
   const knownHost = (id: unknown): string => {
     if (typeof id !== "string" || !registry.get(id)) throw new Error("hote inconnu");
     return id;
@@ -223,7 +237,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
       throw e;
     }
     invalidate(host.id);
-    if (existing && !sameEndpoint(existing, fields)) consoles.stopHost(host.id);
+    if (existing && !sameEndpoint(existing, fields)) endConsoles(host.id);
     refresh();
     return host;
   });
@@ -233,7 +247,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     await registry.delete(id);
     await secrets.delete(id).catch(() => undefined);
     invalidate(id);
-    consoles.stopHost(id);
+    endConsoles(id);
     refresh();
   });
 
@@ -889,15 +903,27 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     consoles.resize(id, cols, rows);
   });
 
-  on(IPC.consoleSend, (id: string, data: Uint8Array): void => {
+  onFrom(IPC.consoleSend, (owner: ConsoleOwner | undefined, id: string, data: Uint8Array): void => {
     sessionId(id);
     if (!(data instanceof Uint8Array) || data.byteLength > MAX_FRAME_BYTES) throw new Error("trame invalide");
-    consoles.send(id, data);
+    consoles.send(id, data, owner);
   });
 
-  on(IPC.consoleStop, (id: string): void => {
+  onFrom(IPC.consoleStop, (owner: ConsoleOwner | undefined, id: string): void => {
     sessionId(id);
-    consoles.stop(id);
+    consoles.stop(id, owner);
+  });
+
+  on(IPC.consoleDetach, async (hostId: unknown, node: unknown, kind: unknown, vmid: unknown, name: unknown) => {
+    const host = registry.get(knownHost(hostId));
+    if (!isNodeName(node)) throw new Error("noeud invalide");
+    if (kind !== "qemu" && kind !== "lxc") throw new Error("type invalide");
+    if (!isVmid(vmid)) throw new Error("vmid invalide");
+    if (typeof name !== "string" || name === "" || name.length > MAX_GUEST_NAME || /[\u0000-\u001f\u007f]/.test(name)) {
+      throw new Error("nom invalide");
+    }
+    if (!host || !deps.consoleDetach) throw new Error("fenetre console indisponible");
+    await deps.consoleDetach(host, { node, kind, vmid, name });
   });
 
   registerAdminHandlers(on, { registry, transport });

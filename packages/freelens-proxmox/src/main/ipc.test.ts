@@ -67,7 +67,11 @@ function harness(opts: { probe?: TlsProbe | Error; request?: (m: string, p: stri
     };
     return t;
   };
+  const closeDetachedConsoles = vi.fn();
+  const consoleDetach = vi.fn(async () => undefined);
   const deps: IpcDeps = {
+    closeDetachedConsoles,
+    consoleDetach,
     registry,
     secrets: secretStore,
     transports: createTransports(registry, secretStore, createTransport),
@@ -84,7 +88,7 @@ function harness(opts: { probe?: TlsProbe | Error; request?: (m: string, p: stri
   registerHandlers({ handle: (ch, fn) => void handlers.set(ch, fn) }, deps);
   const call = (ch: string, ...a: unknown[]) => handlers.get(ch)!(undefined, ...a);
   const callFrom = (e: unknown, ch: string, ...a: unknown[]) => handlers.get(ch)!(e, ...a);
-  return { call, callFrom, hosts, secrets, requests, created, watcher, consoles };
+  return { call, callFrom, hosts, secrets, requests, created, watcher, consoles, closeDetachedConsoles, consoleDetach };
 }
 
 const draft = (over: Partial<HostDraft> = {}): HostDraft => ({
@@ -172,6 +176,7 @@ describe("hostsSave", () => {
     expect(h.secrets.size).toBe(0);
     expect(h.watcher.refresh).toHaveBeenCalled();
     expect(h.consoles.stopHost).toHaveBeenCalledWith("gen-id");
+    expect(h.closeDetachedConsoles).toHaveBeenCalledWith("gen-id");
   });
 
   it("stops the consoles of a host whose endpoint changed, not on a rename", async () => {
@@ -181,6 +186,7 @@ describe("hostsSave", () => {
     expect(h.consoles.stopHost).not.toHaveBeenCalled();
     await h.call(IPC.hostsSave, draft({ id: "gen-id", tokenSecret: "new", address: "10.0.0.21" }));
     expect(h.consoles.stopHost).toHaveBeenCalledWith("gen-id");
+    expect(h.closeDetachedConsoles).toHaveBeenCalledWith("gen-id");
   });
 });
 
@@ -243,8 +249,41 @@ describe("consoles", () => {
     await expect(h.call(IPC.consoleSend, ID, new Uint8Array(1024 * 1024 + 1))).rejects.toThrow("trame");
     await expect(h.call(IPC.consoleSend, ID, "text")).rejects.toThrow("trame");
     await h.call(IPC.consoleStop, ID);
-    expect(h.consoles.stop).toHaveBeenCalledWith(ID);
+    expect(h.consoles.stop).toHaveBeenCalledWith(ID, undefined);
     await expect(h.call(IPC.consoleStop, "bad")).rejects.toThrow("session");
+  });
+
+  it("passes the sender as owner to send and stop", async () => {
+    const h = await setup();
+    const sender = { on: vi.fn(), removeListener: vi.fn() };
+    await h.callFrom({ sender }, IPC.consoleSend, ID, new Uint8Array([1]));
+    expect(h.consoles.send).toHaveBeenCalledWith(ID, new Uint8Array([1]), sender);
+    await h.callFrom({ sender }, IPC.consoleStop, ID);
+    expect(h.consoles.stop).toHaveBeenCalledWith(ID, sender);
+  });
+
+  it("opens the detached window for a known host and a valid guest", async () => {
+    const h = await setup();
+    await h.call(IPC.consoleDetach, "gen-id", "pve1", "qemu", 101, "web");
+    expect(h.consoleDetach).toHaveBeenCalledWith(expect.objectContaining({ id: "gen-id" }), {
+      node: "pve1",
+      kind: "qemu",
+      vmid: 101,
+      name: "web",
+    });
+  });
+
+  it("refuses an invalid detach target", async () => {
+    const h = await setup();
+    const bad = (...a: unknown[]) => h.call(IPC.consoleDetach, ...a);
+    await expect(bad("nope", "pve1", "qemu", 101, "web")).rejects.toThrow("hote");
+    await expect(bad("gen-id", "../x", "qemu", 101, "web")).rejects.toThrow("noeud");
+    await expect(bad("gen-id", "pve1", "disk", 101, "web")).rejects.toThrow("type");
+    await expect(bad("gen-id", "pve1", "qemu", 0, "web")).rejects.toThrow("vmid");
+    await expect(bad("gen-id", "pve1", "qemu", 101, "")).rejects.toThrow("nom");
+    await expect(bad("gen-id", "pve1", "qemu", 101, "a\nb")).rejects.toThrow("nom");
+    await expect(bad("gen-id", "pve1", "qemu", 101, "x".repeat(201))).rejects.toThrow("nom");
+    expect(h.consoleDetach).not.toHaveBeenCalled();
   });
 });
 

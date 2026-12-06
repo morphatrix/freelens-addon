@@ -3,18 +3,32 @@ import { Common, Main } from "@freelensapp/extensions";
 import { observable } from "mobx";
 import { ProxmoxCategory, proxmoxEntity } from "../common/catalog";
 import { ConsoleManager } from "./consoles";
+import { DetachedConsoles } from "./detached-console";
 import { HostRegistry } from "./hosts/registry";
 import { HostSecrets } from "./hosts/secrets";
 import { createTransports, registerHandlers } from "./ipc";
 import { HostWatcher } from "./watcher";
 
+import type { DetachedElectron, DetachedSession } from "./detached-console";
+
 export class ProxmoxIpcMain extends Main.Ipc {}
 
 const CATALOG_SOURCE = "freelens-proxmox";
 
+/** Electron, loaded when the first detached console opens. */
+async function detachedElectron(): Promise<DetachedElectron> {
+  const { BrowserWindow, ipcMain, session } = await import("electron");
+  return {
+    BrowserWindow: BrowserWindow as unknown as DetachedElectron["BrowserWindow"],
+    ipcMain: ipcMain as unknown as DetachedElectron["ipcMain"],
+    fromPartition: (partition) => session.fromPartition(partition) as unknown as DetachedSession,
+  };
+}
+
 export default class ProxmoxMain extends Main.LensExtension {
   private watcher?: HostWatcher;
   private consoles?: ConsoleManager;
+  private detached?: DetachedConsoles;
   private disposeCategory?: () => void;
 
   async onActivate(): Promise<void> {
@@ -22,6 +36,8 @@ export default class ProxmoxMain extends Main.LensExtension {
     try {
       await this.start(ipc);
     } catch (e) {
+      this.detached?.close();
+      this.detached = undefined;
       this.consoles?.stopAll();
       this.consoles = undefined;
       this.watcher?.stop();
@@ -42,7 +58,18 @@ export default class ProxmoxMain extends Main.LensExtension {
     this.watcher = watcher;
     const consoles = new ConsoleManager({ transport: transports.get, emit });
     this.consoles = consoles;
-    registerHandlers(ipc, { registry, secrets, watcher, transports, consoles, emit });
+    const detached = new DetachedConsoles({ electron: detachedElectron, consoles, dir: import.meta.dirname });
+    this.detached = detached;
+    registerHandlers(ipc, {
+      registry,
+      secrets,
+      watcher,
+      transports,
+      consoles,
+      emit,
+      closeDetachedConsoles: (hostId) => detached.close(hostId),
+      consoleDetach: (host, guest) => detached.open(host, guest),
+    });
     watcher.start();
     // Main's entity registry keeps only the entities whose category it knows.
     this.disposeCategory = Main.Catalog.catalogCategories.add(new ProxmoxCategory());
@@ -53,6 +80,8 @@ export default class ProxmoxMain extends Main.LensExtension {
     this.removeCatalogSource(CATALOG_SOURCE);
     this.disposeCategory?.();
     this.disposeCategory = undefined;
+    this.detached?.close();
+    this.detached = undefined;
     this.consoles?.stopAll();
     this.consoles = undefined;
     this.watcher?.stop();

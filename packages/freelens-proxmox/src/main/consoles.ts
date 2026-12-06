@@ -15,6 +15,9 @@ export interface ConsoleManagerDeps {
   pingMs?: number;
 }
 
+/** Where the frames and the end of one session go; deps.emit (broadcast) by default. */
+export type ConsoleSink = (channel: string, ...args: unknown[]) => void;
+
 /** The part of an Electron webContents the manager listens to; anything with on and removeListener fits. */
 export interface ConsoleOwner {
   on(event: string, listener: (...args: any[]) => void): unknown;
@@ -81,6 +84,8 @@ export class ConsoleManager {
   /** One set of listeners per webContents, not per session. */
   private readonly owners = new Map<ConsoleOwner, OwnerEntry>();
   private readonly ownerOf = new Map<string, ConsoleOwner>();
+  /** Sessions that have their own sink; the others use deps.emit. */
+  private readonly sinkOf = new Map<string, ConsoleSink>();
 
   constructor(private readonly deps: ConsoleManagerDeps) {}
 
@@ -135,8 +140,10 @@ export class ConsoleManager {
     kind: VncKind,
     vmid: number,
     owner?: ConsoleOwner,
+    sink?: ConsoleSink,
   ): Promise<VncStart> {
     const p = this.reserve(id, hostId, owner);
+    if (sink) this.sinkOf.set(id, sink);
     try {
       if (!isNodeName(node)) throw new Error("noeud invalide");
       if (kind !== "qemu" && kind !== "lxc") throw new Error("type invalide");
@@ -160,7 +167,7 @@ export class ConsoleManager {
       );
       const s: Session = { hostId, ws, kind: "vnc", ready: true, cols: 0, rows: 0 };
       this.attach(id, s, (buf) => {
-        if (buf.length) this.deps.emit(IPC.evConsoleBinary, id, new Uint8Array(buf));
+        if (buf.length) this.emitTo(id, IPC.evConsoleBinary, id, new Uint8Array(buf));
       });
       if (p.cancelled) {
         this.finish(s);
@@ -189,14 +196,16 @@ export class ConsoleManager {
     if (s.ready) this.write(s, encodeResize(cols, rows));
   }
 
-  send(id: string, data: Uint8Array): void {
+  send(id: string, data: Uint8Array, owner?: ConsoleOwner): void {
     const s = this.sessions.get(id);
-    if (!s || s.kind !== "vnc") return;
+    if (!s || s.kind !== "vnc" || !this.ownedBy(id, owner)) return;
     if (!(data instanceof Uint8Array) || data.byteLength > MAX_FRAME_BYTES) throw new Error("trame trop grande");
     this.write(s, data);
   }
 
-  stop(id: string): void {
+  /** With owner (a detached window), a stop from another webContents than the one that started the session does nothing. */
+  stop(id: string, owner?: ConsoleOwner): void {
+    if (!this.ownedBy(id, owner)) return;
     const p = this.pending.get(id);
     if (p) p.cancelled = true;
     this.drop(id);
@@ -223,6 +232,14 @@ export class ConsoleManager {
   stopAll(): void {
     for (const p of this.pending.values()) p.cancelled = true;
     for (const id of [...this.sessions.keys()]) this.drop(id);
+  }
+
+  private ownedBy(id: string, owner: ConsoleOwner | undefined): boolean {
+    return owner === undefined || this.ownerOf.get(id) === owner;
+  }
+
+  private emitTo(id: string, channel: string, ...args: unknown[]): void {
+    (this.sinkOf.get(id) ?? this.deps.emit)(channel, ...args);
   }
 
   private reserve(id: string, hostId: string, owner?: ConsoleOwner): Pending {
@@ -263,6 +280,7 @@ export class ConsoleManager {
 
   /** The id left the manager: its webContents loses its listeners once no session of it remains. */
   private unbind(id: string): void {
+    this.sinkOf.delete(id);
     const owner = this.ownerOf.get(id);
     if (!owner) return;
     this.ownerOf.delete(id);
@@ -354,11 +372,12 @@ export class ConsoleManager {
   private end(id: string, error?: string): void {
     const s = this.sessions.get(id);
     if (!s) return;
+    const sink = this.sinkOf.get(id);
     this.sessions.delete(id);
     this.unbind(id);
     this.finish(s);
     const tail = s.decoder?.end();
     if (tail) this.deps.emit(IPC.evConsoleData, id, tail);
-    this.deps.emit(IPC.evConsoleEnd, id, ...(error ? [error] : []));
+    (sink ?? this.deps.emit)(IPC.evConsoleEnd, id, ...(error ? [error] : []));
   }
 }
