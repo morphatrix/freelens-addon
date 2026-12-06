@@ -87,6 +87,23 @@ const noHostInConsole = {
 };
 
 /**
+ * Fails the preload build on any import but "electron" and relative files, so a
+ * Node builtin is never externalised into a sandboxed preload.
+ *
+ * @type {import("vite").Plugin}
+ */
+const onlyElectronInPreload = {
+  name: "only-electron-in-preload",
+  enforce: "pre",
+  resolveId(source, importer) {
+    if (importer && source !== "electron" && !source.startsWith(".") && !source.startsWith("/")) {
+      this.error(`"${source}" is imported by ${importer}, but the sandboxed preload can only require "electron"`);
+    }
+    return null;
+  },
+};
+
+/**
  * Emits src/console/console.html as dist/console.html.
  *
  * @type {import("vite").Plugin}
@@ -129,7 +146,7 @@ export default defineConfig(({ mode }) => {
     const entryPoint = entryPoints[name];
 
     return {
-      plugins: [...(name === "console" ? [noHostInConsole, emitConsoleHtml] : [])],
+      plugins: name === "console" ? [noHostInConsole, emitConsoleHtml] : [onlyElectronInPreload],
       ...(name === "preload"
         ? { resolve: { conditions: [...defaultServerConditions], mainFields: [...defaultServerMainFields] } }
         : {}),

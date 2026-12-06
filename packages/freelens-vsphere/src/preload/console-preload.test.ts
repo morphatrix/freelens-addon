@@ -58,7 +58,7 @@ describe("console preload", () => {
     handler({ sender: 1 }, "other", "x");
     expect(fn).not.toHaveBeenCalled();
     handler({ sender: 1 }, "frame", "a", "b");
-    expect(fn).toHaveBeenCalledWith({ sender: 1 }, "a", "b");
+    expect(fn).toHaveBeenCalledWith(undefined, "a", "b");
     off();
     expect(mocks.removeListener).toHaveBeenCalledWith("freelens-vsphere:detached:event", handler);
   });

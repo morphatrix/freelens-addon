@@ -21,8 +21,9 @@ const consoleBridge = {
     ipcRenderer.invoke(detachedInvokeChannel, channel, ...args),
 
   listen(channel: string, fn: (event: unknown, ...args: unknown[]) => void): () => void {
-    const handler = (event: IpcRendererEvent, name: unknown, ...args: unknown[]) => {
-      if (name === channel) fn(event, ...args);
+    const handler = (_event: IpcRendererEvent, name: unknown, ...args: unknown[]) => {
+      // The event carries ipcRenderer as its sender; the page never gets it.
+      if (name === channel) fn(undefined, ...args);
     };
     ipcRenderer.on(detachedEventChannel, handler);
     return () => {
