@@ -85,7 +85,9 @@ function faultOf(body: XmlNode | undefined): VimFault | undefined {
   if (!f) return undefined;
   const detail = child(f, "detail");
   const first = detail?.children[0];
+  // A prefixed xsi:type (vim25:NotAuthenticated) names the same fault: keep the part after the last colon.
   let type = first?.attrs.xsiType ?? "";
+  type = type.slice(type.lastIndexOf(":") + 1);
   if (!type && first) type = first.name.replace(/Fault$/, "");
   if (!FAULT_TYPE.test(type)) type = "inconnue";
   const priv = first ? (text(first, "privilegeId") ?? "").trim() : "";

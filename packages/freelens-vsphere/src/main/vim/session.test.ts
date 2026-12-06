@@ -139,16 +139,66 @@ describe("VimSession sur serveur local", () => {
     expect(logins()).toBe(2);
   });
 
-  it("deuxieme NotAuthenticated remonte", async () => {
-    const s = new VimSession(transport(), creds);
+  it("NotAuthenticated persistant juste apres un login: bloque, Logout tente, plus aucun login", async () => {
+    const blocks: unknown[] = [];
+    const s = new VimSession(transport(), creds, { onBlocked: (b) => blocks.push(b) });
     await s.login();
     callReply = ["notauth", "notauth"];
-    await expect(s.call(CT)).rejects.toMatchObject({ fault: "NotAuthenticated" });
+    await expect(s.call(CT)).rejects.toMatchObject({ fault: "LoginBlocked" });
     expect(logins()).toBe(2);
     expect(s.authRefused).toBe(false);
+    expect(s.loginBlocked).toBe(true);
+    expect(s.loginError).toBe("session refusee apres login");
+    expect(blocks).toEqual([{ refused: false, message: "session refusee apres login" }]);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(srv.bodies.filter((b) => b.includes("<Logout>"))).toHaveLength(1);
+    const before = srv.calls();
+    await expect(s.call(CT)).rejects.toMatchObject({ fault: "LoginBlocked" });
+    await expect(s.call(CT)).rejects.toMatchObject({ fault: "LoginBlocked" });
+    expect(srv.calls()).toBe(before);
+    expect(logins()).toBe(2);
   });
 
-  it("le mot de passe renvoye par le serveur dans une faute est masque", async () => {
+  it("premier appel: login puis rejeu toujours NotAuthenticated, un seul login", async () => {
+    const s = new VimSession(transport(), creds);
+    callReply = ["notauth", "notauth"];
+    await expect(s.call(CT)).rejects.toMatchObject({ fault: "LoginBlocked" });
+    expect(s.loginError).toBe("session refusee apres login");
+    await expect(s.call(CT)).rejects.toMatchObject({ fault: "LoginBlocked" });
+    expect(logins()).toBe(1);
+  });
+
+  it("onBlocked signale InvalidLogin et les autres echecs de login", async () => {
+    const blocks: unknown[] = [];
+    loginReply = "invalid";
+    await new VimSession(transport(), creds, { onBlocked: (b) => blocks.push(b) }).login().catch(() => undefined);
+    loginReply = "hang";
+    await new VimSession(transport(), creds, { loginTimeoutMs: 100, onBlocked: (b) => blocks.push(b) })
+      .login()
+      .catch(() => undefined);
+    expect(blocks).toEqual([
+      { refused: true, message: "identifiants refuses" },
+      { refused: false, message: "timeout apres 100 ms" },
+    ]);
+  });
+
+  it("session creee bloquee: aucune requete, ni login ni appel, jusqu a resetAuth", async () => {
+    const refused = new VimSession(transport(), creds, { blocked: { refused: true, message: "identifiants refuses" } });
+    expect(refused.authRefused).toBe(true);
+    expect(refused.loginBlocked).toBe(true);
+    await expect(refused.login()).rejects.toMatchObject({ fault: "InvalidLogin" });
+    await expect(refused.call(CT)).rejects.toMatchObject({ fault: "InvalidLogin" });
+    const other = new VimSession(transport(), creds, { blocked: { refused: false, message: "timeout apres 1 ms" } });
+    expect(other.authRefused).toBe(false);
+    expect(other.loginError).toBe("timeout apres 1 ms");
+    await expect(other.call(CT)).rejects.toMatchObject({ fault: "LoginBlocked" });
+    expect(srv.calls()).toBe(0);
+    refused.resetAuth();
+    expect((await refused.call(CT)).name).toBe("CurrentTimeResponse");
+    expect(logins()).toBe(1);
+  });
+
+  it("faute autre que InvalidLogin sur Login: message fixe, sans faultstring du serveur", async () => {
     loginReply = "echo";
     const s = new VimSession(transport(), creds);
     const err = await s.login().then(
@@ -157,11 +207,27 @@ describe("VimSession sur serveur local", () => {
       },
       (e: Error) => e,
     );
-    expect(err.message).not.toContain(PASSWORD);
-    expect(err.message).not.toContain("p&amp;ss&lt;");
-    expect(err.message).toContain("***");
+    expect(err).toBeInstanceOf(VimFault);
+    expect(err.message).toBe("faute vCenter SystemError");
     expect(s.authRefused).toBe(false);
-    expect(s.loginError).not.toContain(PASSWORD);
+    expect(s.loginError).toBe("faute vCenter SystemError");
+  });
+
+  it("mot de passe avec TAB renvoye dans la faultstring: rien ne fuit", async () => {
+    loginReply = "echo";
+    const tabbed = "ab\tcd-S3cretTab";
+    const s = new VimSession(transport(), async () => ({ username: "adm@corp.lan", password: tabbed }));
+    const err = await s.login().then(
+      () => {
+        throw new Error("expected rejection");
+      },
+      (e: Error) => e,
+    );
+    expect(err.message).toBe("faute vCenter SystemError");
+    for (const m of [err.message, s.loginError ?? ""]) {
+      expect(m).not.toContain("S3cretTab");
+      expect(m).not.toContain("cd-");
+    }
   });
 
   it("Login en timeout: bloque toute reconnexion jusqu a resetAuth", async () => {

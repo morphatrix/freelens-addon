@@ -85,6 +85,16 @@ describe("createSoapTransport", () => {
     expect(err.privilegeId).toBeUndefined();
   });
 
+  it("xsi:type prefixe (vim25:NotAuthenticated, vim25:InvalidLogin) reconnu", async () => {
+    for (const type of ["NotAuthenticated", "InvalidLogin"]) {
+      srv.setHandler((_req, res) =>
+        xmlReply(res, 500, faultXml(type, "x").replace(`xsi:type="${type}"`, `xsi:type="vim25:${type}"`)),
+      );
+      const err = (await rejection(createSoapTransport(base()).call("<X/>"))) as VimFault;
+      expect(err.fault).toBe(type);
+    }
+  });
+
   it("faute NoPermission avec privilegeId", async () => {
     srv.setHandler((_req, res) =>
       xmlReply(
