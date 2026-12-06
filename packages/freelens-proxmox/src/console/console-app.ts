@@ -12,7 +12,7 @@ import { applyKeyboardMode, keyboardModeKey, loadKeyboardMode, saveKeyboardMode 
 import { VncChannel } from "../renderer/vnc-channel";
 
 const MODE_TITLE =
-  "Position physique : la disposition de l’invité s’applique (invité en AZERTY : choisir ce mode). " +
+  "Position physique : la disposition du clavier invité décide (recommandé si l’invité est configuré comme le Mac). " +
   "Caractères : les caractères tapés sur le Mac sont envoyés (invité en clavier US, accents possiblement perdus).";
 
 function safeStorage(): Storage | undefined {
