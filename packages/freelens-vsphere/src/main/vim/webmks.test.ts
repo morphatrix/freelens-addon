@@ -161,6 +161,49 @@ describe("openWebmks", () => {
     }
   });
 
+  it("refuse un certificat d une CA systeme pour un autre nom, avec une mauvaise empreinte", async () => {
+    // The leaf is valid for localhost only; the connection goes to 127.0.0.1.
+    await expect(openWebmks(ticket(), { ca: [vmca.cert] })).rejects.toThrow("certificat ESXi non reconnu");
+    expect(requests).toEqual([]);
+  });
+
+  it("accepte un certificat d une CA systeme quand le nom correspond", async () => {
+    const ws = await openWebmks(ticket({ host: "localhost" }), { ca: [vmca.cert] });
+    try {
+      expect(ws.protocol).toBe("binary");
+      expect(requests).toEqual([{ url: `/ticket/${TICKET}`, protocol: "binary" }]);
+    } finally {
+      ws.close();
+    }
+  });
+
+  it("refuse une chaine de la CA du vCenter quand l extraCa est une autre autorite", async () => {
+    const other = makeCa(dir, "Other CA");
+    await expect(openWebmks(ticket(), { ca: [], extraCa: other.cert })).rejects.toThrow("certificat ESXi non reconnu");
+    expect(requests).toEqual([]);
+  });
+
+  it("accepte un certificat auto-signe dont le SHA-1 egale sslThumbprint", async () => {
+    const self = makeCa(dir, "Self ESXi");
+    const srv = https.createServer({ cert: self.cert, key: self.key });
+    const w = new WebSocketServer({ noServer: true });
+    srv.on("upgrade", (req, socket, head) => w.handleUpgrade(req, socket, head, () => {}));
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r));
+    const p = (srv.address() as AddressInfo).port;
+    try {
+      await expect(openWebmks(ticket({ port: p }), { ca: [] })).rejects.toThrow("certificat ESXi non reconnu");
+      const ws = await openWebmks(ticket({ port: p, sslThumbprint: new X509Certificate(self.cert).fingerprint }), {
+        ca: [],
+      });
+      ws.close();
+    } finally {
+      for (const c of w.clients) c.terminate();
+      w.close();
+      srv.closeAllConnections();
+      await new Promise<void>((r) => srv.close(() => r()));
+    }
+  });
+
   it("recoit un message de 5 Mo (mise a jour complete de l ecran)", async () => {
     big = true;
     const ws = await openWebmks(ticket(), { ca: [], extraCa: vmca.cert });

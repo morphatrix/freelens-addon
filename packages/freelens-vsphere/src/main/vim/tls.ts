@@ -1,3 +1,4 @@
+import { X509Certificate } from "node:crypto";
 import net from "node:net";
 import tls from "node:tls";
 
@@ -22,6 +23,41 @@ export function defaultCa(): string[] {
 
 export function caList(ca?: string[], extraCa?: string): string[] {
   return [...(ca ?? defaultCa()), ...(extraCa ? [extraCa] : [])];
+}
+
+const MAX_CHAIN = 8;
+
+/** The certificates of a PEM bundle; blocks that do not parse are skipped. */
+export function parsePemCerts(pem: string): X509Certificate[] {
+  const out: X509Certificate[] = [];
+  for (const block of pem.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) ?? []) {
+    try {
+      out.push(new X509Certificate(block));
+    } catch {
+      // Not a certificate: ignored.
+    }
+  }
+  return out;
+}
+
+/**
+ * The leaf is valid now and its chain leads, signature by signature, to one of the given CAs (or is one of them).
+ * No name check. The intermediates are the other certificates the peer sent.
+ */
+export function chainsToCa(chain: X509Certificate[], cas: X509Certificate[], now = Date.now()): boolean {
+  const valid = (c: X509Certificate) => Date.parse(c.validFrom) <= now && now <= Date.parse(c.validTo);
+  const issued = (sub: X509Certificate, iss: X509Certificate) =>
+    sub.checkIssued(iss) && sub.verify(iss.publicKey) && valid(iss);
+  let current = chain[0];
+  if (!current || cas.length === 0 || !valid(current)) return false;
+  for (let depth = 0; depth < MAX_CHAIN; depth++) {
+    const cur = current;
+    if (cas.some((ca) => issued(cur, ca) || cur.raw.equals(ca.raw))) return true;
+    const next = chain.find((c) => c !== cur && c.ca && issued(cur, c));
+    if (!next) return false;
+    current = next;
+  }
+  return false;
 }
 
 export function normalizeFingerprint(fp: string): string {

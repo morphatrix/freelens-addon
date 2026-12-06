@@ -1,10 +1,12 @@
+import { X509Certificate } from "node:crypto";
 import net from "node:net";
 import tls from "node:tls";
 import { WebSocket } from "ws";
 import { moRefType } from "../../common/inventory";
 import { isAddress, isMoRef, isPort, MAX_INCOMING_FRAME_BYTES } from "../../common/validate";
 import { child, text } from "../../common/xml";
-import { caList, normalizeFingerprint, serverName } from "./tls";
+import { chainsToCa, defaultCa, normalizeFingerprint, parsePemCerts, serverName } from "./tls";
+import type { PeerCertificate } from "node:tls";
 import type { Duplex } from "node:stream";
 
 import type { VimCaller } from "./inventory";
@@ -50,10 +52,25 @@ export async function acquireWebmksTicket(s: Pick<VimCaller, "call">, vmId: stri
   return t;
 }
 
+/** The peer chain as X509Certificate objects, leaf first (Node links each certificate to its issuer, the root to itself). */
+function peerChain(socket: tls.TLSSocket): X509Certificate[] {
+  const out: X509Certificate[] = [];
+  let c: (PeerCertificate & { issuerCertificate?: PeerCertificate }) | undefined = socket.getPeerCertificate(true);
+  while (c?.raw && out.length < 8) {
+    out.push(new X509Certificate(c.raw));
+    const next: PeerCertificate | undefined = c.issuerCertificate;
+    if (!next || next === c) break;
+    c = next;
+  }
+  return out;
+}
+
 /**
- * Opens wss://host:port/ticket/<ticket> with the subprotocol binary. The ESXi is accepted when its chain is valid for
- * the CAs of the vCenter (no name check: the vCenter designates the ESXi), or else when the SHA-1 of its leaf equals
- * sslThumbprint. The socket stays corked until then, so nothing is sent to an ESXi that is not recognized.
+ * Opens wss://host:port/ticket/<ticket> with the subprotocol binary. The ESXi is accepted when, in this order, the SHA-1
+ * of its leaf equals sslThumbprint, or its chain leads to the CA retained for this vCenter (extraCa, the VMCA, no name
+ * check: the vCenter designates the ESXi), or its chain is valid for the system CAs and carries the name connected to.
+ * A publicly trusted certificate for another name is refused. The socket stays corked until then, so nothing is sent to
+ * an ESXi that is not recognized.
  */
 export function openWebmks(t: WebmksTicket, opts: TlsOptions, timeoutMs = OPEN_TIMEOUT_MS): Promise<WebSocket> {
   try {
@@ -70,16 +87,25 @@ export function openWebmks(t: WebmksTicket, opts: TlsOptions, timeoutMs = OPEN_T
       host: t.host,
       port: t.port,
       servername: serverName(t.host),
-      ca: caList(opts.ca, opts.extraCa),
-      // No name check: the vCenter designates the ESXi, whose certificate need not carry the address it gives.
-      checkServerIdentity: () => undefined,
-      // Checked below, before the socket is uncorked: chain, or else the SHA-1 of the ticket.
+      // System CAs only: the extraCa verdict is made below, so that a public CA never passes without its name.
+      ca: opts.ca ?? defaultCa(),
+      // Everything is checked below, before the socket is uncorked.
       rejectUnauthorized: false,
     });
     socket.cork();
     socket.once("secureConnect", () => {
-      const sha1 = normalizeFingerprint(socket.getPeerCertificate().fingerprint ?? "");
-      if (socket.authorized || (SHA1_RE.test(pin) && sha1 === pin)) {
+      let ok = false;
+      try {
+        const leaf = socket.getPeerCertificate();
+        const sha1 = normalizeFingerprint(leaf.fingerprint ?? "");
+        ok =
+          (SHA1_RE.test(pin) && sha1 === pin) ||
+          (!!opts.extraCa && chainsToCa(peerChain(socket), parsePemCerts(opts.extraCa))) ||
+          (socket.authorized && tls.checkServerIdentity(t.host, leaf) === undefined);
+      } catch {
+        ok = false;
+      }
+      if (ok) {
         socket.uncork();
       } else {
         untrusted = true;
