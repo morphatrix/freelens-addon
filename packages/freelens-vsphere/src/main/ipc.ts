@@ -22,8 +22,10 @@ import type {
   VsTask,
 } from "../common/types";
 import type { XmlNode } from "../common/xml";
+import type { AuthStateStore } from "./hosts/auth-state";
 import type { HostRegistry } from "./hosts/registry";
 import type { HostSecrets } from "./hosts/secrets";
+import type { LoginBlock } from "./vim/session";
 import type { SoapTransport, SoapTransportOptions } from "./vim/soap";
 import type { TlsOptions } from "./vim/tls";
 import type { HostWatcher } from "./watcher";
@@ -36,6 +38,7 @@ type Registry = Pick<HostRegistry, "list" | "get" | "save" | "delete">;
 type Secrets = Pick<HostSecrets, "getPassword" | "setPassword" | "delete">;
 type Negotiate = (address: string, port: number, tls: TlsOptions) => Promise<string>;
 type CreateTransport = (opts: SoapTransportOptions) => SoapTransport;
+type AuthState = Pick<AuthStateStore, "get" | "set" | "clear">;
 
 export interface IpcDeps {
   registry: Registry;
@@ -158,8 +161,14 @@ export interface Sessions {
   get(hostId: string): Promise<VimSession>;
   /** The cached session, if one is built or being built; never builds one. */
   peek(hostId: string): Promise<VimSession> | undefined;
-  /** Forgets the session at once (its credentials are refused from then on), then logs it out (best effort). */
-  drop(hostId: string): Promise<void>;
+  /**
+   * Forgets the session at once (its credentials are refused from then on), then logs it out (best effort).
+   * With credentialsReplaced (new password, new target, host deleted), a login of that session still in flight
+   * that fails is not persisted as a block of the host.
+   */
+  drop(hostId: string, credentialsReplaced?: boolean): Promise<void>;
+  /** Forgets the persisted login block of the host: its next session may log in. */
+  clearAuth(hostId: string): Promise<void>;
   /**
    * Holds the host while its configuration and password are rewritten: get waits until the returned release is
    * called, and no session of the host gets its credentials meanwhile.
@@ -173,13 +182,16 @@ export interface Sessions {
 export function createSessions(
   registry: Pick<HostRegistry, "get">,
   secrets: Pick<HostSecrets, "getPassword">,
-  opts: { negotiate?: Negotiate; createTransport?: CreateTransport } = {},
+  opts: { negotiate?: Negotiate; createTransport?: CreateTransport; auth?: AuthState } = {},
 ): Sessions {
   const negotiate = opts.negotiate ?? negotiateApiVersion;
   const create = opts.createTransport ?? createSoapTransport;
+  const auth = opts.auth;
   const cache = new Map<string, Promise<VimSession>>();
   /** Sessions dropped: their credentials are refused, so a poll still holding one can never log in with it. */
   const dropped = new WeakSet<Promise<VimSession>>();
+  /** Sessions whose credentials were replaced: a block they hit no longer says anything about the host. */
+  const replaced = new WeakSet<Promise<VimSession>>();
   /** Hosts held by a save in progress, with the promise that the release resolves. */
   const gates = new Map<string, Promise<void>>();
 
@@ -203,9 +215,19 @@ export function createSessions(
       }
       return { username: host.username, password };
     };
-    built = negotiate(host.address, host.port, tls).then(
-      (apiVersion) => new VimSession(create({ address: host.address, port: host.port, apiVersion, ...tls }), creds),
-    );
+    // Anti-lockout across restarts: a host blocked before (persisted) gets a session that is blocked from the
+    // start, and every new block of this session is persisted.
+    const onBlocked = (b: LoginBlock) => {
+      if (!auth || !built || replaced.has(built)) return;
+      auth.set(hostId, b).catch(() => undefined);
+    };
+    built = negotiate(host.address, host.port, tls).then((apiVersion) => {
+      const blocked = auth?.get(hostId);
+      return new VimSession(create({ address: host.address, port: host.port, apiVersion, ...tls }), creds, {
+        onBlocked,
+        ...(blocked ? { blocked } : {}),
+      });
+    });
     // A failed build (no login involved) is not cached: the next call retries.
     const self = built;
     self.catch(() => {
@@ -215,11 +237,12 @@ export function createSessions(
     return self;
   };
 
-  const drop = async (hostId: string): Promise<void> => {
+  const drop = async (hostId: string, credentialsReplaced = false): Promise<void> => {
     const p = cache.get(hostId);
     cache.delete(hostId);
     if (!p) return;
     dropped.add(p);
+    if (credentialsReplaced) replaced.add(p);
     const s = await p.catch(() => undefined);
     await s?.logout().catch(() => undefined);
   };
@@ -241,8 +264,11 @@ export function createSessions(
     peek: (hostId) => cache.get(hostId),
     drop,
     hold,
+    clearAuth: async (hostId) => {
+      await auth?.clear(hostId);
+    },
     dropAll: async () => {
-      await Promise.all([...cache.keys()].map(drop));
+      await Promise.all([...cache.keys()].map((id) => drop(id)));
     },
   };
 }
@@ -263,10 +289,6 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
   const clearPrivileges = (hostId: string) => {
     privCache.delete(hostId);
     privGen.set(hostId, (privGen.get(hostId) ?? 0) + 1);
-  };
-  const dropSession = async (hostId: string) => {
-    clearPrivileges(hostId);
-    await sessions.drop(hostId);
   };
 
   const refresh = () => {
@@ -303,8 +325,10 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
       const host: HostConfig = { id: existing?.id ?? newId(), ...fields };
       const previous = existing ? await secrets.getPassword(host.id).catch(() => undefined) : undefined;
       const passwordChanged = password !== undefined && password !== previous;
-      const replace =
-        existing !== undefined && (passwordChanged || !sameEndpoint(existing, fields) || !sameTrust(existing, fields));
+      // Only new credentials (password, target or account) lift a login block; a new TLS trust alone rebuilds the
+      // session but keeps the block: the password already refused is not sent again.
+      const credentialsChanged = existing !== undefined && (passwordChanged || !sameEndpoint(existing, fields));
+      const replace = existing !== undefined && (credentialsChanged || !sameTrust(existing, fields));
       // Before any write: the old session is forgotten and refused its credentials, no new one is built until
       // both the password and the registry hold the new values, and a poll in flight on the old session is
       // dropped. Otherwise a Login could pair the old account or target with the new password. The Logout of the
@@ -313,7 +337,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
       try {
         if (replace) {
           clearPrivileges(host.id);
-          void sessions.drop(host.id).catch(() => undefined);
+          void sessions.drop(host.id, credentialsChanged).catch(() => undefined);
           watcher.invalidate(host.id);
         }
         if (passwordChanged) await secrets.setPassword(host.id, password);
@@ -327,11 +351,12 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
           }
           throw e;
         }
+        if (credentialsChanged) await sessions.clearAuth(host.id).catch(() => undefined);
       } finally {
         release?.();
       }
-      // Explicit save by the user: a fresh, unblocked session is built on next use.
-      if (replace) watcher.unblock(host.id);
+      // Explicit save of new credentials by the user: a fresh, unblocked session is built on next use.
+      if (credentialsChanged) watcher.unblock(host.id);
       refresh();
       return host;
     } catch (e) {
@@ -341,9 +366,13 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
 
   on(IPC.hostsDelete, async (id: string): Promise<void> => {
     knownHost(id);
+    // A poll in flight is dropped before anything is removed; the Logout is best effort and not awaited.
+    watcher.invalidate(id);
     await registry.delete(id);
+    clearPrivileges(id);
+    void sessions.drop(id, true).catch(() => undefined);
     await secrets.delete(id).catch(() => undefined);
-    await dropSession(id);
+    await sessions.clearAuth(id).catch(() => undefined);
     refresh();
   });
 
@@ -391,6 +420,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
         const { version, build, apiVersion: api } = sc.about;
         if (saved && sameEndpoint(saved, fields) && stored !== undefined && pw === stored) {
           // Explicit test that the stored credentials work: the host's own session may log in again.
+          await sessions.clearAuth(saved.id).catch(() => undefined);
           const cached = sessions.peek(saved.id);
           (await cached?.catch(() => undefined))?.resetAuth();
           clearPrivileges(saved.id);
@@ -425,6 +455,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
 
   on(IPC.hostsUnblock, async (hostId: string): Promise<void> => {
     knownHost(hostId);
+    await sessions.clearAuth(hostId);
     (await sessions.peek(hostId)?.catch(() => undefined))?.resetAuth();
     clearPrivileges(hostId);
     watcher.unblock(hostId);

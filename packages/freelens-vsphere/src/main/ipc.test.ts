@@ -1,7 +1,11 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { fixture } from "../../test/vim-server";
 import { IPC } from "../common/types";
 import { parseXml, xmlEscape } from "../common/xml";
+import { AuthStateStore } from "./hosts/auth-state";
 import { createSessions, registerHandlers } from "./ipc";
 import { VimFault } from "./vim/soap";
 import { HostWatcher } from "./watcher";
@@ -48,6 +52,8 @@ interface FakeServer {
   noPermission?: string;
   /** Logout never answers (a vCenter that hangs). */
   hangLogout?: boolean;
+  /** Login fails with this error whatever the password (timeout, network...). */
+  loginError?: Error;
   /** Unknown requests are rejected with an error that echoes the body (worst case of a leaky transport). */
 }
 
@@ -68,6 +74,7 @@ function fakeServer(password = PW): FakeServer & { create: (o: SoapTransportOpti
         const tag = /^<([A-Za-z_]+)/.exec(body)?.[1] ?? "";
         if (tag === "RetrieveServiceContent") return fixtureBody("RetrieveServiceContent.xml");
         if (tag === "Login") {
+          if (srv.loginError) throw srv.loginError;
           const pw = parseXml(body).children.find((c) => c.name === "password")?.text;
           if (pw !== srv.password) throw new VimFault("InvalidLogin");
           cookie = COOKIE;
@@ -109,12 +116,24 @@ function fakeServer(password = PW): FakeServer & { create: (o: SoapTransportOpti
   return Object.assign(srv, { create });
 }
 
-function harness(opts: { probe?: TlsProbe | Error; password?: string; realWatcher?: boolean } = {}) {
+interface HarnessOptions {
+  probe?: TlsProbe | Error;
+  password?: string;
+  realWatcher?: boolean;
+  /** Shared with an earlier harness: the same registry, secrets and auth-state file after a simulated restart. */
+  hosts?: Map<string, HostConfig>;
+  secrets?: Map<string, string>;
+  authFile?: string;
+}
+
+function harness(opts: HarnessOptions = {}) {
   const handlers = new Map<string, (e: unknown, ...a: unknown[]) => unknown>();
-  const hosts = new Map<string, HostConfig>();
+  const hosts = opts.hosts ?? new Map<string, HostConfig>();
   /** When set, registry.save waits for it (the window between the secret write and the registry write). */
   const ctl: { saveGate?: Promise<void> } = {};
-  const secrets = new Map<string, string>();
+  const secrets = opts.secrets ?? new Map<string, string>();
+  const authFile = opts.authFile ?? join(mkdtempSync(join(tmpdir(), "vs-ipc-auth-")), "auth-state.json");
+  const auth = new AuthStateStore(authFile);
   const srv = fakeServer(opts.password ?? PW);
   const negotiated: { address: string; port: number }[] = [];
   const negotiate = vi.fn(async (address: string, port: number) => {
@@ -140,7 +159,7 @@ function harness(opts: { probe?: TlsProbe | Error; password?: string; realWatche
     setPassword: async (id: string, s: string) => void secrets.set(id, s),
     delete: async (id: string) => void secrets.delete(id),
   } as unknown as IpcDeps["secrets"];
-  const sessions = createSessions(registry, secretStore, { negotiate, createTransport: srv.create });
+  const sessions = createSessions(registry, secretStore, { negotiate, createTransport: srv.create, auth });
   const emitted: unknown[][] = [];
   const emit = (ch: string, ...a: unknown[]) => void emitted.push([ch, ...a]);
   const fakeWatcher = {
@@ -176,6 +195,8 @@ function harness(opts: { probe?: TlsProbe | Error; password?: string; realWatche
   const logins = () => srv.bodies.filter((b) => b.startsWith("<Login>")).length;
   const count = (tag: string) => srv.answered.filter((b) => b.startsWith(`<${tag}>`)).length;
   return {
+    auth,
+    authFile,
     ctl,
     call,
     hosts,
@@ -700,5 +721,188 @@ describe("secrecy", () => {
     expect(h.logins()).toBeGreaterThan(1);
     expect(all).toContain("identifiants refuses");
     for (const secret of [PW, xmlEscape(PW), "S3ntinel", SESSION_KEY, COOKIE]) expect(all).not.toContain(secret);
+  });
+});
+
+const settle = () => new Promise((r) => setTimeout(r, 30));
+
+/** A host saved with PW on a vCenter that accepts only PW2: its first Login is refused and the block persisted. */
+async function refusedHost(hopts: HarnessOptions = {}) {
+  const { h } = await withHost({}, { password: PW2, ...hopts });
+  await expect((await h.sessions.get(ID1)).login()).rejects.toThrow("identifiants refuses");
+  await settle();
+  expect(h.auth.get(ID1)).toEqual({ refused: true, message: "identifiants refuses" });
+  return h;
+}
+
+/** Same registry, secrets and auth-state file, new store, new sessions, new watcher: a Freelens restart. */
+async function restart(h: ReturnType<typeof harness>, hopts: HarnessOptions = {}) {
+  const h2 = harness({ password: PW2, hosts: h.hosts, secrets: h.secrets, authFile: h.authFile, ...hopts });
+  await h2.auth.load();
+  return h2;
+}
+
+describe("auth block persisted across restarts", () => {
+  it("a host refused before a restart sends zero Login after it, and the watcher shows auth", async () => {
+    const h = await refusedHost();
+    const h2 = await restart(h, { realWatcher: true });
+    const w = h2.realWatcher as HostWatcher;
+    w.start();
+    await w.refresh();
+    w.select(ID1);
+    await w.refresh();
+    await expect(h2.call(IPC.vmAction, ID1, "vm-14", "powerOn")).rejects.toThrow("identifiants refuses");
+    await expect(h2.call(IPC.events, ID1, null)).rejects.toThrow("identifiants refuses");
+    w.stop();
+    expect(h2.logins()).toBe(0);
+    expect(w.states()).toEqual([{ hostId: ID1, status: "auth", error: "identifiants refuses" }]);
+  });
+
+  it("a login that failed for another reason is persisted too, with its message", async () => {
+    const { h } = await withHost();
+    h.srv.loginError = new Error("timeout apres 60000 ms");
+    await expect((await h.sessions.get(ID1)).login()).rejects.toThrow("timeout");
+    await settle();
+    expect(h.auth.get(ID1)).toEqual({ refused: false, message: "timeout apres 60000 ms" });
+    const h2 = await restart(h, { realWatcher: true, password: PW });
+    const w = h2.realWatcher as HostWatcher;
+    w.start();
+    await w.refresh();
+    w.stop();
+    expect(h2.logins()).toBe(0);
+    expect(w.states()[0]).toMatchObject({ status: "auth", error: expect.stringContaining("timeout apres 60000 ms") });
+  });
+
+  it("a session refused right after its login is persisted", async () => {
+    const { h } = await withHost();
+    const s = await h.sessions.get(ID1);
+    await s.login();
+    // the cookie never holds (a proxy strips it): every request but Login and Logout is NotAuthenticated
+    const t = (s as unknown as { t: SoapTransport }).t;
+    const call = t.call.bind(t);
+    t.call = async (body: string) => {
+      if (!body.startsWith("<Login>") && !body.startsWith("<Logout>")) throw new VimFault("NotAuthenticated");
+      return call(body);
+    };
+    await expect(s.call("<CurrentTime/>")).rejects.toThrow("session refusee apres login");
+    await settle();
+    expect(h.auth.get(ID1)).toEqual({ refused: false, message: "session refusee apres login" });
+  });
+
+  it("hostsUnblock clears the flag", async () => {
+    const h = await refusedHost();
+    const h2 = await restart(h);
+    await h2.call(IPC.hostsUnblock, ID1);
+    expect(h2.auth.get(ID1)).toBeUndefined();
+    const h3 = await restart(h2);
+    h3.srv.password = PW;
+    await (await h3.sessions.get(ID1)).login();
+    expect(h3.logins()).toBe(1);
+  });
+
+  it("hostsUnblock on a host whose session is not built yet lets it log in once", async () => {
+    const h = await refusedHost();
+    const h2 = await restart(h);
+    await h2.call(IPC.hostsUnblock, ID1);
+    await expect((await h2.sessions.get(ID1)).login()).rejects.toThrow("identifiants refuses");
+    expect(h2.logins()).toBe(1);
+  });
+
+  it("hostsSave with a new password clears the flag", async () => {
+    const h = await refusedHost();
+    await h.call(IPC.hostsSave, draft({ id: ID1, password: PW2 }));
+    expect(h.auth.get(ID1)).toBeUndefined();
+    expect(h.watcher.unblock).toHaveBeenCalledWith(ID1);
+    await (await h.sessions.get(ID1)).login();
+  });
+
+  it("hostsSave with a new target clears the flag", async () => {
+    const h = await refusedHost();
+    await h.call(IPC.hostsSave, draft({ id: ID1, address: "vc2.corp.lan", password: PW }));
+    expect(h.auth.get(ID1)).toBeUndefined();
+  });
+
+  it("hostsSave with the same password keeps the flag", async () => {
+    const h = await refusedHost();
+    await h.call(IPC.hostsSave, draft({ id: ID1, password: PW }));
+    expect(h.auth.get(ID1)).toBeDefined();
+  });
+
+  it("a successful hostsTest with the stored password clears the flag", async () => {
+    const h = await refusedHost();
+    h.srv.password = PW;
+    const h2 = await restart(h, { password: PW });
+    const r = (await h2.call(IPC.hostsTest, draft({ id: ID1, password: undefined }))) as ConnectionTest;
+    expect(r.ok).toBe(true);
+    expect(h2.auth.get(ID1)).toBeUndefined();
+  });
+
+  it("a failed hostsTest keeps the flag", async () => {
+    const h = await refusedHost();
+    const r = (await h.call(IPC.hostsTest, draft({ id: ID1, password: undefined }))) as ConnectionTest;
+    expect(r.ok).toBe(false);
+    expect(h.auth.get(ID1)).toBeDefined();
+  });
+
+  it("hostsDelete clears the flag", async () => {
+    const h = await refusedHost();
+    await h.call(IPC.hostsDelete, ID1);
+    expect(h.auth.get(ID1)).toBeUndefined();
+    const again = new AuthStateStore(h.authFile);
+    await again.load();
+    expect(again.get(ID1)).toBeUndefined();
+  });
+});
+
+describe("TLS trust change on a blocked host", () => {
+  it("a new fingerprint or extraCa neither unblocks the host nor sends a Login", async () => {
+    const h = await refusedHost({ realWatcher: true });
+    const w = h.realWatcher as HostWatcher;
+    w.start();
+    await w.refresh();
+    expect(w.states()[0]?.status).toBe("auth");
+    const before = h.logins();
+    await h.call(IPC.hostsSave, draft({ id: ID1, password: undefined, tlsFingerprint: FP }));
+    await w.refresh();
+    await h.call(IPC.hostsSave, draft({ id: ID1, password: undefined, tlsFingerprint: FP, extraCa: CERT }));
+    await w.refresh();
+    w.select(ID1);
+    await w.refresh();
+    w.stop();
+    expect(h.logins()).toBe(before);
+    expect(h.auth.get(ID1)).toEqual({ refused: true, message: "identifiants refuses" });
+    expect(w.states()).toEqual([{ hostId: ID1, status: "auth", error: "identifiants refuses" }]);
+    expect(h.srv.transports.at(-1)?.opts.extraCa).toBe(CERT);
+  });
+
+  it("the fake watcher is not unblocked by a trust-only change", async () => {
+    const h = await refusedHost();
+    await h.call(IPC.hostsSave, draft({ id: ID1, password: undefined, tlsFingerprint: FP }));
+    expect(h.watcher.unblock).not.toHaveBeenCalled();
+    expect(h.watcher.invalidate).toHaveBeenCalledWith(ID1);
+    await expect((await h.sessions.get(ID1)).login()).rejects.toThrow("identifiants refuses");
+    expect(h.logins()).toBe(1);
+  });
+});
+
+describe("hostsDelete without waiting", () => {
+  it("resolves while the Logout hangs, and invalidates the watcher before deleting", async () => {
+    const { h } = await withHost();
+    await (await h.sessions.get(ID1)).login();
+    h.srv.hangLogout = true;
+    let invalidatedBefore = false;
+    const del = h.hosts.delete.bind(h.hosts);
+    h.hosts.delete = (id: string) => {
+      invalidatedBefore = h.watcher.invalidate.mock.calls.some((c) => c[0] === ID1);
+      return del(id);
+    };
+    const done = await Promise.race([
+      (h.call(IPC.hostsDelete, ID1) as Promise<void>).then(() => "done"),
+      new Promise((r) => setTimeout(() => r("hang"), 500)),
+    ]);
+    expect(done).toBe("done");
+    expect(invalidatedBefore).toBe(true);
+    expect(h.srv.bodies.some((b) => b.startsWith("<Logout>"))).toBe(true);
+    expect(h.hosts.has(ID1)).toBe(false);
   });
 });

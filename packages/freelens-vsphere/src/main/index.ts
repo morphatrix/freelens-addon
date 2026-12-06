@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { Common, Main } from "@freelensapp/extensions";
 import { observable } from "mobx";
 import { VsphereCategory, vsphereEntity } from "../common/catalog";
+import { AuthStateStore } from "./hosts/auth-state";
 import { HostRegistry } from "./hosts/registry";
 import { HostSecrets } from "./hosts/secrets";
 import { createSessions, registerHandlers } from "./ipc";
@@ -51,10 +52,14 @@ export default class VsphereMain extends Main.LensExtension {
   private async start(ipc: VsphereIpcMain): Promise<void> {
     const emit = (channel: string, ...args: unknown[]) => ipc.broadcast(channel, ...args);
     const warn = (message: string) => Common.logger.warn(`[${this.name}]: ${message}`);
-    const registry = new HostRegistry(join(await this.getExtensionFileFolder(), "hosts.json"), warn);
+    const folder = await this.getExtensionFileFolder();
+    const registry = new HostRegistry(join(folder, "hosts.json"), warn);
     await registry.load();
+    // Login blocks survive a restart: a password refused before is not sent again by the next activation.
+    const auth = new AuthStateStore(join(folder, "auth-state.json"), warn);
+    await auth.load();
     const secrets = new HostSecrets(Common.Credentials.forExtension(this));
-    const sessions = createSessions(registry, secrets);
+    const sessions = createSessions(registry, secrets, { auth });
     this.sessions = sessions;
     const watcher = new HostWatcher({ hosts: () => registry.list(), session: sessions.get, emit });
     this.watcher = watcher;
