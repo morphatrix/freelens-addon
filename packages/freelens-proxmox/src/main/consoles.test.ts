@@ -209,6 +209,39 @@ describe("vnc", () => {
   });
 });
 
+describe("stopGuest", () => {
+  it("ends the panel VNC sessions of the guest with the reason, not the other guests", async () => {
+    const s = setup({ response: { port: 5901, ticket: "T", password: "P" } });
+    await s.mgr.startVnc(A, "h", "n1", "qemu", 101);
+    await s.mgr.startVnc(B, "h", "n1", "qemu", 102);
+    s.mgr.stopGuest("h", "n1", "qemu", 101, "console detachee");
+    expect(s.emit).toHaveBeenCalledWith(IPC.evConsoleEnd, A, "console detachee");
+    expect(s.emit).not.toHaveBeenCalledWith(IPC.evConsoleEnd, B, expect.anything());
+    expect(s.ws.closed).toBe(1);
+  });
+
+  it("leaves the sessions of a detached window alone", async () => {
+    const s = setup({ response: { port: 5901, ticket: "T", password: "P" } });
+    await s.mgr.startVnc(A, "h", "n1", "qemu", 101, undefined, vi.fn());
+    s.mgr.stopGuest("h", "n1", "qemu", 101, "console detachee");
+    expect(s.ws.closed).toBe(0);
+  });
+
+  it("makes a start in flight fail with the reason", async () => {
+    let open!: (w: FakeWs) => void;
+    const s = setup({
+      response: { port: 5901, ticket: "T", password: "P" },
+      open: new Promise<FakeWs>((r) => (open = r)),
+    });
+    const p = s.mgr.startVnc(A, "h", "n1", "qemu", 101);
+    await vi.waitFor(() => expect(s.opened).toHaveLength(1));
+    s.mgr.stopGuest("h", "n1", "qemu", 101, "console detachee");
+    open(s.ws);
+    await expect(p).rejects.toThrow("console detachee");
+    expect(s.ws.closed).toBe(1);
+  });
+});
+
 describe("stop and close", () => {
   it("stop closes the socket, is idempotent and silent", async () => {
     const s = setup();
@@ -424,5 +457,50 @@ describe("owner", () => {
     await o.mgr.startTerm(A, "h", "n1", 80, 24, a);
     o.ws1.emit("close", 1006);
     expect(total(a)).toBe(0);
+  });
+});
+
+describe("per-session sink", () => {
+  const vnc = { response: { port: 5901, ticket: "T", password: "P" } };
+
+  it("sends frames and the end to the sink only, not to the broadcast", async () => {
+    const s = setup(vnc);
+    const sink = vi.fn();
+    await s.mgr.startVnc(A, "h", "n1", "qemu", 101, new FakeSender(), sink);
+    s.ws.emit("message", Buffer.from("x"));
+    expect(sink).toHaveBeenCalledWith(IPC.evConsoleBinary, A, new Uint8Array([120]));
+    s.ws.emit("close", 1006);
+    expect(sink).toHaveBeenLastCalledWith(IPC.evConsoleEnd, A);
+    expect(s.emit).not.toHaveBeenCalled();
+  });
+
+  it("a session without sink keeps the broadcast", async () => {
+    const s = setup(vnc);
+    await s.mgr.startVnc(A, "h", "n1", "qemu", 101, new FakeSender());
+    s.ws.emit("message", Buffer.from("x"));
+    expect(s.emit).toHaveBeenCalledWith(IPC.evConsoleBinary, A, new Uint8Array([120]));
+  });
+
+  it("stopHost tells the sink why the session ended", async () => {
+    const s = setup(vnc);
+    const sink = vi.fn();
+    await s.mgr.startVnc(A, "h", "n1", "qemu", 101, new FakeSender(), sink);
+    s.mgr.stopHost("h");
+    expect(sink).toHaveBeenCalledWith(IPC.evConsoleEnd, A, expect.stringContaining("supprim"));
+    expect(s.emit).not.toHaveBeenCalled();
+  });
+
+  it("send and stop from another webContents than the owner are ignored", async () => {
+    const s = setup(vnc);
+    const own = new FakeSender();
+    await s.mgr.startVnc(A, "h", "n1", "qemu", 101, own, vi.fn());
+    s.mgr.send(A, new Uint8Array([1]), new FakeSender());
+    s.mgr.stop(A, new FakeSender());
+    expect(s.ws.sent).toEqual([]);
+    expect(s.ws.closed).toBe(0);
+    s.mgr.send(A, new Uint8Array([2]), own);
+    s.mgr.stop(A, own);
+    expect(s.ws.sent).toEqual([new Uint8Array([2])]);
+    expect(s.ws.closed).toBe(1);
   });
 });

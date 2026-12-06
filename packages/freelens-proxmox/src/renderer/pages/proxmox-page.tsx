@@ -112,6 +112,8 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
 
   const closeTab = (key: string) => {
     const idx = tabs.findIndex((t) => t.key === key);
+    // Already closed (main ended the console as it detached): nothing to do.
+    if (idx < 0) return;
     const rest = tabs.filter((t) => t.key !== key);
     endedRef.current.delete(key);
     setTabs(rest);
@@ -275,7 +277,9 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
           onSelect={setActiveTab}
           onClose={closeTab}
           onEnd={onTabEnd}
-          renderVnc={(t, active) => <VncView ipc={ipc} tab={t} active={active} onEnd={onTabEnd} />}
+          renderVnc={(t, active) => (
+            <VncView ipc={ipc} tab={t} active={active} onEnd={onTabEnd} onDetached={closeTab} />
+          )}
         />
       </div>
       <ResourceDetails

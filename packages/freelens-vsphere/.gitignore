@@ -1,5 +1,6 @@
 *.d.ts
 !src/renderer/novnc.d.ts
+!src/console/bridge.d.ts
 *.gz
 *.lock
 !mise.lock

@@ -1,7 +1,7 @@
 {
   "name": "freelens-vsphere",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.2.1",
   "description": "VMware vSphere for Freelens",
   "main": "dist/main.js",
   "renderer": "dist/renderer.js",
@@ -37,14 +37,16 @@
     "test:unit": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "type:check": "pnpm type:check:sources && pnpm type:check:tests && pnpm type:check:tooling && pnpm type:check:integration && pnpm type:check:environments",
-    "type:check:sources": "tsc -p src/main && tsc -p src/renderer",
+    "type:check:sources": "tsc -p src/main && tsc -p src/renderer && tsc -p src/console && tsc -p src/preload",
     "type:check:tests": "tsc -p src/tsconfig.json",
     "type:check:tooling": "tsc -p tsconfig.json",
     "type:check:integration": "tsc -p integration",
     "type:check:environments": "tsc -p environment-tests/tsconfig.main.json && tsc -p environment-tests/tsconfig.renderer.json && tsc -p environment-tests",
-    "build": "vite build && vite build --mode main",
-    "dev": "pnpm \"/^dev:(renderer|main)\\$/\"",
+    "build": "vite build && vite build --mode main && vite build --mode console && vite build --mode preload",
+    "dev": "pnpm \"/^dev:(renderer|main|console|preload)\\$/\"",
     "dev:main": "vite build --watch --mode main",
+    "dev:console": "vite build --watch --no-emptyOutDir --mode console",
+    "dev:preload": "vite build --watch --no-emptyOutDir --mode preload",
     "dev:renderer": "vite build --watch --no-emptyOutDir",
     "bump-version": "pnpm version --no-commit-hooks --no-git-checks --no-git-tag-version",
     "pack:dev": "pnpm bump-version prerelease && pnpm build && pnpm clean:tgz && pnpm pack && pnpm dlx shx@0.4.0 ls \"$PWD/*.tgz\"",
@@ -62,6 +64,7 @@
     "@types/node": "24.19.2",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
+    "@types/ws": "8.18.2",
     "@vitejs/plugin-react": "6.3.0",
     "electron": "44.11.5",
     "esbuild": "0.28.2",
@@ -83,5 +86,9 @@
     "openlens",
     "freelens"
   ],
-  "packageManager": "pnpm@12.21.0+sha512.66fd8278ee28935ce951792d34367ff3af5c432a2756445823029533835b8da529bbe0be5130afd56ed0713fb8789e47bad82d93bd5ae2fe54b15562d6276ef0"
+  "packageManager": "pnpm@12.21.0+sha512.66fd8278ee28935ce951792d34367ff3af5c432a2756445823029533835b8da529bbe0be5130afd56ed0713fb8789e47bad82d93bd5ae2fe54b15562d6276ef0",
+  "dependencies": {
+    "@novnc/novnc": "1.7.0",
+    "ws": "8.22.2"
+  }
 }

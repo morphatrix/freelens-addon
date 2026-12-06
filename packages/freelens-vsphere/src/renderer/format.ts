@@ -1,3 +1,5 @@
+import { CONSOLE_DETACHED, CONSOLE_HOST_CHANGED, CONSOLE_REFUSED_PREFIX } from "../common/types";
+
 import type { HostAction, HostState, VmAction, VsKind, VsObject, VsTask } from "../common/types";
 
 const fr = (n: number) => n.toFixed(1).replace(".", ",");
@@ -190,6 +192,14 @@ const UI_ERRORS: Record<string, string> = {
   "port invalide": "Port invalide.",
   "nom requis": "Nom requis.",
   "action invalide": "Action invalide.",
+  "connexion bloquee": "Connexion bloquée.",
+  "session arretee": "Session arrêtée.",
+  "extension desactivee": "Extension désactivée.",
+  "fenetre console indisponible": "Fenêtre console indisponible.",
+  "nom de VM invalide": "Nom de VM invalide.",
+  [CONSOLE_HOST_CHANGED]: "Hôte supprimé ou modifié.",
+  [CONSOLE_DETACHED]: "Console détachée dans une fenêtre",
+  "fenetre inconnue": "Fenêtre inconnue.",
 };
 
 const UI_PATTERNS: [RegExp, (m: RegExpMatchArray) => string][] = [
@@ -198,7 +208,9 @@ const UI_PATTERNS: [RegExp, (m: RegExpMatchArray) => string][] = [
     /^connexion bloquee apres un echec d[eu] login ?: (.*)$/,
     (m) => `Connexion bloquée après un échec du login : ${m[1]}`,
   ],
+  [new RegExp(`^${CONSOLE_REFUSED_PREFIX} \\(HTTP (\\d+)\\)$`), (m) => `Console refusée par l’ESXi (HTTP ${m[1]})`],
   [/^connexion impossible: (.+)$/, (m) => `Connexion impossible : ${m[1]}`],
+  [/^ESXi muet \((.+)\)$/, () => "L’ESXi ne répond pas sur la console"],
   [/^timeout apres (\d+) ms$/, (m) => `Délai dépassé (${m[1]} ms)`],
 ];
 

@@ -15,6 +15,9 @@ export interface ConsoleManagerDeps {
   pingMs?: number;
 }
 
+/** Where the frames and the end of one session go; deps.emit (broadcast) by default. */
+export type ConsoleSink = (channel: string, ...args: unknown[]) => void;
+
 /** The part of an Electron webContents the manager listens to; anything with on and removeListener fits. */
 export interface ConsoleOwner {
   on(event: string, listener: (...args: any[]) => void): unknown;
@@ -31,6 +34,8 @@ const WS_OPEN = 1;
 
 interface Session {
   hostId: string;
+  /** The guest of a VNC session, for stopGuest. */
+  guest?: string;
   ws: WebSocket;
   kind: "term" | "vnc";
   handshake?: TermproxyHandshake;
@@ -43,6 +48,9 @@ interface Session {
 
 interface Pending {
   hostId: string;
+  guest?: string;
+  /** Set when main cancelled the start with its own reason. */
+  reason?: string;
   cancelled: boolean;
   /** Set when main, not the renderer, cancelled the start: the view is still there and must be told. */
   notify: boolean;
@@ -53,6 +61,8 @@ interface OwnerEntry {
   listeners: [string, (...args: any[]) => void][];
 }
 
+const guestKey = (hostId: string, node: string, kind: VncKind, vmid: number): string =>
+  `${hostId}\n${node}\n${kind}\n${vmid}`;
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 function toBuffer(data: unknown): Buffer {
@@ -81,6 +91,8 @@ export class ConsoleManager {
   /** One set of listeners per webContents, not per session. */
   private readonly owners = new Map<ConsoleOwner, OwnerEntry>();
   private readonly ownerOf = new Map<string, ConsoleOwner>();
+  /** Sessions that have their own sink; the others use deps.emit. */
+  private readonly sinkOf = new Map<string, ConsoleSink>();
 
   constructor(private readonly deps: ConsoleManagerDeps) {}
 
@@ -135,8 +147,12 @@ export class ConsoleManager {
     kind: VncKind,
     vmid: number,
     owner?: ConsoleOwner,
+    sink?: ConsoleSink,
   ): Promise<VncStart> {
+    const guest = guestKey(hostId, node, kind, vmid);
     const p = this.reserve(id, hostId, owner);
+    p.guest = guest;
+    if (sink) this.sinkOf.set(id, sink);
     try {
       if (!isNodeName(node)) throw new Error("noeud invalide");
       if (kind !== "qemu" && kind !== "lxc") throw new Error("type invalide");
@@ -158,9 +174,9 @@ export class ConsoleManager {
         `/nodes/${node}/${kind}/${vmid}/vncwebsocket?port=${port}&vncticket=${encodeURIComponent(ticket)}`,
         ["binary"],
       );
-      const s: Session = { hostId, ws, kind: "vnc", ready: true, cols: 0, rows: 0 };
+      const s: Session = { hostId, guest, ws, kind: "vnc", ready: true, cols: 0, rows: 0 };
       this.attach(id, s, (buf) => {
-        if (buf.length) this.deps.emit(IPC.evConsoleBinary, id, new Uint8Array(buf));
+        if (buf.length) this.emitTo(id, IPC.evConsoleBinary, id, new Uint8Array(buf));
       });
       if (p.cancelled) {
         this.finish(s);
@@ -189,14 +205,16 @@ export class ConsoleManager {
     if (s.ready) this.write(s, encodeResize(cols, rows));
   }
 
-  send(id: string, data: Uint8Array): void {
+  send(id: string, data: Uint8Array, owner?: ConsoleOwner): void {
     const s = this.sessions.get(id);
-    if (!s || s.kind !== "vnc") return;
+    if (!s || s.kind !== "vnc" || !this.ownedBy(id, owner)) return;
     if (!(data instanceof Uint8Array) || data.byteLength > MAX_FRAME_BYTES) throw new Error("trame trop grande");
     this.write(s, data);
   }
 
-  stop(id: string): void {
+  /** With owner (a detached window), a stop from another webContents than the one that started the session does nothing. */
+  stop(id: string, owner?: ConsoleOwner): void {
+    if (!this.ownedBy(id, owner)) return;
     const p = this.pending.get(id);
     if (p) p.cancelled = true;
     this.drop(id);
@@ -213,6 +231,21 @@ export class ConsoleManager {
     for (const [id, s] of [...this.sessions]) if (s.hostId === hostId) this.end(id, HOST_GONE);
   }
 
+  /**
+   * The guest is being detached into its own window: its VNC sessions of the panel (no sink of their own, not the
+   * ones of a detached window) end with the reason, so that two connections never overlap.
+   */
+  stopGuest(hostId: string, node: string, kind: VncKind, vmid: number, reason: string): void {
+    const guest = guestKey(hostId, node, kind, vmid);
+    for (const [id, p] of this.pending) {
+      if (p.guest === guest && !this.sinkOf.has(id)) {
+        p.cancelled = true;
+        p.reason = reason;
+      }
+    }
+    for (const [id, s] of [...this.sessions]) if (s.guest === guest && !this.sinkOf.has(id)) this.end(id, reason);
+  }
+
   /** The renderer behind these sessions is gone or reloaded: nobody is left to tell. */
   stopOwner(owner: ConsoleOwner): void {
     const entry = this.owners.get(owner);
@@ -223,6 +256,14 @@ export class ConsoleManager {
   stopAll(): void {
     for (const p of this.pending.values()) p.cancelled = true;
     for (const id of [...this.sessions.keys()]) this.drop(id);
+  }
+
+  private ownedBy(id: string, owner: ConsoleOwner | undefined): boolean {
+    return owner === undefined || this.ownerOf.get(id) === owner;
+  }
+
+  private emitTo(id: string, channel: string, ...args: unknown[]): void {
+    (this.sinkOf.get(id) ?? this.deps.emit)(channel, ...args);
   }
 
   private reserve(id: string, hostId: string, owner?: ConsoleOwner): Pending {
@@ -263,6 +304,7 @@ export class ConsoleManager {
 
   /** The id left the manager: its webContents loses its listeners once no session of it remains. */
   private unbind(id: string): void {
+    this.sinkOf.delete(id);
     const owner = this.ownerOf.get(id);
     if (!owner) return;
     this.ownerOf.delete(id);
@@ -284,7 +326,7 @@ export class ConsoleManager {
   }
 
   private cancelledVnc(p: Pending): Error {
-    return new Error(p.notify ? HOST_GONE : "session arretee");
+    return new Error(p.reason ?? (p.notify ? HOST_GONE : "session arretee"));
   }
 
   private write(s: Session, data: string | Uint8Array): void {
@@ -354,11 +396,12 @@ export class ConsoleManager {
   private end(id: string, error?: string): void {
     const s = this.sessions.get(id);
     if (!s) return;
+    const sink = this.sinkOf.get(id);
     this.sessions.delete(id);
     this.unbind(id);
     this.finish(s);
     const tail = s.decoder?.end();
     if (tail) this.deps.emit(IPC.evConsoleData, id, tail);
-    this.deps.emit(IPC.evConsoleEnd, id, ...(error ? [error] : []));
+    (sink ?? this.deps.emit)(IPC.evConsoleEnd, id, ...(error ? [error] : []));
   }
 }

@@ -122,6 +122,18 @@ export const ACTION_PRIVILEGE: Record<VmAction | HostAction, string> = {
   exitMaintenance: "Host.Config.Maintenance",
 };
 
+/** vCenter privilege checked before offering the console of a VM. */
+export const CONSOLE_PRIVILEGE = "VirtualMachine.Interact.ConsoleInteract";
+
+/** Why main ends the consoles of a host when it is deleted or its session replaced; the renderer closes their tabs. */
+export const CONSOLE_HOST_CHANGED = "hote supprime ou modifie";
+
+/** Why main ends the panel consoles of a VM that is detached into its own window; the renderer closes their tabs. */
+export const CONSOLE_DETACHED = "console detachee";
+
+/** Start of main's error when the ESXi answers the WebSocket upgrade with an HTTP status; the status follows. */
+export const CONSOLE_REFUSED_PREFIX = "console refusee par l ESXi";
+
 /** MoRef to privilege id to granted. */
 export type Privileges = Record<string, Record<string, boolean>>;
 
@@ -159,7 +171,14 @@ export const IPC = {
   privileges: "privileges:get",
   taskInfo: "task:info",
   events: "events:list",
+  consoleStart: "console:start",
+  consoleSend: "console:send",
+  consoleStop: "console:stop",
+  consoleWindow: "console:window",
+  consoleDetach: "console:detach",
   evHostsState: "ev:hosts-state",
   evInventory: "ev:inventory",
   evTasks: "ev:tasks",
+  evConsoleBinary: "ev:console-binary",
+  evConsoleEnd: "ev:console-end",
 } as const;

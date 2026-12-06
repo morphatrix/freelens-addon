@@ -1,7 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
 import { useState } from "react";
-import { CONFIRM_ACTIONS } from "../../common/types";
+import { CONFIRM_ACTIONS, IPC } from "../../common/types";
 import { hostActionsFor, vmActionsFor } from "../../common/validate";
 import { actionLabel, formatMhz, KIND_LABEL, objectState, uiError } from "../format";
 import { confirmAction, maintenanceWarning } from "./confirm";
@@ -81,6 +81,15 @@ export const ResourceDetails = observer(({ store, ipc, onTask, onClose }: Resour
     confirmAction(target, act, warning, () => run(host, target, act));
   };
 
+  /** The vCenter's own console, in a window of main; the fallback when the ESXi cannot be reached from here. */
+  const openVcenterConsole = (host: string, vm: VsObject) => {
+    ipc
+      .invoke(IPC.consoleWindow, host, vm.id, vm.name)
+      .catch((e: unknown) => Notifications.error(`${vm.name} : ${uiError(e)}`));
+  };
+
+  const consoleOff = o?.kind === "vm" ? store.consoleUnavailable(o) : undefined;
+
   const actions: Act[] = o ? (o.kind === "vm" ? vmActionsFor(o) : hostActionsFor(o)) : [];
   const state = o ? objectState(o) : undefined;
   const hostOf = o?.kind === "vm" && o.host !== undefined ? store.byId.get(o.host) : undefined;
@@ -105,6 +114,22 @@ export const ResourceDetails = observer(({ store, ipc, onTask, onClose }: Resour
                   />
                 );
               })}
+            </div>
+          )}
+          {o.kind === "vm" && hostId !== null && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
+              <Button
+                label="Console"
+                disabled={consoleOff !== undefined}
+                title={consoleOff}
+                onClick={() => store.openConsole(hostId, o)}
+              />
+              <Button
+                label="Console vCenter"
+                disabled={consoleOff !== undefined}
+                title={consoleOff}
+                onClick={() => openVcenterConsole(hostId, o)}
+              />
             </div>
           )}
           <DrawerItem name="Type">{KIND_LABEL[o.kind]}</DrawerItem>

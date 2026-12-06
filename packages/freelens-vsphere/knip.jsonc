@@ -10,6 +10,8 @@
     "vite.config.mjs",
     "src/main/index.ts!",
     "src/renderer/index.tsx!",
+    "src/console/console-app.ts!",
+    "src/preload/console-preload.ts!",
     // the Vitest alias for @freelensapp/extensions, which knip does not follow
     "test/freelens-extensions.ts",
     // compiled by `type:check:environments` only, with no importer
@@ -68,6 +70,8 @@
     "config": [
       "src/main/tsconfig.json",
       "src/renderer/tsconfig.json",
+      "src/console/tsconfig.json",
+      "src/preload/tsconfig.json",
       "src/common/tsconfig.json",
       "src/tsconfig.json",
       "integration/tsconfig.json",

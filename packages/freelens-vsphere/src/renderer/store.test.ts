@@ -1,3 +1,4 @@
+import { runInAction } from "mobx";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IPC } from "../common/types";
 import { VsphereStore } from "./store";
@@ -304,5 +305,63 @@ describe("VsphereStore", () => {
     expect(store.poweredOnVmsOf("host-1")).toBe(1);
     expect(store.inCluster("host-1")).toBe(true);
     expect(store.inCluster("host-2")).toBe(false);
+  });
+
+  it("opens one console tab per VM, activates it, and restarts it only once its session ended", async () => {
+    const { store } = await setup();
+    store.openConsole("a", { id: "vm-1", name: "web" });
+    store.setPanelTab("events");
+    store.openConsole("a", { id: "vm-1", name: "web" });
+    expect(store.consoleTabs).toEqual([
+      { key: "a/vm-1", hostId: "a", vmId: "vm-1", vmName: "web", title: "Console : web", gen: 0 },
+    ]);
+    expect(store.panelTab).toBe("a/vm-1");
+    store.consoleEnded("a/vm-1", null);
+    store.openConsole("a", { id: "vm-1", name: "web" });
+    expect(store.consoleTabs[0]?.gen).toBe(1);
+    store.openConsole("a", { id: "vm-1", name: "web" });
+    expect(store.consoleTabs[0]?.gen).toBe(1);
+  });
+
+  it("closing the active console tab activates its neighbour, then the tasks", async () => {
+    const { store } = await setup();
+    store.openConsole("a", { id: "vm-1", name: "web" });
+    store.openConsole("a", { id: "vm-3", name: "app" });
+    store.setPanelTab("a/vm-1");
+    store.closeConsole("a/vm-1");
+    expect(store.panelTab).toBe("a/vm-3");
+    store.setPanelTab("events");
+    store.closeConsole("a/vm-3");
+    expect(store.panelTab).toBe("events");
+    store.openConsole("a", { id: "vm-1", name: "web" });
+    store.closeConsole("a/vm-1");
+    expect(store.panelTab).toBe("tasks");
+    expect(store.consoleTabs).toEqual([]);
+  });
+
+  it("keeps the console tabs of the previous vCenter, closes those of a deleted or modified one", async () => {
+    const { ipc, store } = await setup();
+    store.openConsole("a", { id: "vm-1", name: "web" });
+    store.openConsole("b", { id: "vm-7", name: "mail" });
+    store.select("b");
+    expect(store.consoleTabs.map((t) => t.key)).toEqual(["a/vm-1", "b/vm-7"]);
+    store.consoleEnded("b/vm-7", "hote supprime ou modifie");
+    expect(store.consoleTabs.map((t) => t.key)).toEqual(["a/vm-1"]);
+    store.consoleEnded("a/vm-1", "connexion perdue");
+    expect(store.consoleTabs.map((t) => t.key)).toEqual(["a/vm-1"]);
+    ipc.replies[IPC.hostsList] = [host("b")];
+    await store.reloadHosts();
+    expect(store.consoleTabs).toEqual([]);
+  });
+
+  it("offers the console only for a powered-on VM whose privilege is not refused", async () => {
+    const { ipc, store } = await setup();
+    ipc.emit(IPC.evInventory, "a", objects, tree);
+    const vm1 = store.byId.get("vm-1")!;
+    const vm2 = store.byId.get("vm-2")!;
+    expect(store.consoleUnavailable(vm1)).toBeUndefined();
+    expect(store.consoleUnavailable(vm2)).toBe("VM éteinte");
+    runInAction(() => (store.privileges = { "vm-1": { "VirtualMachine.Interact.ConsoleInteract": false } }));
+    expect(store.consoleUnavailable(vm1)).toBe("droit manquant : VirtualMachine.Interact.ConsoleInteract");
   });
 });
