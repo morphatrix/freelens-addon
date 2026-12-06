@@ -1,5 +1,5 @@
 import { moRefType } from "../../common/inventory";
-import { isMoRef } from "../../common/validate";
+import { isIsoPath, isMoRef } from "../../common/validate";
 import { child, children, text, xmlEscape } from "../../common/xml";
 import { fetchPropNodes, fetchProps } from "./props";
 
@@ -49,9 +49,6 @@ const MIN_MEMORY_MB = 128;
 const MAX_MEMORY_MB = 1048576;
 const SCSI_RESERVED_UNIT = 7;
 const SCSI_MAX_UNIT = 15;
-const MAX_ISO_LENGTH = 1024;
-const ISO_PATH = /^\[[^\]]+\] .+\.iso$/;
-const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 const MAX_KEY = 2147483647;
 
 const STATE_PROPS = [
@@ -236,7 +233,7 @@ export function parseVmChange(raw: unknown): VmChange {
     case "cdIso": {
       shape({ key: "int", iso: "string" });
       const iso = o.iso as string;
-      if (iso.length > MAX_ISO_LENGTH || !ISO_PATH.test(iso) || iso.includes("..") || CONTROL_CHARS.test(iso)) {
+      if (!isIsoPath(iso)) {
         throw new Error("chemin ISO invalide, attendu [datastore] chemin.iso");
       }
       return { kind: "cdIso", key: key(), iso };
@@ -269,16 +266,20 @@ export async function resolveNetwork(s: VimCaller, vmId: string, ref: string): P
     if (!name) throw new Error("reseau introuvable");
     return { kind: "standard", ref, name };
   }
-  const pg = await fetchProps(s, "DistributedVirtualPortgroup", ref, [
+  const pg = await fetchPropNodes(s, "DistributedVirtualPortgroup", ref, [
     "name",
     "key",
     "config.distributedVirtualSwitch",
   ]);
-  const name = pg.get("name");
-  const portgroupKey = pg.get("key");
-  const sw = pg.get("config.distributedVirtualSwitch");
+  const name = pg.get("name")?.text.trim();
+  const portgroupKey = pg.get("key")?.text.trim();
+  const swNode = pg.get("config.distributedVirtualSwitch");
+  const sw = swNode?.text.trim();
   if (!name || !portgroupKey || !sw || !isMoRef(sw)) throw new Error("portgroup distribue introuvable");
-  const switchUuid = (await fetchProps(s, "DistributedVirtualSwitch", sw, ["uuid"])).get("uuid");
+  // The switch class (DistributedVirtualSwitch or VmwareDistributedVirtualSwitch) comes from the MoRef itself.
+  const swType = swNode?.attrs.type;
+  if (!swType || !/^[A-Za-z]+$/.test(swType)) throw new Error("switch distribue introuvable");
+  const switchUuid = (await fetchProps(s, swType, sw, ["uuid"])).get("uuid");
   if (!switchUuid) throw new Error("switch distribue introuvable");
   return { kind: "dvs", ref, name, switchUuid, portgroupKey };
 }

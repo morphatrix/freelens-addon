@@ -72,6 +72,7 @@ describe("parseVmChange", () => {
       kind: "nicAdd",
       network: "dvportgroup-3",
     });
+    expect(parseVmChange({ kind: "cdIso", key: 1, iso: "[ds] DISK.ISO" })).toMatchObject({ iso: "[ds] DISK.ISO" });
     expect(parseVmChange({ kind: "cdIso", key: 1, iso: "[ds] iso/a b.iso" })).toEqual({
       kind: "cdIso",
       key: 1,
@@ -355,17 +356,36 @@ describe("resolveNetwork", () => {
     });
     await expect(resolveNetwork(mk({}, list("network-13")), "vm-14", "network-12")).rejects.toThrow(/non visible/);
   });
-  it("resolves a distributed portgroup with its switch uuid and key", async () => {
-    const s = mk(
-      { key: "dvportgroup-5", "config.distributedVirtualSwitch": "dvs-1", uuid: "50 1a" },
-      list("dvportgroup-5"),
-    );
-    expect(await resolveNetwork(s, "vm-14", "dvportgroup-5")).toEqual({
+  it("queries the switch with the class given by its MoRef", async () => {
+    const asked: string[] = [];
+    const s: VimCaller = {
+      serviceContent: async () => ({ propertyCollector: "pc" }) as never,
+      sessionKey: () => "k",
+      call: async (b: string) => {
+        asked.push(b);
+        const val = (p: string, v: string, attrs = "") =>
+          `<propSet><name>${p}</name><val ${NS}${attrs}>${v}</val></propSet>`;
+        let out = "";
+        if (b.includes("<pathSet>runtime.host</pathSet>")) out = val("runtime.host", "host-9");
+        else if (b.includes("<pathSet>network</pathSet>")) out = val("network", list("dvportgroup-5"));
+        else if (b.includes("<pathSet>uuid</pathSet>")) out = val("uuid", "50 1a");
+        else
+          out =
+            val("name", "pg") +
+            val("key", "dvportgroup-5") +
+            val("config.distributedVirtualSwitch", "dvs-1", ' type="VmwareDistributedVirtualSwitch"');
+        return parseXml(`<R><returnval><objects><obj type="X">x</obj>${out}</objects></returnval></R>`);
+      },
+    };
+    const r = await resolveNetwork(s, "vm-14", "dvportgroup-5");
+    expect(r).toEqual({
       kind: "dvs",
       ref: "dvportgroup-5",
-      name: "VM Network",
+      name: "pg",
       switchUuid: "50 1a",
       portgroupKey: "dvportgroup-5",
     });
+    expect(asked.some((b) => b.includes("<type>VmwareDistributedVirtualSwitch</type>"))).toBe(true);
+    expect(asked.some((b) => b.includes("<type>DistributedVirtualSwitch</type>"))).toBe(false);
   });
 });

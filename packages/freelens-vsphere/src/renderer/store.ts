@@ -97,6 +97,20 @@ export class VsphereStore {
     return p?.name ?? "";
   }
 
+  /** Networks and distributed portgroups of the datacenter holding the object, by name; empty when it is not in the tree. */
+  networksOf(id: string): VsObject[] {
+    const { parent, nodes } = this.treeIndex;
+    let n = nodes.get(id);
+    while (n && parent.has(n.id)) n = parent.get(n.id);
+    const group = n?.children.find((c) => c.kind === "networkGroup");
+    const out: VsObject[] = [];
+    for (const c of group?.children ?? []) {
+      const o = this.byId.get(c.id);
+      if (o?.kind === "network") out.push(o);
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  }
+
   /** Ids under the selected tree node, itself included, plus the VMs its hosts run; null without a selection. */
   @computed get subtreeIds(): Set<string> | null {
     if (this.selectedTreeId === null) return null;

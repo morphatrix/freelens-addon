@@ -8,6 +8,7 @@ import { confirmAction, maintenanceWarning } from "./confirm";
 import { memText, storageText } from "./resource-table";
 import { SnapshotsSection } from "./snapshots-section";
 import { EventList } from "./tasks-panel";
+import { VmHardwareSection } from "./vm-hardware";
 import { VmLifecycleSection } from "./vm-lifecycle-section";
 
 import type { HostAction, VmAction, VsObject } from "../../common/types";
@@ -165,6 +166,19 @@ export const ResourceDetails = observer(({ store, ipc, onTask, onClose }: Resour
             <>
               <DrawerTitle>Cycle de vie</DrawerTitle>
               <VmLifecycleSection
+                key={`${hostId}/${o.id}`}
+                store={store}
+                ipc={ipc}
+                hostId={hostId}
+                vm={o}
+                onTask={onTask}
+              />
+            </>
+          )}
+          {o.kind === "vm" && hostId !== null && (
+            <>
+              <DrawerTitle>Matériel</DrawerTitle>
+              <VmHardwareSection
                 key={`${hostId}/${o.id}`}
                 store={store}
                 ipc={ipc}

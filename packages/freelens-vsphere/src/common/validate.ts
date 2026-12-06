@@ -62,3 +62,11 @@ export function hostActionsFor(o: VsObject): HostAction[] {
   if (o.kind !== "host") return [];
   return o.maintenance ? ["exitMaintenance"] : ["enterMaintenance"];
 }
+
+const ISO_PATH = /^\[[^\]]+\] .+\.iso$/i;
+const ISO_CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+const MAX_ISO_LENGTH = 1024;
+
+/** Datastore path of an ISO, `[datastore] dir/file.iso` (extension in any case): no `..`, no control character. */
+export const isIsoPath = (s: unknown): s is string =>
+  typeof s === "string" && s.length <= MAX_ISO_LENGTH && ISO_PATH.test(s) && !s.includes("..") && !ISO_CONTROL.test(s);
