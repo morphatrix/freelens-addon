@@ -61,13 +61,13 @@ const HOST_PROPS = [
 const DS_PROPS = ["name", "parent", "summary.capacity", "summary.freeSpace", "summary.type", "summary.accessible"];
 const BASE_PROPS = ["name", "parent"];
 
-const propSet = (type: string, paths: string[]): string =>
+export const propSet = (type: string, paths: string[]): string =>
   `<propSet><type>${xmlEscape(type)}</type><all>false</all>${paths.map((p) => `<pathSet>${xmlEscape(p)}</pathSet>`).join("")}</propSet>`;
 
 const returnvalOf = (resp: XmlNode): XmlNode | undefined => child(resp, "returnval");
 
 /** Runs RetrievePropertiesEx then ContinueRetrievePropertiesEx while a token comes back; returns every `objects`. */
-async function retrieveAll(s: VimCaller, specSet: string, maxObjects?: number): Promise<XmlNode[]> {
+export async function retrieveAll(s: VimCaller, specSet: string, maxObjects?: number): Promise<XmlNode[]> {
   const sc = await s.serviceContent();
   const pc = `<_this type="PropertyCollector">${xmlEscape(sc.propertyCollector)}</_this>`;
   const options = maxObjects ? `<options><maxObjects>${maxObjects}</maxObjects></options>` : "<options/>";

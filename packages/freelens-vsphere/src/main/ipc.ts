@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { moRefType } from "../common/inventory";
-import { ACTION_PRIVILEGE, CONSOLE_DETACHED, CONSOLE_HOST_CHANGED, CONSOLE_PRIVILEGE, IPC } from "../common/types";
+import {
+  ACTION_PRIVILEGE,
+  CONSOLE_DETACHED,
+  CONSOLE_HOST_CHANGED,
+  CONSOLE_PRIVILEGE,
+  IPC,
+  SNAPSHOT_PRIVILEGE,
+} from "../common/types";
 import {
   isAddress,
   isHostAction,
@@ -12,6 +19,7 @@ import {
   isVmAction,
 } from "../common/validate";
 import { child, xmlEscape } from "../common/xml";
+import { registerSnapshotHandlers } from "./ipc-snapshots";
 import { fetchEvents, fetchPrivileges, fetchTask } from "./vim/inventory";
 import { VimSession } from "./vim/session";
 import { createSoapTransport, negotiateApiVersion, VimFault } from "./vim/soap";
@@ -88,7 +96,9 @@ const MAX_EXTRA_CA = 64 * 1024;
 const MAX_PASSWORD = 1024;
 const MAX_PRIVILEGE_IDS = 1000;
 const PRIVILEGE_TTL_MS = 5 * 60_000;
-const PRIV_IDS = [...new Set([...Object.values(ACTION_PRIVILEGE), CONSOLE_PRIVILEGE])];
+const PRIV_IDS = [
+  ...new Set([...Object.values(ACTION_PRIVILEGE), CONSOLE_PRIVILEGE, ...Object.values(SNAPSHOT_PRIVILEGE)]),
+];
 const MAX_VM_NAME = 255;
 
 const VM_METHODS: Record<VmAction, { method: string; task: boolean }> = {
@@ -559,6 +569,8 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     refresh();
     return task ? taskRefOf(resp) : null;
   });
+
+  registerSnapshotHandlers({ on, knownHost, sessions, refresh, taskRefOf });
 
   on(IPC.hostAction, async (hostId: string, hostRef: string, action: string): Promise<string> => {
     knownHost(hostId);

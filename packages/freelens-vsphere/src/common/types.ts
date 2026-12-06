@@ -125,6 +125,34 @@ export const ACTION_PRIVILEGE: Record<VmAction | HostAction, string> = {
 /** vCenter privilege checked before offering the console of a VM. */
 export const CONSOLE_PRIVILEGE = "VirtualMachine.Interact.ConsoleInteract";
 
+/** vCenter privileges checked on the VM before offering the snapshot actions. */
+export const SNAPSHOT_PRIVILEGE = {
+  create: "VirtualMachine.State.CreateSnapshot",
+  revert: "VirtualMachine.State.RevertToSnapshot",
+  rename: "VirtualMachine.State.RenameSnapshot",
+  remove: "VirtualMachine.State.RemoveSnapshot",
+} as const;
+
+/** A snapshot of a VM; id is the snapshot MoRef (snapshot-N). */
+export interface VsSnapshot {
+  id: string;
+  name: string;
+  description: string;
+  createTime: string;
+  state: string;
+  quiesced: boolean;
+  /** The memory was captured: the VM was powered on and the snapshot has state poweredOn. */
+  memory: boolean;
+  children: VsSnapshot[];
+}
+
+export interface SnapshotInfo {
+  /** MoRef of the current snapshot, if any. */
+  current?: string;
+  roots: VsSnapshot[];
+  consolidationNeeded: boolean;
+}
+
 /** Why main ends the consoles of a host when it is deleted or its session replaced; the renderer closes their tabs. */
 export const CONSOLE_HOST_CHANGED = "hote supprime ou modifie";
 
@@ -168,6 +196,13 @@ export const IPC = {
   hostsTrustVmca: "hosts:trust-vmca",
   vmAction: "vm:action",
   hostAction: "host:action",
+  snapshotList: "snapshot:list",
+  snapshotCreate: "snapshot:create",
+  snapshotRevert: "snapshot:revert",
+  snapshotRename: "snapshot:rename",
+  snapshotRemove: "snapshot:remove",
+  snapshotRemoveAll: "snapshot:remove-all",
+  snapshotConsolidate: "vm:consolidate",
   privileges: "privileges:get",
   taskInfo: "task:info",
   events: "events:list",
