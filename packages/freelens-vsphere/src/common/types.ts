@@ -122,6 +122,9 @@ export const ACTION_PRIVILEGE: Record<VmAction | HostAction, string> = {
   exitMaintenance: "Host.Config.Maintenance",
 };
 
+/** vCenter privilege checked before offering the console of a VM. */
+export const CONSOLE_PRIVILEGE = "VirtualMachine.Interact.ConsoleInteract";
+
 /** MoRef to privilege id to granted. */
 export type Privileges = Record<string, Record<string, boolean>>;
 

@@ -2,13 +2,15 @@ import { join } from "node:path";
 import { Common, Main } from "@freelensapp/extensions";
 import { observable } from "mobx";
 import { VsphereCategory, vsphereEntity } from "../common/catalog";
+import { openConsoleWindow } from "./console-window";
 import { ConsoleManager } from "./consoles";
 import { AuthStateStore } from "./hosts/auth-state";
 import { HostRegistry } from "./hosts/registry";
 import { HostSecrets } from "./hosts/secrets";
-import { createSessions, registerHandlers, tlsOf } from "./ipc";
+import { CONSOLE_BLOCKED, createSessions, registerHandlers, tlsOf } from "./ipc";
 import { HostWatcher } from "./watcher";
 
+import type { ConsoleWindowDeps } from "./console-window";
 import type { Sessions } from "./ipc";
 
 export class VsphereIpcMain extends Main.Ipc {}
@@ -16,6 +18,15 @@ export class VsphereIpcMain extends Main.Ipc {}
 const CATALOG_SOURCE = "freelens-vsphere";
 /** Deactivation never waits longer than this for the Logout requests. */
 const LOGOUT_TIMEOUT_MS = 3000;
+
+/** Electron, loaded only when a console window is opened, as the window classes the window code needs. */
+async function electronWindow(): Promise<Pick<ConsoleWindowDeps, "BrowserWindow" | "fromPartition">> {
+  const { BrowserWindow, session } = await import("electron");
+  return {
+    BrowserWindow,
+    fromPartition: (partition) => session.fromPartition(partition),
+  };
+}
 
 /** Best effort: logs every session out, bounded by a short timeout. */
 async function logoutAll(sessions: Sessions | undefined): Promise<void> {
@@ -64,10 +75,15 @@ export default class VsphereMain extends Main.LensExtension {
     const auth = new AuthStateStore(join(folder, "auth-state.json"), warn);
     await auth.load(registry.list().map((h) => h.id));
     const secrets = new HostSecrets(Common.Credentials.forExtension(this));
-    const sessions = createSessions(registry, secrets, { auth });
+    // A session that gets blocked ends the consoles of its host: no new ticket can be asked with it.
+    const sessions = createSessions(registry, secrets, {
+      auth,
+      onBlocked: (hostId) => this.consoles?.stopHost(hostId, CONSOLE_BLOCKED),
+    });
     this.sessions = sessions;
-    // Console IPC handlers come with the next step; deactivation already closes every console.
-    this.consoles = new ConsoleManager({
+    // Console events are broadcast: the extension IPC API has no send to one webContents. The session id, a random
+    // UUID known only to the view that started it, selects the listener.
+    const consoles = new ConsoleManager({
       session: (hostId) => sessions.get(hostId),
       tls: (hostId) => {
         const host = registry.get(hostId);
@@ -75,9 +91,17 @@ export default class VsphereMain extends Main.LensExtension {
       },
       emit,
     });
+    this.consoles = consoles;
     const watcher = new HostWatcher({ hosts: () => registry.list(), session: sessions.get, emit });
     this.watcher = watcher;
-    registerHandlers(ipc, { registry, secrets, sessions, watcher });
+    registerHandlers(ipc, {
+      registry,
+      secrets,
+      sessions,
+      watcher,
+      consoles,
+      consoleWindow: async (host, session, vm) => openConsoleWindow({ ...(await electronWindow()), session }, host, vm),
+    });
     watcher.start();
     // Main's entity registry keeps only the entities whose category it knows.
     this.disposeCategory = Main.Catalog.catalogCategories.add(new VsphereCategory());

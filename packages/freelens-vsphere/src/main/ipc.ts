@@ -1,7 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { moRefType } from "../common/inventory";
-import { ACTION_PRIVILEGE, IPC } from "../common/types";
-import { isAddress, isHostAction, isMoRef, isPort, isTaskRef, isUsername, isVmAction } from "../common/validate";
+import { ACTION_PRIVILEGE, CONSOLE_PRIVILEGE, IPC } from "../common/types";
+import {
+  isAddress,
+  isHostAction,
+  isMoRef,
+  isPort,
+  isSessionId,
+  isTaskRef,
+  isUsername,
+  isVmAction,
+} from "../common/validate";
 import { child, xmlEscape } from "../common/xml";
 import { fetchEvents, fetchPrivileges, fetchTask } from "./vim/inventory";
 import { VimSession } from "./vim/session";
@@ -22,9 +31,12 @@ import type {
   VsTask,
 } from "../common/types";
 import type { XmlNode } from "../common/xml";
+import type { ConsoleVm } from "./console-window";
+import type { ConsoleManager, ConsoleOwner } from "./consoles";
 import type { AuthStateStore } from "./hosts/auth-state";
 import type { HostRegistry } from "./hosts/registry";
 import type { HostSecrets } from "./hosts/secrets";
+import type { VimCaller } from "./vim/inventory";
 import type { LoginBlock } from "./vim/session";
 import type { SoapTransport, SoapTransportOptions } from "./vim/soap";
 import type { TlsOptions } from "./vim/tls";
@@ -51,7 +63,19 @@ export interface IpcDeps {
   fetchVmcaRoots?: (address: string, port: number, leafFingerprint: string) => Promise<string[]>;
   newId?: () => string;
   now?: () => number;
+  consoles: Pick<ConsoleManager, "start" | "send" | "stop" | "stopHost">;
+  /** Opens the vCenter web console window (Electron); absent, the fallback is refused. */
+  consoleWindow?: (
+    host: HostConfig,
+    session: Pick<VimCaller, "call" | "serviceContent">,
+    vm: ConsoleVm,
+  ) => Promise<void>;
 }
+
+/** Why the consoles of a host end when it is deleted or its session replaced. */
+export const CONSOLE_HOST_CHANGED = "hote supprime ou modifie";
+/** Why the consoles of a host end when its session gets blocked. */
+export const CONSOLE_BLOCKED = "connexion bloquee";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PEM_CERT = /-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+?-----END CERTIFICATE-----/g;
@@ -60,7 +84,8 @@ const MAX_EXTRA_CA = 64 * 1024;
 const MAX_PASSWORD = 1024;
 const MAX_PRIVILEGE_IDS = 1000;
 const PRIVILEGE_TTL_MS = 5 * 60_000;
-const PRIV_IDS = [...new Set(Object.values(ACTION_PRIVILEGE))];
+const PRIV_IDS = [...new Set([...Object.values(ACTION_PRIVILEGE), CONSOLE_PRIVILEGE])];
+const MAX_VM_NAME = 255;
 
 const VM_METHODS: Record<VmAction, { method: string; task: boolean }> = {
   powerOn: { method: "PowerOnVM_Task", task: true },
@@ -182,7 +207,13 @@ export interface Sessions {
 export function createSessions(
   registry: Pick<HostRegistry, "get">,
   secrets: Pick<HostSecrets, "getPassword">,
-  opts: { negotiate?: Negotiate; createTransport?: CreateTransport; auth?: AuthState } = {},
+  opts: {
+    negotiate?: Negotiate;
+    createTransport?: CreateTransport;
+    auth?: AuthState;
+    /** Called when the current session of a host gets blocked (not a dropped one). Must not throw. */
+    onBlocked?: (hostId: string) => void;
+  } = {},
 ): Sessions {
   const negotiate = opts.negotiate ?? negotiateApiVersion;
   const create = opts.createTransport ?? createSoapTransport;
@@ -220,6 +251,13 @@ export function createSessions(
     // The store logs a failed write. A dropped session (deactivation, trust-only save) persists only a refused
     // password: a timeout or a session refused while it was being closed says nothing reliable about the host.
     const onBlocked = (b: LoginBlock) => {
+      if (built && !dropped.has(built)) {
+        try {
+          opts.onBlocked?.(hostId);
+        } catch {
+          // a listener must never turn a block into another error
+        }
+      }
       if (!auth || !built || replaced.has(built)) return;
       if (dropped.has(built) && !b.refused) return;
       auth.set(hostId, b).catch(() => undefined);
@@ -277,7 +315,7 @@ export function createSessions(
 }
 
 export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void {
-  const { registry, secrets, watcher, sessions } = deps;
+  const { registry, secrets, watcher, sessions, consoles } = deps;
   const probe = deps.probeTls ?? probeTls;
   const negotiate = deps.negotiate ?? negotiateApiVersion;
   const create = deps.createTransport ?? createSoapTransport;
@@ -306,8 +344,30 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
         throw new Error(messageOf(e));
       }
     });
+  /** Same as on, with the webContents that sent the call as first argument (undefined if absent). */
+  const onFrom = (ch: string, fn: (owner: ConsoleOwner | undefined, ...a: any[]) => unknown) =>
+    ipc.handle(ch, async (e, ...a) => {
+      try {
+        const sender = (e as { sender?: unknown } | undefined)?.sender;
+        const owner =
+          typeof sender === "object" && sender !== null && typeof (sender as ConsoleOwner).on === "function"
+            ? (sender as ConsoleOwner)
+            : undefined;
+        return await fn(owner, ...a);
+      } catch (err) {
+        throw new Error(messageOf(err));
+      }
+    });
   const knownHost = (id: unknown): string => {
     if (typeof id !== "string" || !registry.get(id)) throw new Error("hote inconnu");
+    return id;
+  };
+  const sessionId = (id: unknown): string => {
+    if (!isSessionId(id)) throw new Error("session invalide");
+    return id;
+  };
+  const vmRef = (id: unknown): string => {
+    if (!isMoRef(id) || moRefType(id) !== "VirtualMachine") throw new Error("vm invalide");
     return id;
   };
 
@@ -339,6 +399,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
       const release = replace ? sessions.hold(host.id) : undefined;
       try {
         if (replace) {
+          consoles.stopHost(host.id, CONSOLE_HOST_CHANGED);
           clearPrivileges(host.id);
           void sessions.drop(host.id, credentialsChanged).catch(() => undefined);
           watcher.invalidate(host.id);
@@ -371,6 +432,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     knownHost(id);
     // A poll in flight is dropped before anything is removed; the Logout is best effort and not awaited.
     watcher.invalidate(id);
+    consoles.stopHost(id, CONSOLE_HOST_CHANGED);
     await registry.delete(id);
     clearPrivileges(id);
     void sessions.drop(id, true).catch(() => undefined);
@@ -543,5 +605,36 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
       throw new Error("identifiant invalide");
     }
     return fetchEvents(await sessions.get(hostId), entityId ?? undefined);
+  });
+
+  onFrom(IPC.consoleStart, async (owner, id: unknown, hostId: unknown, vmId: unknown): Promise<void> => {
+    sessionId(id);
+    knownHost(hostId);
+    vmRef(vmId);
+    if (!owner) throw new Error("fenetre inconnue");
+    await consoles.start(owner, id as string, hostId as string, vmId as string);
+  });
+
+  on(IPC.consoleSend, (id: unknown, data: Uint8Array): void => {
+    consoles.send(sessionId(id), data);
+  });
+
+  on(IPC.consoleStop, (id: unknown): void => {
+    consoles.stop(sessionId(id));
+  });
+
+  on(IPC.consoleWindow, async (hostId: unknown, vmId: unknown, vmName: unknown): Promise<void> => {
+    const host = registry.get(knownHost(hostId));
+    const id = vmRef(vmId);
+    if (
+      typeof vmName !== "string" ||
+      vmName === "" ||
+      vmName.length > MAX_VM_NAME ||
+      /[\u0000-\u001f\u007f]/.test(vmName)
+    ) {
+      throw new Error("nom de VM invalide");
+    }
+    if (!host || !deps.consoleWindow) throw new Error("fenetre console indisponible");
+    await deps.consoleWindow(host, await sessions.get(host.id), { id, name: vmName });
   });
 }

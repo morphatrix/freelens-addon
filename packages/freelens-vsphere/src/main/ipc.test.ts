@@ -3,10 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { fixture } from "../../test/vim-server";
-import { AUTH_STATE_UNREADABLE, IPC } from "../common/types";
+import { AUTH_STATE_UNREADABLE, CONSOLE_PRIVILEGE, IPC } from "../common/types";
 import { parseXml, xmlEscape } from "../common/xml";
 import { AuthStateStore } from "./hosts/auth-state";
-import { createSessions, registerHandlers } from "./ipc";
+import { CONSOLE_BLOCKED, CONSOLE_HOST_CHANGED, createSessions, registerHandlers } from "./ipc";
 import { VimFault } from "./vim/soap";
 import { HostWatcher } from "./watcher";
 
@@ -159,7 +159,21 @@ function harness(opts: HarnessOptions = {}) {
     setPassword: async (id: string, s: string) => void secrets.set(id, s),
     delete: async (id: string) => void secrets.delete(id),
   } as unknown as IpcDeps["secrets"];
-  const sessions = createSessions(registry, secretStore, { negotiate, createTransport: srv.create, auth });
+  const consoles = {
+    start: vi.fn(async () => undefined),
+    send: vi.fn(),
+    stop: vi.fn(),
+    stopHost: vi.fn(),
+  };
+  const consoleWindow = vi.fn(
+    async (_host: HostConfig, _s: { call: (b: string) => Promise<unknown> }, _vm: unknown): Promise<void> => undefined,
+  );
+  const sessions = createSessions(registry, secretStore, {
+    negotiate,
+    createTransport: srv.create,
+    auth,
+    onBlocked: (id) => consoles.stopHost(id, CONSOLE_BLOCKED),
+  });
   const emitted: unknown[][] = [];
   const emit = (ch: string, ...a: unknown[]) => void emitted.push([ch, ...a]);
   const fakeWatcher = {
@@ -189,9 +203,12 @@ function harness(opts: HarnessOptions = {}) {
     fetchVmcaRoots: vmca,
     newId: () => ids.shift() ?? "33333333-3333-4333-8333-333333333333",
     now: () => now,
+    consoles,
+    consoleWindow,
   };
   registerHandlers({ handle: (ch, fn) => void handlers.set(ch, fn) }, deps);
   const call = (ch: string, ...a: unknown[]) => handlers.get(ch)!(undefined, ...a);
+  const callFrom = (sender: unknown, ch: string, ...a: unknown[]) => handlers.get(ch)!({ sender }, ...a);
   const logins = () => srv.bodies.filter((b) => b.startsWith("<Login>")).length;
   const count = (tag: string) => srv.answered.filter((b) => b.startsWith(`<${tag}>`)).length;
   return {
@@ -199,6 +216,9 @@ function harness(opts: HarnessOptions = {}) {
     authFile,
     ctl,
     call,
+    callFrom,
+    consoles,
+    consoleWindow,
     hosts,
     secrets,
     srv,
@@ -625,7 +645,8 @@ describe("privileges", () => {
     expect(p["vm-14"]?.["VirtualMachine.Interact.PowerOn"]).toBe(true);
     expect(Object.keys(p).sort()).toEqual(["host-9", "vm-14"]);
     const body = h.srv.bodies.find((b) => b.startsWith("<HasPrivilegeOnEntities>")) ?? "";
-    expect(body.match(/<privId>/g)).toHaveLength(5);
+    expect(body.match(/<privId>/g)).toHaveLength(6);
+    expect(body).toContain(`<privId>${CONSOLE_PRIVILEGE}</privId>`);
     expect(body.match(/<entity /g)).toHaveLength(2);
     expect(body).not.toContain("../x");
     const again = await h.call(IPC.privileges, ID1, ["vm-14", "host-9"]);
@@ -989,5 +1010,106 @@ describe("hostsDelete without waiting", () => {
     expect(invalidatedBefore).toBe(true);
     expect(h.srv.bodies.some((b) => b.startsWith("<Logout>"))).toBe(true);
     expect(h.hosts.has(ID1)).toBe(false);
+  });
+});
+
+const SID = "0f0e0d0c-0b0a-4909-8807-060504030201";
+const owner = () => ({ on: vi.fn(), removeListener: vi.fn() });
+
+describe("console", () => {
+  it("start passes the sender webContents and the validated parameters to the manager", async () => {
+    const { h } = await withHost();
+    const wc = owner();
+    await h.callFrom(wc, IPC.consoleStart, SID, ID1, "vm-14");
+    expect(h.consoles.start).toHaveBeenCalledWith(wc, SID, ID1, "vm-14");
+  });
+
+  it.each([
+    ["session", ["not-a-uuid", ID1, "vm-14"], "session invalide"],
+    ["vmId of a host", [SID, ID1, "host-9"], "vm invalide"],
+    ["vmId with markup", [SID, ID1, "vm-1<"], "vm invalide"],
+    ["unknown hostId", [SID, ID2, "vm-14"], "hote inconnu"],
+  ])("start refuses an invalid %s", async (_n, args, msg) => {
+    const { h } = await withHost();
+    await expect(h.callFrom(owner(), IPC.consoleStart, ...args)).rejects.toThrow(msg);
+    expect(h.consoles.start).not.toHaveBeenCalled();
+  });
+
+  it("start without a sender webContents is refused", async () => {
+    const { h } = await withHost();
+    await expect(h.call(IPC.consoleStart, SID, ID1, "vm-14")).rejects.toThrow("fenetre inconnue");
+    expect(h.consoles.start).not.toHaveBeenCalled();
+  });
+
+  it("send and stop validate the session id", async () => {
+    const { h } = await withHost();
+    const frame = new Uint8Array([1, 2]);
+    await h.call(IPC.consoleSend, SID, frame);
+    expect(h.consoles.send).toHaveBeenCalledWith(SID, frame);
+    await h.call(IPC.consoleStop, SID);
+    expect(h.consoles.stop).toHaveBeenCalledWith(SID);
+    await expect(h.call(IPC.consoleSend, "x", frame)).rejects.toThrow("session invalide");
+    await expect(h.call(IPC.consoleStop, 3)).rejects.toThrow("session invalide");
+    expect(h.consoles.send).toHaveBeenCalledTimes(1);
+    expect(h.consoles.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("hostsDelete stops the consoles of the host", async () => {
+    const { h } = await withHost();
+    await h.call(IPC.hostsDelete, ID1);
+    expect(h.consoles.stopHost).toHaveBeenCalledWith(ID1, CONSOLE_HOST_CHANGED);
+  });
+
+  it("hostsSave stops the consoles when the session is replaced, not on a rename", async () => {
+    const { h } = await withHost();
+    await h.call(IPC.hostsSave, draft({ id: ID1, name: "Renamed" }));
+    expect(h.consoles.stopHost).not.toHaveBeenCalled();
+    await h.call(IPC.hostsSave, draft({ id: ID1, password: PW2 }));
+    expect(h.consoles.stopHost).toHaveBeenCalledWith(ID1, CONSOLE_HOST_CHANGED);
+    h.consoles.stopHost.mockClear();
+    await h.call(IPC.hostsSave, draft({ id: ID1, password: undefined, tlsFingerprint: FP }));
+    expect(h.consoles.stopHost).toHaveBeenCalledWith(ID1, CONSOLE_HOST_CHANGED);
+  });
+
+  it("a session that gets blocked stops the consoles of its host", async () => {
+    const { h } = await withHost({ password: "wrong" });
+    await expect((await h.sessions.get(ID1)).login()).rejects.toThrow();
+    expect(h.consoles.stopHost).toHaveBeenCalledWith(ID1, CONSOLE_BLOCKED);
+  });
+
+  it("a dropped session that gets blocked does not stop the consoles again", async () => {
+    const { h } = await withHost();
+    const s = await h.sessions.get(ID1);
+    h.srv.password = "other";
+    await h.sessions.drop(ID1);
+    await expect(s.login()).rejects.toThrow();
+    expect(h.consoles.stopHost).not.toHaveBeenCalledWith(ID1, CONSOLE_BLOCKED);
+  });
+
+  it("consoleWindow validates, then opens the window with the host, its session and the VM", async () => {
+    const { h, saved } = await withHost();
+    await h.call(IPC.consoleWindow, ID1, "vm-14", "web 01");
+    expect(h.consoleWindow).toHaveBeenCalledTimes(1);
+    const [hostArg, sessionArg, vmArg] = h.consoleWindow.mock.calls[0] ?? [];
+    expect(hostArg).toEqual(saved);
+    expect(sessionArg).toBe(await h.sessions.get(ID1));
+    expect(vmArg).toEqual({ id: "vm-14", name: "web 01" });
+    await expect(h.call(IPC.consoleWindow, ID2, "vm-14", "a")).rejects.toThrow("hote inconnu");
+    await expect(h.call(IPC.consoleWindow, ID1, "host-9", "a")).rejects.toThrow("vm invalide");
+    await expect(h.call(IPC.consoleWindow, ID1, "vm-14", "")).rejects.toThrow("nom de VM invalide");
+    await expect(h.call(IPC.consoleWindow, ID1, "vm-14", "x".repeat(256))).rejects.toThrow("nom de VM invalide");
+    await expect(h.call(IPC.consoleWindow, ID1, "vm-14", "a\nb")).rejects.toThrow("nom de VM invalide");
+    expect(h.consoleWindow).toHaveBeenCalledTimes(1);
+  });
+
+  it("consoleWindow on a blocked host sends no Login and opens nothing", async () => {
+    const { h } = await withHost({ password: "wrong" });
+    await expect((await h.sessions.get(ID1)).login()).rejects.toThrow();
+    const n = h.logins();
+    h.consoleWindow.mockImplementation(async (_host, s) => {
+      await s.call("<CurrentTime/>");
+    });
+    await expect(h.call(IPC.consoleWindow, ID1, "vm-14", "a")).rejects.toThrow();
+    expect(h.logins()).toBe(n);
   });
 });
