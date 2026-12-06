@@ -100,11 +100,13 @@ export class VncChannel {
         if (id !== this.id || this.released) return;
         // Main has released the session already: nothing to stop.
         this.release();
+        // Deliver main's reason first: noVNC dispatches disconnect synchronously from onclose, and the view keeps the
+        // first reason it sees.
+        this.onEnd?.(reason ?? null);
         if (this.readyState !== "closed") {
           if (reason) this.onerror?.(reason);
           this.finish(reason ? 1011 : 1000, reason ?? "", !reason);
         }
-        this.onEnd?.(reason ?? null);
       }),
     ];
   }

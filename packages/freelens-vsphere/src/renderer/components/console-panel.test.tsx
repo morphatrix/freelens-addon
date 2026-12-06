@@ -16,7 +16,16 @@ const { rfbs, FakeRfb } = vi.hoisted(() => {
     ) {
       rfbs.push(this);
     }
-    addEventListener() {}
+    private listeners = new Map<string, ((e: { detail: { clean: boolean } }) => void)[]>();
+    addEventListener(type: string, fn: (e: { detail: { clean: boolean } }) => void) {
+      this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn]);
+      // Like noVNC 1.7.0: the channel closing dispatches disconnect synchronously.
+      if (type === "disconnect") {
+        (this.channel as { onclose: unknown }).onclose = () => {
+          for (const l of this.listeners.get("disconnect") ?? []) l({ detail: { clean: true } });
+        };
+      }
+    }
     focus() {}
     sendCtrlAltDel() {}
     disconnect() {
