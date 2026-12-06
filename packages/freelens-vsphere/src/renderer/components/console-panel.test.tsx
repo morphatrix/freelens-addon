@@ -159,6 +159,15 @@ describe("console tabs of the bottom panel", () => {
     expect(screen.getByText("Ouvrir la console vCenter")).toBeTruthy();
   });
 
+  it("offers the vCenter console when the ESXi refuses the upgrade, with accents", async () => {
+    const { open } = setup(async () => {
+      throw new Error("Error invoking remote method 'console:start': Error: console refusee par l ESXi (HTTP 503)");
+    });
+    await open();
+    expect(screen.getByText("Console refusée par l’ESXi (HTTP 503)")).toBeTruthy();
+    expect(screen.getByText("Ouvrir la console vCenter")).toBeTruthy();
+  });
+
   it("does not offer the vCenter console for another error", async () => {
     const { open } = setup(async () => {
       throw new Error("Error invoking remote method 'console:start': Error: connexion bloquee");
