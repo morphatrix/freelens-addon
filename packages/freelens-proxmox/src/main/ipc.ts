@@ -13,7 +13,7 @@ import {
   isScsihw,
 } from "../common/config-keys";
 import { parseSnapshots } from "../common/snapshots";
-import { IPC } from "../common/types";
+import { CONSOLE_DETACHED, IPC } from "../common/types";
 import {
   actionsFor,
   isBackupCompress,
@@ -87,7 +87,10 @@ export interface IpcDeps {
   secrets: HostSecrets;
   watcher: Pick<HostWatcher, "states" | "select" | "refresh">;
   transports: Transports;
-  consoles: Pick<ConsoleManager, "startTerm" | "startVnc" | "input" | "resize" | "send" | "stop" | "stopHost">;
+  consoles: Pick<
+    ConsoleManager,
+    "startTerm" | "startVnc" | "input" | "resize" | "send" | "stop" | "stopHost" | "stopGuest"
+  >;
   /** Closes the detached console windows of the host. */
   closeDetachedConsoles?: (hostId: string) => void;
   /** Opens the detached console window (Electron) of a guest; absent, the detachment is refused. */
@@ -923,6 +926,8 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
       throw new Error("nom invalide");
     }
     if (!host || !deps.consoleDetach) throw new Error("fenetre console indisponible");
+    // The detached window opens its own session: the panel ones end first, so two connections never overlap.
+    consoles.stopGuest(host.id, node, kind, vmid, CONSOLE_DETACHED);
     await deps.consoleDetach(host, { node, kind, vmid, name });
   });
 

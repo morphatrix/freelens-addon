@@ -37,6 +37,7 @@ function harness(opts: { probe?: TlsProbe | Error; request?: (m: string, p: stri
     send: vi.fn(),
     stop: vi.fn(),
     stopHost: vi.fn(),
+    stopGuest: vi.fn(),
   };
   const watcher = { states: vi.fn(() => []), select: vi.fn(), refresh: vi.fn(async () => undefined) };
   const registry = {
@@ -265,6 +266,8 @@ describe("consoles", () => {
   it("opens the detached window for a known host and a valid guest", async () => {
     const h = await setup();
     await h.call(IPC.consoleDetach, "gen-id", "pve1", "qemu", 101, "web");
+    expect(h.consoles.stopGuest).toHaveBeenCalledWith("gen-id", "pve1", "qemu", 101, "console detachee");
+    expect(h.consoles.stopGuest.mock.invocationCallOrder[0]).toBeLessThan(h.consoleDetach.mock.invocationCallOrder[0]!);
     expect(h.consoleDetach).toHaveBeenCalledWith(expect.objectContaining({ id: "gen-id" }), {
       node: "pve1",
       kind: "qemu",
@@ -284,6 +287,7 @@ describe("consoles", () => {
     await expect(bad("gen-id", "pve1", "qemu", 101, "a\nb")).rejects.toThrow("nom");
     await expect(bad("gen-id", "pve1", "qemu", 101, "x".repeat(201))).rejects.toThrow("nom");
     expect(h.consoleDetach).not.toHaveBeenCalled();
+    expect(h.consoles.stopGuest).not.toHaveBeenCalled();
   });
 });
 

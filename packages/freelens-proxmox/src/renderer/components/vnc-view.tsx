@@ -1,7 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import RFB from "@novnc/novnc";
 import { useEffect, useRef, useState } from "react";
-import { IPC } from "../../common/types";
+import { CONSOLE_DETACHED, IPC } from "../../common/types";
 import { errorMessage } from "../format";
 import { applyKeyboardMode, keyboardModeKey, loadKeyboardMode, saveKeyboardMode } from "../keyboard-mode";
 import { VncChannel } from "../vnc-channel";
@@ -57,6 +57,8 @@ export function VncView({
   modeRef.current = mode;
   const endRef = useRef(onEndProp);
   endRef.current = onEndProp;
+  const detachedRef = useRef(onDetached);
+  detachedRef.current = onDetached;
 
   useEffect(() => {
     const el = screen.current;
@@ -65,7 +67,10 @@ export function VncView({
     let rfb: RFB | null = null;
     // noVNC fires securityfailure and then a clean=false disconnect: the first message is the useful one.
     let authFailed = false;
-    const channel = new VncChannel(ipc, hostId, node);
+    // Main detached this guest into a window: the tab has nothing left to show.
+    const channel = new VncChannel(ipc, hostId, node, (error) => {
+      if (!cancelled && error === CONSOLE_DETACHED) detachedRef.current?.(key);
+    });
     setStatus("Connexion…");
     const onEnd = () => endRef.current?.(key);
 
@@ -91,6 +96,10 @@ export function VncView({
       })
       .catch((e: unknown) => {
         if (cancelled) return;
+        if (errorMessage(e) === CONSOLE_DETACHED) {
+          detachedRef.current?.(key);
+          return;
+        }
         setStatus(errorMessage(e));
         onEnd();
       });

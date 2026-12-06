@@ -258,6 +258,9 @@ export interface CloneDraft {
   target?: string;
 }
 
+/** Why main ends the VNC consoles of a guest that is detached into its own window; the renderer closes their tabs. */
+export const CONSOLE_DETACHED = "console detachee";
+
 export const IPC = {
   hostsList: "hosts:list",
   hostsStates: "hosts:states",

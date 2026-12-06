@@ -34,6 +34,8 @@ const WS_OPEN = 1;
 
 interface Session {
   hostId: string;
+  /** The guest of a VNC session, for stopGuest. */
+  guest?: string;
   ws: WebSocket;
   kind: "term" | "vnc";
   handshake?: TermproxyHandshake;
@@ -46,6 +48,9 @@ interface Session {
 
 interface Pending {
   hostId: string;
+  guest?: string;
+  /** Set when main cancelled the start with its own reason. */
+  reason?: string;
   cancelled: boolean;
   /** Set when main, not the renderer, cancelled the start: the view is still there and must be told. */
   notify: boolean;
@@ -56,6 +61,8 @@ interface OwnerEntry {
   listeners: [string, (...args: any[]) => void][];
 }
 
+const guestKey = (hostId: string, node: string, kind: VncKind, vmid: number): string =>
+  `${hostId}\n${node}\n${kind}\n${vmid}`;
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 function toBuffer(data: unknown): Buffer {
@@ -142,7 +149,9 @@ export class ConsoleManager {
     owner?: ConsoleOwner,
     sink?: ConsoleSink,
   ): Promise<VncStart> {
+    const guest = guestKey(hostId, node, kind, vmid);
     const p = this.reserve(id, hostId, owner);
+    p.guest = guest;
     if (sink) this.sinkOf.set(id, sink);
     try {
       if (!isNodeName(node)) throw new Error("noeud invalide");
@@ -165,7 +174,7 @@ export class ConsoleManager {
         `/nodes/${node}/${kind}/${vmid}/vncwebsocket?port=${port}&vncticket=${encodeURIComponent(ticket)}`,
         ["binary"],
       );
-      const s: Session = { hostId, ws, kind: "vnc", ready: true, cols: 0, rows: 0 };
+      const s: Session = { hostId, guest, ws, kind: "vnc", ready: true, cols: 0, rows: 0 };
       this.attach(id, s, (buf) => {
         if (buf.length) this.emitTo(id, IPC.evConsoleBinary, id, new Uint8Array(buf));
       });
@@ -220,6 +229,21 @@ export class ConsoleManager {
       }
     }
     for (const [id, s] of [...this.sessions]) if (s.hostId === hostId) this.end(id, HOST_GONE);
+  }
+
+  /**
+   * The guest is being detached into its own window: its VNC sessions of the panel (no sink of their own, not the
+   * ones of a detached window) end with the reason, so that two connections never overlap.
+   */
+  stopGuest(hostId: string, node: string, kind: VncKind, vmid: number, reason: string): void {
+    const guest = guestKey(hostId, node, kind, vmid);
+    for (const [id, p] of this.pending) {
+      if (p.guest === guest && !this.sinkOf.has(id)) {
+        p.cancelled = true;
+        p.reason = reason;
+      }
+    }
+    for (const [id, s] of [...this.sessions]) if (s.guest === guest && !this.sinkOf.has(id)) this.end(id, reason);
   }
 
   /** The renderer behind these sessions is gone or reloaded: nobody is left to tell. */
@@ -302,7 +326,7 @@ export class ConsoleManager {
   }
 
   private cancelledVnc(p: Pending): Error {
-    return new Error(p.notify ? HOST_GONE : "session arretee");
+    return new Error(p.reason ?? (p.notify ? HOST_GONE : "session arretee"));
   }
 
   private write(s: Session, data: string | Uint8Array): void {

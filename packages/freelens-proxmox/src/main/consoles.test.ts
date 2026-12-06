@@ -209,6 +209,39 @@ describe("vnc", () => {
   });
 });
 
+describe("stopGuest", () => {
+  it("ends the panel VNC sessions of the guest with the reason, not the other guests", async () => {
+    const s = setup({ response: { port: 5901, ticket: "T", password: "P" } });
+    await s.mgr.startVnc(A, "h", "n1", "qemu", 101);
+    await s.mgr.startVnc(B, "h", "n1", "qemu", 102);
+    s.mgr.stopGuest("h", "n1", "qemu", 101, "console detachee");
+    expect(s.emit).toHaveBeenCalledWith(IPC.evConsoleEnd, A, "console detachee");
+    expect(s.emit).not.toHaveBeenCalledWith(IPC.evConsoleEnd, B, expect.anything());
+    expect(s.ws.closed).toBe(1);
+  });
+
+  it("leaves the sessions of a detached window alone", async () => {
+    const s = setup({ response: { port: 5901, ticket: "T", password: "P" } });
+    await s.mgr.startVnc(A, "h", "n1", "qemu", 101, undefined, vi.fn());
+    s.mgr.stopGuest("h", "n1", "qemu", 101, "console detachee");
+    expect(s.ws.closed).toBe(0);
+  });
+
+  it("makes a start in flight fail with the reason", async () => {
+    let open!: (w: FakeWs) => void;
+    const s = setup({
+      response: { port: 5901, ticket: "T", password: "P" },
+      open: new Promise<FakeWs>((r) => (open = r)),
+    });
+    const p = s.mgr.startVnc(A, "h", "n1", "qemu", 101);
+    await vi.waitFor(() => expect(s.opened).toHaveLength(1));
+    s.mgr.stopGuest("h", "n1", "qemu", 101, "console detachee");
+    open(s.ws);
+    await expect(p).rejects.toThrow("console detachee");
+    expect(s.ws.closed).toBe(1);
+  });
+});
+
 describe("stop and close", () => {
   it("stop closes the socket, is idempotent and silent", async () => {
     const s = setup();

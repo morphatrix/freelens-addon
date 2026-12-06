@@ -106,6 +106,14 @@ describe("VncView Détacher", () => {
     expect(onDetached).toHaveBeenCalledWith(tab.key);
   });
 
+  it("closes the tab when main ends the session because the guest was detached", async () => {
+    const { ipc, onDetached } = await setup();
+    const id = ipc.invokes.find((i) => i[0] === IPC.consoleVncStart)![1];
+    for (const l of ipc.listeners.get(IPC.evConsoleEnd) ?? []) l({}, id, "console detachee");
+    await flush();
+    expect(onDetached).toHaveBeenCalledWith(tab.key);
+  });
+
   it("keeps the tab and shows the error when main refuses", async () => {
     const { ipc, onDetached } = await setup();
     ipc.detach = async () => {
