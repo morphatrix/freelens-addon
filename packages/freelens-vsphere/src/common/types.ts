@@ -140,7 +140,69 @@ export const VM_PRIVILEGE = {
   notes: "VirtualMachine.Config.Annotation",
   markAsTemplate: "VirtualMachine.Provisioning.MarkAsTemplate",
   markAsVm: "VirtualMachine.Provisioning.MarkAsVM",
+  cpu: "VirtualMachine.Config.CPUCount",
+  memory: "VirtualMachine.Config.Memory",
+  diskExtend: "VirtualMachine.Config.DiskExtend",
+  diskAdd: "VirtualMachine.Config.AddNewDisk",
+  diskRemove: "VirtualMachine.Config.RemoveDisk",
+  deviceAddRemove: "VirtualMachine.Config.AddRemoveDevice",
+  deviceEdit: "VirtualMachine.Config.EditDevice",
+  setCdMedia: "VirtualMachine.Interact.SetCDMedia",
 } as const;
+
+/** Network a virtual NIC is attached to; ref is the network MoRef (standard) or the portgroup key (dvs). */
+export interface VmNicNetwork {
+  kind: "standard" | "dvs";
+  ref: string;
+  name: string;
+}
+export interface VmDisk {
+  key: number;
+  label: string;
+  capacityKB: number;
+  fileName: string;
+  controllerKey: number;
+  unitNumber: number;
+}
+export interface VmNic {
+  key: number;
+  label: string;
+  network: VmNicNetwork;
+  connected: boolean;
+}
+export interface VmCdrom {
+  key: number;
+  label: string;
+  /** Datastore path of the mounted ISO, absent when empty or backed by a device. */
+  iso?: string;
+  connected: boolean;
+}
+/** Editable hardware of a VM, read from vCenter. */
+export interface VmHardware {
+  poweredOn: boolean;
+  template: boolean;
+  numCPU: number;
+  coresPerSocket: number;
+  memoryMB: number;
+  cpuHotAdd: boolean;
+  memoryHotAdd: boolean;
+  disks: VmDisk[];
+  nics: VmNic[];
+  cdroms: VmCdrom[];
+}
+
+/** One hardware change, validated again in main; device keys are re-checked against the VM. */
+export type VmChange =
+  | { kind: "cpu"; numCPU: number; coresPerSocket: number }
+  | { kind: "memory"; memoryMB: number }
+  | { kind: "diskGrow"; key: number; capacityGB: number }
+  | { kind: "diskAdd"; capacityGB: number }
+  | { kind: "diskRemove"; key: number; deleteFile: boolean }
+  | { kind: "nicAdd"; network: string }
+  | { kind: "nicNetwork"; key: number; network: string }
+  | { kind: "nicRemove"; key: number }
+  | { kind: "cdIso"; key: number; iso: string }
+  | { kind: "cdEject"; key: number };
 
 /** A snapshot of a VM; id is the snapshot MoRef (snapshot-N). */
 export interface VsSnapshot {
@@ -218,6 +280,8 @@ export const IPC = {
   vmNotesSet: "vm:notes-set",
   vmMarkTemplate: "vm:mark-template",
   vmMarkVm: "vm:mark-vm",
+  vmHardware: "vm:hardware",
+  vmReconfigure: "vm:reconfigure",
   privileges: "privileges:get",
   taskInfo: "task:info",
   events: "events:list",

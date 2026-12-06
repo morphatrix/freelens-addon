@@ -3,7 +3,9 @@ import { IPC } from "../common/types";
 import { isMoRef } from "../common/validate";
 import { xmlEscape } from "../common/xml";
 import { fetchProps } from "./vim/props";
+import { buildReconfigSpec, parseVmChange, readVmHardware, readVmState, resolveNetwork } from "./vim/vm-spec";
 
+import type { VmChange, VmHardware } from "../common/types";
 import type { XmlNode } from "../common/xml";
 import type { VimCaller } from "./vim/inventory";
 
@@ -128,5 +130,23 @@ export function registerVmHandlers(deps: VmDeps): void {
         `<host type="HostSystem">${xmlEscape(host)}</host></MarkAsVirtualMachine>`,
     );
     refresh();
+  });
+
+  on(IPC.vmHardware, async (hostId: string, vmId: string): Promise<VmHardware> => {
+    knownHost(hostId);
+    vmRefOf(vmId);
+    return readVmHardware(await sessions.get(hostId), vmId);
+  });
+
+  on(IPC.vmReconfigure, async (hostId: string, vmId: string, change: VmChange): Promise<string> => {
+    knownHost(hostId);
+    vmRefOf(vmId);
+    const c = parseVmChange(change);
+    const s = await sessions.get(hostId);
+    const net = c.kind === "nicAdd" || c.kind === "nicNetwork" ? await resolveNetwork(s, vmId, c.network) : undefined;
+    const spec = buildReconfigSpec(await readVmState(s, vmId), c, net);
+    const resp = await s.call(reconfigBody(vmId, spec));
+    refresh();
+    return taskRefOf(resp);
   });
 }

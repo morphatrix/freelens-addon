@@ -123,3 +123,17 @@ describe("vm lifecycle handlers", () => {
     expect(t.actions()).toEqual([]);
   });
 });
+
+describe("vm hardware handlers", () => {
+  it("refuses a bad change or another object type before any call", async () => {
+    const t = setup();
+    await expect(t.call(IPC.vmReconfigure, "h1", "vm-1", { kind: "cpu", numCPU: 4 })).rejects.toThrow();
+    await expect(t.call(IPC.vmReconfigure, "h1", "host-1", { kind: "memory", memoryMB: 1024 })).rejects.toThrow(
+      /VM invalide/,
+    );
+    await expect(t.call(IPC.vmReconfigure, "nope", "vm-1", { kind: "memory", memoryMB: 1024 })).rejects.toThrow(
+      /hote inconnu/,
+    );
+    expect(t.bodies).toEqual([]);
+  });
+});
