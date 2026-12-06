@@ -9,7 +9,9 @@
 // bundle carries its own copy of `src/common/` rather than a chunk the other
 // process would have to load.
 
+import { readFileSync } from "node:fs";
 import { builtinModules, isBuiltin } from "node:module";
+import { resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import { defaultServerConditions, defaultServerMainFields, defineConfig } from "vite";
 import { cssModuleDeclarations } from "./build/vite-plugin-css-module-declarations.mjs";
@@ -39,6 +41,68 @@ const entryPoints = {
     // `createRequire(import.meta.url)`.
     platform: /** @type {const} */ ("node"),
   },
+  // The detached console page: a plain sandboxed window, not Freelens, so it
+  // gets no host modules and bundles noVNC itself. Its HTML is emitted next to it.
+  console: {
+    entry: "src/console/console-app.ts",
+    emptyOutDir: false,
+    external: [],
+    platform: /** @type {const} */ ("browser"),
+    format: /** @type {const} */ ("es"),
+    file: "console.js",
+  },
+  // The preload of that window: CommonJS, and it can only require "electron".
+  preload: {
+    entry: "src/preload/console-preload.ts",
+    emptyOutDir: false,
+    external: ["electron"],
+    platform: /** @type {const} */ ("node"),
+    format: /** @type {const} */ ("cjs"),
+    file: "console-preload.cjs",
+  },
+};
+
+/**
+ * Fails the console build on an import, direct or transitive, of what the page
+ * does not have: the host modules (it runs outside Freelens), Node and Electron.
+ *
+ * @type {import("vite").Plugin}
+ */
+const noHostInConsole = {
+  name: "no-host-in-console",
+  enforce: "pre",
+  resolveId(source, importer) {
+    const forbidden =
+      isBuiltin(source) ||
+      source === "electron" ||
+      source.startsWith("electron/") ||
+      /^(react|react-dom|mobx|mobx-react|@freelensapp\/extensions)(\/|$)/.test(source);
+    if (forbidden) {
+      this.error(
+        `"${source}" is imported by ${importer}, but the detached console page gets no host module, Node or Electron`,
+      );
+    }
+    return null;
+  },
+};
+
+/**
+ * Emits src/console/console.html as dist/console.html.
+ *
+ * @type {import("vite").Plugin}
+ */
+const emitConsoleHtml = {
+  name: "emit-console-html",
+  buildStart() {
+    this.addWatchFile(resolve("src/console/console.html"));
+  },
+  generateBundle() {
+    this.emitFile({
+      type: "asset",
+      fileName: "console.html",
+      source: readFileSync(resolve("src/console/console.html"), "utf8"),
+    });
+  },
 };
 
 /**
@@ -60,6 +124,33 @@ const noNodeInRenderer = {
 };
 
 export default defineConfig(({ mode }) => {
+  if (mode === "console" || mode === "preload") {
+    const name = mode;
+    const entryPoint = entryPoints[name];
+
+    return {
+      plugins: [...(name === "console" ? [noHostInConsole, emitConsoleHtml] : [])],
+      ...(name === "preload"
+        ? { resolve: { conditions: [...defaultServerConditions], mainFields: [...defaultServerMainFields] } }
+        : {}),
+      build: {
+        target: "esnext",
+        minify: false,
+        sourcemap: true,
+        emptyOutDir: false,
+        lib: {
+          entry: entryPoint.entry,
+          formats: [entryPoint.format],
+          fileName: () => entryPoint.file,
+        },
+        rolldownOptions: {
+          external: entryPoint.external,
+          platform: entryPoint.platform,
+        },
+      },
+    };
+  }
+
   const name = mode === "main" ? "main" : "renderer";
   const entryPoint = entryPoints[name];
 
