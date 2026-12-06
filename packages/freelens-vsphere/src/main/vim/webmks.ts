@@ -3,11 +3,12 @@ import net from "node:net";
 import tls from "node:tls";
 import { WebSocket } from "ws";
 import { moRefType } from "../../common/inventory";
+import { CONSOLE_REFUSED_PREFIX } from "../../common/types";
 import { isAddress, isMoRef, isPort, MAX_INCOMING_FRAME_BYTES } from "../../common/validate";
 import { child, text } from "../../common/xml";
 import { chainsToCa, defaultCa, normalizeFingerprint, parsePemCerts, serverName } from "./tls";
-import type { PeerCertificate } from "node:tls";
 import type { Duplex } from "node:stream";
+import type { PeerCertificate } from "node:tls";
 
 import type { VimCaller } from "./inventory";
 import type { TlsOptions } from "./tls";
@@ -134,7 +135,7 @@ export function openWebmks(t: WebmksTicket, opts: TlsOptions, timeoutMs = OPEN_T
     const timer = setTimeout(() => fail(unreachable()), timeoutMs);
     ws.on("error", () => fail(untrusted ? new Error(UNTRUSTED) : unreachable()));
     ws.once("unexpected-response", (_req, res) => {
-      fail(new Error(`console refusee par l ESXi (HTTP ${res.statusCode ?? 0})`));
+      fail(new Error(`${CONSOLE_REFUSED_PREFIX} (HTTP ${res.statusCode ?? 0})`));
     });
     ws.once("open", () => {
       if (settled) return;

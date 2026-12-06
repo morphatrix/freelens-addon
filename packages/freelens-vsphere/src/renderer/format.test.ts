@@ -143,5 +143,7 @@ describe("uiError", () => {
   it("accents known messages and keeps unknown ones", () => {
     expect(uiError(new Error("identifiants refuses"))).toBe("identifiants refusés");
     expect(uiError(new Error("quelque chose"))).toBe("quelque chose");
+    expect(uiError(new Error("hote supprime ou modifie"))).toBe("Hôte supprimé ou modifié.");
+    expect(uiError(new Error("console refusee par l ESXi (HTTP 503)"))).toBe("Console refusée par l’ESXi (HTTP 503)");
   });
 });

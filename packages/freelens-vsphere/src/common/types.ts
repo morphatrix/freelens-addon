@@ -128,6 +128,9 @@ export const CONSOLE_PRIVILEGE = "VirtualMachine.Interact.ConsoleInteract";
 /** Why main ends the consoles of a host when it is deleted or its session replaced; the renderer closes their tabs. */
 export const CONSOLE_HOST_CHANGED = "hote supprime ou modifie";
 
+/** Start of main's error when the ESXi answers the WebSocket upgrade with an HTTP status; the status follows. */
+export const CONSOLE_REFUSED_PREFIX = "console refusee par l ESXi";
+
 /** MoRef to privilege id to granted. */
 export type Privileges = Record<string, Record<string, boolean>>;
 
