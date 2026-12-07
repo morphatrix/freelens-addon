@@ -3,3 +3,5 @@ dist/
 *.tgz
 spike-docker/
 .superpowers/
+.DS_Store
+docs/
