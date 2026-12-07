@@ -79,6 +79,8 @@ export interface IpcDeps {
   consoles: Pick<ConsoleManager, "start" | "send" | "stop" | "stopHost" | "stopVm">;
   /** Datastore transfers (Electron dialogs and the manager); absent, upload and download are not registered. */
   transfers?: Pick<StorageTransfers, "manager" | "dialogs">;
+  /** Cancels the datastore transfers of the host (deleted, replaced, or its consoles ended). */
+  cancelTransfers?: (hostId: string) => void;
   /** Closes the vCenter console windows of the host. */
   closeConsoleWindows?: (hostId: string) => void;
   /** Closes the detached console windows of the host. */
@@ -392,6 +394,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
   /** The host was deleted or its session replaced: its consoles and console windows end. */
   const endConsoles = (hostId: string) => {
     consoles.stopHost(hostId, CONSOLE_HOST_CHANGED);
+    deps.cancelTransfers?.(hostId);
     deps.closeConsoleWindows?.(hostId);
     deps.closeDetachedConsoles?.(hostId);
   };

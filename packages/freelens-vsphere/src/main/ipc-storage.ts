@@ -14,9 +14,11 @@ import {
 } from "./vim/datastore";
 import { datacenterPath, EXPIRED, transferPath } from "./vim/transfer";
 
-import type { DsListing } from "../common/types";
+import type { DsListing, TransferStart } from "../common/types";
 import type { VimCaller } from "./vim/inventory";
 import type { TransferEndpoint, TransferManager, TransferOwner } from "./vim/transfer";
+
+const CHANGED = "hote modifie pendant l operation";
 
 /** File dialogs, in main: the renderer never gives a local path. Each returns undefined when the user cancels. */
 export interface TransferDialogs {
@@ -85,6 +87,13 @@ export function registerStorageHandlers(deps: StorageDeps): void {
     const dcPath = await datacenterPath(s, ds.datacenter);
     return { s, ds, dcPath };
   };
+  /** Session and endpoint read together: a host edited meanwhile must never get another host's cookie. */
+  const pair = async (hostId: string) => {
+    const s = await sessions.get(hostId);
+    return { s, ep: endpoint(hostId) };
+  };
+  const samePair = (a: Awaited<ReturnType<typeof pair>>, b: Awaited<ReturnType<typeof pair>>): boolean =>
+    a.s === b.s && JSON.stringify(a.ep) === JSON.stringify(b.ep);
   const cookieOf = (s: StorageSession): string => {
     const c = s.transferCookie?.();
     if (!c) throw new Error(EXPIRED);
@@ -99,11 +108,13 @@ export function registerStorageHandlers(deps: StorageDeps): void {
       dsId: string,
       dirPath: string,
       overwrite?: boolean,
-    ): Promise<string | null> => {
+    ): Promise<TransferStart | null> => {
       const o = need(owner);
       knownHost(hostId);
       const dir = relPathOf(dirPath, { allowRoot: true });
       const { s, ds, dcPath } = await prepare(hostId, dsId);
+      const before = await pair(hostId);
+      if (before.s !== s) throw new Error(CHANGED);
       const local = await dialogs.open(o);
       if (!local) return null;
       const name = basename(local);
@@ -115,25 +126,33 @@ export function registerStorageHandlers(deps: StorageDeps): void {
         if (listing.entries.some((e) => e.name === name)) throw new Error(`un fichier nomme ${name} existe deja`);
         if (listing.truncated) throw new Error("dossier trop volumineux pour verifier l existence du fichier");
       }
+      const after = await pair(hostId);
+      if (!samePair(before, after)) throw new Error(CHANGED);
       const id = newId();
       manager.start({
         id,
+        name,
         hostId,
         owner: o,
-        endpoint: endpoint(hostId),
-        cookie: cookieOf(s),
+        endpoint: after.ep,
+        cookie: cookieOf(after.s),
         path: transferPath(rel, dcPath, ds.name),
         method: "PUT",
         localPath: local,
         size: st.size,
       });
-      return id;
+      return { id, name };
     },
   );
 
   onFrom(
     IPC.dsDownload,
-    async (owner: TransferOwner | undefined, hostId: string, dsId: string, path: string): Promise<string | null> => {
+    async (
+      owner: TransferOwner | undefined,
+      hostId: string,
+      dsId: string,
+      path: string,
+    ): Promise<TransferStart | null> => {
       const o = need(owner);
       knownHost(hostId);
       const rel = relPathOf(path, { allowRoot: false });
@@ -145,20 +164,25 @@ export function registerStorageHandlers(deps: StorageDeps): void {
       );
       if (!entry) throw new Error("fichier introuvable");
       if (entry.kind === "folder") throw new Error("un dossier ne se telecharge pas");
+      const before = await pair(hostId);
+      if (before.s !== s) throw new Error(CHANGED);
       const dest = await dialogs.save(o, name);
       if (!dest) return null;
+      const after = await pair(hostId);
+      if (!samePair(before, after)) throw new Error(CHANGED);
       const id = newId();
       manager.start({
         id,
+        name,
         hostId,
         owner: o,
-        endpoint: endpoint(hostId),
-        cookie: cookieOf(s),
+        endpoint: after.ep,
+        cookie: cookieOf(after.s),
         path: transferPath(rel, dcPath, ds.name),
         method: "GET",
         localPath: dest,
       });
-      return id;
+      return { id, name };
     },
   );
 

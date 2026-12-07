@@ -174,7 +174,7 @@ describe("DatastoreBrowser", () => {
       if (ch === IPC.dsUpload) {
         calls++;
         if (calls === 1) throw new Error("un fichier nomme x.iso existe deja");
-        return "t1";
+        return { id: "t1", name: "x.iso" };
       }
       return browse(ch, ...a);
     });
@@ -193,7 +193,9 @@ describe("DatastoreBrowser", () => {
   });
 
   it("reloads when an upload it started is done, and removes its listener on unmount", async () => {
-    const { invoke, listeners, ipc } = setup((ch, ...a) => (ch === IPC.dsUpload ? "t9" : browse(ch, ...a)));
+    const { invoke, listeners, ipc } = setup((ch, ...a) =>
+      ch === IPC.dsUpload ? { id: "t9", name: "x.iso" } : browse(ch, ...a),
+    );
     const r = render(<DatastoreBrowser ipc={ipc} hostId="h" ds={ds} />);
     await screen.findByText("alpha");
     fireEvent.click(screen.getByText("Téléverser"));
@@ -207,7 +209,9 @@ describe("DatastoreBrowser", () => {
   });
 
   it("downloads a file and not a folder", async () => {
-    const { invoke, ipc } = setup((ch, ...a) => (ch === IPC.dsDownload ? "d1" : browse(ch, ...a)));
+    const { invoke, ipc } = setup((ch, ...a) =>
+      ch === IPC.dsDownload ? { id: "d1", name: "a.txt" } : browse(ch, ...a),
+    );
     render(<DatastoreBrowser ipc={ipc} hostId="h" ds={ds} />);
     await screen.findByText("alpha");
     expect(screen.getAllByText("Télécharger")).toHaveLength(2);

@@ -1,5 +1,4 @@
 import { Renderer } from "@freelensapp/extensions";
-import { observable } from "mobx";
 import { observer } from "mobx-react";
 import { useEffect, useState } from "react";
 import { IPC } from "../../common/types";
@@ -9,9 +8,6 @@ import type { TransferEvent } from "../../common/types";
 import type { IpcLike } from "../store";
 
 const { Button, Notifications } = Renderer.Component;
-
-/** What a transfer is, by id: main's events carry no name, the view that started it records one here. */
-export const transferLabels = observable.map<string, string>();
 
 const STATE_LABEL: Record<TransferEvent["state"], string> = {
   running: "En cours",
@@ -71,9 +67,7 @@ export const TransfersPanel = observer(({ ipc }: { ipc: IpcLike }) => {
         const pct = percentOf(t);
         return (
           <div key={t.id} data-testid={`transfer-${t.id}`} style={{ display: "flex", gap: 12, alignItems: "center" }}>
-            <span style={{ flex: 2, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
-              {transferLabels.get(t.id) ?? "Transfert"}
-            </span>
+            <span style={{ flex: 2, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>{t.name}</span>
             <span style={{ flex: 1, color: STATE_COLOR[t.state] }}>
               {STATE_LABEL[t.state]}
               {t.state === "running" && pct !== undefined ? ` ${pct} %` : ""}

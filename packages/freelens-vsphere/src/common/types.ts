@@ -292,11 +292,19 @@ export interface DsListing {
   truncated: boolean;
 }
 
+/** What dsUpload and dsDownload return once the transfer runs. */
+export interface TransferStart {
+  id: string;
+  name: string;
+}
+
 export type TransferState = "running" | "done" | "error" | "cancelled";
 
 /** Progress of a datastore upload or download, sent only to the view that started it; total is 0 when unknown. */
 export interface TransferEvent {
   id: string;
+  /** Base name of the file: the remote one for a download, the local one for an upload. */
+  name: string;
   done: number;
   total: number;
   state: TransferState;

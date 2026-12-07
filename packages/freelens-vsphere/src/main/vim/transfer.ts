@@ -28,6 +28,8 @@ export interface TransferEndpoint extends TlsOptions {
 export interface TransferOwner {
   send(channel: string, ...args: unknown[]): void;
   isDestroyed?(): boolean;
+  once?(event: string, listener: () => void): unknown;
+  removeListener?(event: string, listener: () => void): unknown;
 }
 
 /** Path and query of a datastore file: every segment encoded, datacenter path and datastore name as query. */
@@ -57,6 +59,8 @@ export async function datacenterPath(s: VimCaller, dcId: string): Promise<string
 
 export interface TransferJob {
   id: string;
+  /** Base name of the file, shown by the renderer. */
+  name: string;
   hostId: string;
   owner: TransferOwner;
   endpoint: TransferEndpoint;
@@ -119,6 +123,9 @@ export class TransferManager {
     let req: ReturnType<typeof https.request> | undefined;
     let res: IncomingMessage | undefined;
     let file: fs.ReadStream | fs.WriteStream | undefined;
+    let partOwned = false;
+    let renaming = false;
+    let cancelAfterRename = false;
     const part = job.method === "GET" ? `${job.localPath}.part` : undefined;
 
     const send = (ev: TransferEvent) => {
@@ -132,10 +139,12 @@ export class TransferManager {
       const t = this.now();
       if (t - lastSent < this.progressMs) return;
       lastSent = t;
-      send({ id: job.id, done, total, state: "running" });
+      send({ id: job.id, name: job.name, done, total, state: "running" });
     };
+    const onGone = () => this.cancel(job.id, job.owner);
     const teardown = () => {
       this.active.delete(job.id);
+      job.owner.removeListener?.("destroyed", onGone);
       req?.destroy();
       res?.destroy();
       file?.destroy();
@@ -145,8 +154,8 @@ export class TransferManager {
       finished = true;
       teardown();
       const final = async () => {
-        if (part && state !== "done") await unlink(part);
-        send({ id: job.id, done, total, state, ...(error ? { error } : {}) });
+        if (part && partOwned && state !== "done") await unlink(part);
+        send({ id: job.id, name: job.name, done, total, state, ...(error ? { error } : {}) });
       };
       void final();
     };
@@ -154,7 +163,16 @@ export class TransferManager {
     const http = (status: number) =>
       fail(new TransportError(status === 401 || status === 403 ? EXPIRED : `erreur HTTP ${status}`));
 
-    this.active.set(job.id, { hostId: job.hostId, owner: job.owner, abort: () => end("cancelled") });
+    this.active.set(job.id, {
+      hostId: job.hostId,
+      owner: job.owner,
+      abort: () => {
+        // The file is already being moved to its place: the transfer is done, say so.
+        if (renaming) cancelAfterRename = true;
+        else end("cancelled");
+      },
+    });
+    job.owner.once?.("destroyed", onGone);
 
     const headers: Record<string, string | number> = { Cookie: cookie };
     if (job.method === "PUT") {
@@ -176,7 +194,7 @@ export class TransferManager {
     }
     req.setTimeout(this.idleMs, () => fail(new TransportError("delai depasse")));
     req.on("error", fail);
-    send({ id: job.id, done: 0, total, state: "running" });
+    send({ id: job.id, name: job.name, done: 0, total, state: "running" });
     lastSent = this.now();
 
     if (job.method === "PUT") {
@@ -190,7 +208,7 @@ export class TransferManager {
         r.on("end", () => {
           const status = r.statusCode ?? 0;
           if (status < 200 || status > 299) return http(status);
-          if (done !== total) return fail(new TransportError("fichier local modifie pendant le transfert"));
+          if (done !== total) return fail(new TransportError("fichier local modifie pendant l envoi"));
           end("done");
         });
       });
@@ -199,21 +217,38 @@ export class TransferManager {
         progress();
       });
       input.on("error", () => fail(new TransportError("lecture du fichier local impossible")));
+      input.on("end", () => {
+        if (done !== total) fail(new TransportError("fichier local modifie pendant l envoi"));
+      });
       if ((job.size ?? 0) === 0) req.end();
       else input.pipe(req);
       return;
     }
 
-    const out = fs.createWriteStream(part as string, { flags: "w" });
+    const out = fs.createWriteStream(part as string, { flags: "wx", mode: 0o600 });
     file = out;
-    out.on("error", () => fail(new TransportError("ecriture du fichier local impossible")));
+    out.on("open", () => {
+      partOwned = true;
+    });
+    out.on("error", (e: NodeJS.ErrnoException) =>
+      fail(
+        new TransportError(
+          e.code === "EEXIST" ? "un fichier .part existe deja a cet endroit" : "ecriture du fichier local impossible",
+        ),
+      ),
+    );
     out.on("finish", () => {
       if (finished) return;
       if (total > 0 && done !== total) return fail(new TransportError("transfert incomplet"));
+      renaming = true;
       fs.promises
         .rename(part as string, job.localPath)
         .then(() => end("done"))
-        .catch(() => fail(new TransportError("ecriture du fichier local impossible")));
+        .catch(() => {
+          renaming = false;
+          if (cancelAfterRename) end("cancelled");
+          else fail(new TransportError("ecriture du fichier local impossible"));
+        });
     });
     req.on("response", (r) => {
       res = r;
@@ -236,9 +271,9 @@ export class TransferManager {
   }
 
   /** Only the view that started the transfer can cancel it. */
-  cancel(id: string, owner?: TransferOwner): void {
+  cancel(id: string, owner: TransferOwner | undefined): void {
     const a = this.active.get(id);
-    if (a && (!owner || a.owner === owner)) a.abort();
+    if (a && owner && a.owner === owner) a.abort();
   }
 
   cancelHost(hostId: string): void {

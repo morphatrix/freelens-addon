@@ -12,7 +12,7 @@ const REF = "session[52cfaaf0-5333-e9e8-21da-97d2f902b71f]5204d5ea-9786-6cc9-61f
 const RP = (inner: string) =>
   `<RetrievePropertiesExResponse><returnval>${inner}</returnval></RetrievePropertiesExResponse>`;
 
-function setup(vmx: string[] = [], tr?: Partial<StorageTransfers> & { started?: unknown[] }) {
+function setup(vmx: string[] = [], tr?: Partial<StorageTransfers> & { started?: unknown[]; address?: string }) {
   const handlers = new Map<string, (...a: any[]) => Promise<unknown>>();
   const bodies: string[] = [];
   const answer = (b: string): string => {
@@ -85,7 +85,7 @@ function setup(vmx: string[] = [], tr?: Partial<StorageTransfers> & { started?: 
           transfers: {
             manager: { start: (j: unknown) => tr.started?.push(j), cancel: () => undefined },
             dialogs: tr.dialogs as never,
-            endpoint: () => ({ address: "vc", port: 443 }),
+            endpoint: () => ({ address: tr.address ?? "vc", port: 443 }),
             newId: () => "tid",
             onFrom: (ch: string, fn: (...a: any[]) => unknown) =>
               handlers.set(ch, async (...a) => fn({ send: () => undefined }, ...a)),
@@ -159,7 +159,7 @@ describe("transfer handlers", () => {
     const t = setup([], { started, dialogs: dialogs as never });
     await expect(t.call(IPC.dsUpload, "h1", "datastore-13", "")).rejects.toThrow("un fichier nomme test existe deja");
     expect(started).toHaveLength(0);
-    expect(await t.call(IPC.dsUpload, "h1", "datastore-13", "", true)).toBe("tid");
+    expect(await t.call(IPC.dsUpload, "h1", "datastore-13", "", true)).toEqual({ id: "tid", name: "test" });
     expect(started[0]).toMatchObject({
       method: "PUT",
       path: "/folder/test?dcPath=Datacenter&dsName=Datastore",
@@ -185,5 +185,23 @@ describe("transfer handlers", () => {
     await expect(t.call(IPC.dsDownload, "h1", "datastore-13", "../x")).rejects.toThrow("chemin de datastore invalide");
     await expect(t.call(IPC.dsDownload, "h1", "datastore-13", "")).rejects.toThrow("chemin de datastore invalide");
     expect(started).toHaveLength(0);
+  });
+
+  it("refuses to start when the host endpoint changes while the dialog is open", async () => {
+    const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ds-up-")), "other");
+    fs.writeFileSync(f, "x");
+    const started: unknown[] = [];
+    const cfg: { address?: string; started: unknown[]; dialogs?: never } = { started };
+    cfg.dialogs = {
+      open: async () => {
+        cfg.address = "elsewhere";
+        return f;
+      },
+      save: async () => undefined,
+    } as never;
+    const t = setup([], cfg);
+    await expect(t.call(IPC.dsUpload, "h1", "datastore-13", "")).rejects.toThrow("hote modifie pendant l operation");
+    expect(started).toHaveLength(0);
+    fs.rmSync(path.dirname(f), { recursive: true, force: true });
   });
 });

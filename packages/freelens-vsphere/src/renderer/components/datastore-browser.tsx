@@ -4,9 +4,16 @@ import { DS_PRIVILEGE, IPC } from "../../common/types";
 import { isDsSegment } from "../../common/validate";
 import { errorMessage, formatBytes, formatDate, uiError } from "../format";
 import { confirmText } from "./confirm";
-import { transferLabels } from "./transfers-panel";
 
-import type { DsEntry, DsListing, HostVisible, Privileges, TransferEvent, VsObject } from "../../common/types";
+import type {
+  DsEntry,
+  DsListing,
+  HostVisible,
+  Privileges,
+  TransferEvent,
+  TransferStart,
+  VsObject,
+} from "../../common/types";
 import type { IpcLike } from "../store";
 
 const { Button, Notifications } = Renderer.Component;
@@ -145,18 +152,20 @@ export function DatastoreBrowser({ ipc, hostId, ds, onPick, onTask }: DatastoreB
 
   const download = (e: DsEntry) =>
     guard(async () => {
-      const id: string | null = await ipc.invoke(IPC.dsDownload, hostId, ds.id, e.path);
-      if (id !== null) transferLabels.set(id, `Téléchargement de ${e.name}`);
+      await ipc.invoke(IPC.dsDownload, hostId, ds.id, e.path);
     });
 
   const upload = (overwrite: boolean): Promise<void> =>
     guard(async () => {
       try {
-        const id: string | null = await ipc.invoke(IPC.dsUpload, hostId, ds.id, path, overwrite ? true : undefined);
-        if (id !== null) {
-          started.current.add(id);
-          transferLabels.set(id, `Téléversement vers [${ds.name}] ${path}`);
-        }
+        const t: TransferStart | null = await ipc.invoke(
+          IPC.dsUpload,
+          hostId,
+          ds.id,
+          path,
+          overwrite ? true : undefined,
+        );
+        if (t !== null) started.current.add(t.id);
       } catch (e) {
         const m = EXISTS.exec(errorMessage(e));
         if (m === null || overwrite) throw e;

@@ -153,6 +153,7 @@ export default class VsphereMain extends Main.LensExtension {
       watcher,
       consoles,
       transfers: { manager: transfers, dialogs: transferDialogs },
+      cancelTransfers: (hostId) => transfers.cancelHost(hostId),
       closeConsoleWindows: (hostId) => consoleWindows.close(hostId),
       closeDetachedConsoles: (hostId) => detached.close(hostId),
       consoleDetach: (host, vm) => detached.open(host, vm),
@@ -166,6 +167,8 @@ export default class VsphereMain extends Main.LensExtension {
   }
 
   async onDeactivate(): Promise<void> {
+    this.transfers?.cancelAll();
+    this.transfers = undefined;
     this.consoles?.stopAll();
     this.consoles = undefined;
     this.consoleWindows?.close();

@@ -170,6 +170,7 @@ function harness(opts: HarnessOptions = {}) {
   consoles.stopVm.mockImplementation(() => void calls.push("stopVm"));
   const consoleDetach = vi.fn(async (_host: HostConfig, _vm: unknown): Promise<void> => void calls.push("detach"));
   const closeConsoleWindows = vi.fn();
+  const cancelTransfers = vi.fn();
   const endConsoles = (id: string, reason: string) => {
     consoles.stopHost(id, reason);
     closeConsoleWindows(id);
@@ -216,6 +217,7 @@ function harness(opts: HarnessOptions = {}) {
     consoleWindow,
     consoleDetach,
     closeConsoleWindows,
+    cancelTransfers,
   };
   registerHandlers({ handle: (ch, fn) => void handlers.set(ch, fn) }, deps);
   const call = (ch: string, ...a: unknown[]) => handlers.get(ch)!(undefined, ...a);
@@ -233,6 +235,7 @@ function harness(opts: HarnessOptions = {}) {
     consoleDetach,
     calls,
     closeConsoleWindows,
+    cancelTransfers,
     hosts,
     secrets,
     srv,
@@ -1076,6 +1079,7 @@ describe("console", () => {
     await h.call(IPC.hostsDelete, ID1);
     expect(h.consoles.stopHost).toHaveBeenCalledWith(ID1, CONSOLE_HOST_CHANGED);
     expect(h.closeConsoleWindows).toHaveBeenCalledWith(ID1);
+    expect(h.cancelTransfers).toHaveBeenCalledWith(ID1);
   });
 
   it("hostsSave stops the consoles when the session is replaced, not on a rename", async () => {
@@ -1083,7 +1087,9 @@ describe("console", () => {
     await h.call(IPC.hostsSave, draft({ id: ID1, name: "Renamed" }));
     expect(h.consoles.stopHost).not.toHaveBeenCalled();
     expect(h.closeConsoleWindows).not.toHaveBeenCalled();
+    expect(h.cancelTransfers).not.toHaveBeenCalled();
     await h.call(IPC.hostsSave, draft({ id: ID1, password: PW2 }));
+    expect(h.cancelTransfers).toHaveBeenCalledWith(ID1);
     expect(h.consoles.stopHost).toHaveBeenCalledWith(ID1, CONSOLE_HOST_CHANGED);
     expect(h.closeConsoleWindows).toHaveBeenCalledWith(ID1);
     h.consoles.stopHost.mockClear();

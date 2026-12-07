@@ -17,11 +17,10 @@ vi.mock("@freelensapp/extensions", () => ({
 }));
 
 import { IPC } from "../../common/types";
-import { percentOf, TransfersPanel, transferLabels } from "./transfers-panel";
+import { percentOf, TransfersPanel } from "./transfers-panel";
 
 afterEach(() => {
   cleanup();
-  transferLabels.clear();
 });
 
 function setup() {
@@ -45,9 +44,8 @@ describe("TransfersPanel", () => {
   it("draws nothing until a transfer is reported, then shows progress and cancels", () => {
     const { invoke, emit, r } = setup();
     expect(r.container.textContent).toBe("");
-    transferLabels.set("t1", "Téléchargement de a.iso");
-    emit({ id: "t1", done: 512, total: 1024, state: "running" });
-    expect(screen.getByTestId("transfer-t1").textContent).toContain("Téléchargement de a.iso");
+    emit({ id: "t1", name: "a.iso", done: 512, total: 1024, state: "running" });
+    expect(screen.getByTestId("transfer-t1").textContent).toContain("a.iso");
     expect(screen.getByTestId("transfer-t1").textContent).toContain("En cours 50 %");
     fireEvent.click(screen.getByText("Annuler"));
     expect(invoke).toHaveBeenCalledWith(IPC.transferCancel, "t1");
@@ -55,10 +53,10 @@ describe("TransfersPanel", () => {
 
   it("shows the end state and the error, without a cancel button, and clears the finished ones", () => {
     const { emit } = setup();
-    emit({ id: "t1", done: 10, total: 100, state: "error", error: "session expiree ou droit manquant" });
+    emit({ id: "t1", name: "a.iso", done: 10, total: 100, state: "error", error: "session expiree ou droit manquant" });
     expect(screen.getByTestId("transfer-t1").textContent).toContain("Session expirée ou droit manquant.");
     expect(screen.queryByText("Annuler")).toBeNull();
-    emit({ id: "t2", done: 5, total: 0, state: "running" });
+    emit({ id: "t2", name: "b.iso", done: 5, total: 0, state: "running" });
     fireEvent.click(screen.getByText("Effacer les terminés"));
     expect(screen.queryByTestId("transfer-t1")).toBeNull();
     expect(screen.getByTestId("transfer-t2")).toBeTruthy();
