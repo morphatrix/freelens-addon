@@ -227,6 +227,15 @@ const UI_ERRORS: Record<string, string> = {
   "gestionnaire de fichiers indisponible sur ce serveur": "Gestionnaire de fichiers indisponible sur ce serveur.",
   "confirmation expiree": "Confirmation expirée : recommencez le téléversement.",
   "hote modifie pendant l operation": "Hôte modifié pendant l’opération.",
+  "nom de role invalide, 1 a 80 caracteres": "Nom de rôle invalide, 1 à 80 caractères.",
+  "un role porte deja ce nom": "Un rôle porte déjà ce nom.",
+  "role introuvable": "Rôle introuvable.",
+  "role systeme en lecture seule": "Rôle système en lecture seule.",
+  "identifiant de role invalide": "Identifiant de rôle invalide.",
+  "liste de privileges invalide": "Liste de privilèges invalide.",
+  "privilege invalide": "Privilège invalide.",
+  "retrait refuse : role utilise par des permissions":
+    "Retrait refusé : le rôle est utilisé par des permissions. Retirez-les d’abord.",
   "session expiree ou droit manquant": "Session expirée ou droit manquant.",
 };
 
@@ -240,6 +249,7 @@ const UI_PATTERNS: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/^connexion impossible: (.+)$/, (m) => `Connexion impossible : ${m[1]}`],
   [/^ESXi muet \((.+)\)$/, () => "L’ESXi ne répond pas sur la console"],
   [/^un fichier nomme (.+) existe deja$/, (m) => `Un fichier nommé ${m[1]} existe déjà.`],
+  [/^privilege inconnu : (.+)$/, (m) => `Privilège inconnu : ${m[1]}`],
   [/^timeout apres (\d+) ms$/, (m) => `Délai dépassé (${m[1]} ms)`],
 ];
 

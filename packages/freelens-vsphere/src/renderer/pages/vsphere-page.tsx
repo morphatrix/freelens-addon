@@ -3,6 +3,7 @@ import { observer } from "mobx-react";
 import { useEffect, useState } from "react";
 import { svgDataUri, VSPHERE_MARK_SVG } from "../../common/logo";
 import { VM_PRIVILEGE } from "../../common/types";
+import { AdminPage } from "../components/admin/admin-page";
 import { AuthBanner } from "../components/auth-banner";
 import { CONSOLE_ZONE_ATTR } from "../components/console-panel";
 import { CreateVmWizard } from "../components/create-vm-wizard";
@@ -43,6 +44,7 @@ export const VspherePage = observer(({ ipc }: VspherePageProps) => {
   const [task, setTask] = useState<string | null>(null);
   const [unblocking, setUnblocking] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [admin, setAdmin] = useState(false);
 
   useEffect(() => {
     const dispose = store.attach(ipc);
@@ -56,6 +58,7 @@ export const VspherePage = observer(({ ipc }: VspherePageProps) => {
   useEffect(() => {
     setTask(null);
     setCreating(false);
+    setAdmin(false);
   }, [store.selectedHostId]);
 
   const openHostForm = (host?: HostConfig) => setHostForm({ key: Date.now(), ...(host ? { host } : {}) });
@@ -188,12 +191,23 @@ export const VspherePage = observer(({ ipc }: VspherePageProps) => {
                 </span>
               )}
             </h2>
-            {TYPE_FILTERS.map(([t, label]) => (
-              <Button key={t} primary={store.typeFilter === t} label={label} onClick={() => store.setTypeFilter(t)} />
-            ))}
-            <div style={{ flex: "0 1 220px", minWidth: 120 }}>
-              <SearchInput value={store.filter} onChange={(v) => store.setFilter(v)} placeholder="Filtrer" />
-            </div>
+            {host && (
+              <Button
+                primary={admin}
+                label="Administration"
+                onClick={() => setAdmin((a) => !a)}
+                tooltip="Rôles, permissions, alarmes, licences, santé"
+              />
+            )}
+            {!admin &&
+              TYPE_FILTERS.map(([t, label]) => (
+                <Button key={t} primary={store.typeFilter === t} label={label} onClick={() => store.setTypeFilter(t)} />
+              ))}
+            {!admin && (
+              <div style={{ flex: "0 1 220px", minWidth: 120 }}>
+                <SearchInput value={store.filter} onChange={(v) => store.setFilter(v)} placeholder="Filtrer" />
+              </div>
+            )}
             <Button
               label="Nouvelle VM"
               disabled={newVmOff !== undefined}
@@ -222,10 +236,11 @@ export const VspherePage = observer(({ ipc }: VspherePageProps) => {
           {state?.status === "down" && (
             <div style={{ color: "var(--colorError)", marginBottom: 12 }}>{uiError(state.error ?? "injoignable")}</div>
           )}
-          {host && store.objects.length === 0 && state?.status !== "down" && state?.status !== "auth" && (
+          {host && admin && <AdminPage store={store} ipc={ipc} hostId={host.id} />}
+          {host && !admin && store.objects.length === 0 && state?.status !== "down" && state?.status !== "auth" && (
             <Spinner center />
           )}
-          {host && store.objects.length > 0 && (
+          {host && !admin && store.objects.length > 0 && (
             <div style={{ minWidth: 0, overflowX: "auto" }}>
               <ResourceTable
                 objects={store.visibleObjects}

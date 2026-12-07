@@ -662,7 +662,7 @@ describe("privileges", () => {
     expect(p["vm-14"]?.["VirtualMachine.Interact.PowerOn"]).toBe(true);
     expect(Object.keys(p).sort()).toEqual(["host-9", "vm-14"]);
     const body = h.srv.bodies.find((b) => b.startsWith("<HasPrivilegeOnEntities>")) ?? "";
-    expect(body.match(/<privId>/g)).toHaveLength(31);
+    expect(body.match(/<privId>/g)).toHaveLength(32);
     expect(body).toContain(`<privId>${CONSOLE_PRIVILEGE}</privId>`);
     expect(body.match(/<entity /g)).toHaveLength(2);
     expect(body).not.toContain("../x");

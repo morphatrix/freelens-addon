@@ -139,6 +139,28 @@ export const DS_PRIVILEGE = {
   fileManagement: "Datastore.FileManagement",
 } as const;
 
+/** vCenter privilege checked on the root folder before offering the role actions. */
+export const ROLE_PRIVILEGE = "Authorization.ModifyRoles";
+
+/** Privileges that vCenter adds to every role. */
+export const ALWAYS_PRIVILEGES = ["System.Anonymous", "System.Read", "System.View"] as const;
+
+/** A vCenter role; system roles (negative id or flagged) are read-only. */
+export interface VsRole {
+  id: number;
+  name: string;
+  summary: string;
+  system: boolean;
+  privileges: string[];
+}
+
+/** One entry of the vCenter privilege catalog; group is the privilege group name, or the prefix before the first dot. */
+export interface VsPrivilege {
+  id: string;
+  group: string;
+  name: string;
+}
+
 /** vCenter privilege checked on the host before offering the standard port group actions. */
 export const NET_PRIVILEGE = "Host.Config.Network";
 
@@ -436,6 +458,12 @@ export const IPC = {
   portgroupUpdate: "net:pg-update",
   portgroupRemove: "net:pg-remove",
   dvsInfo: "net:dvs-info",
+  adminRoot: "admin:root",
+  rolesList: "admin:roles-list",
+  privilegeCatalog: "admin:privilege-catalog",
+  roleCreate: "admin:role-create",
+  roleUpdate: "admin:role-update",
+  roleRemove: "admin:role-remove",
   hostVisible: "host:visible",
   privileges: "privileges:get",
   taskInfo: "task:info",
