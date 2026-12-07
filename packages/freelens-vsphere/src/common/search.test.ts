@@ -42,6 +42,20 @@ describe("matchRange", () => {
   });
 });
 
+describe("searchEntries ip ranking", () => {
+  const ipOnly = (name: string, ip: string): SearchEntry => ({ hostId: "h1", id: `vm/${name}`, name, kind: "vm", ip });
+  const n = (name: string): SearchEntry => ({ hostId: "h1", id: `vm/${name}`, name, kind: "vm" });
+  it("une requete de nom ne remonte pas une VM sans nom correspondant", () => {
+    const r = searchEntries([ipOnly("aaa", "10.0.0.5"), n("zzz-web"), n("web-1")], "web", 50);
+    expect(r.hits.map((h) => h.name)).toEqual(["web-1", "zzz-web"]);
+  });
+  it("les correspondances IP seules viennent apres les noms", () => {
+    const r = searchEntries([ipOnly("aaa", "10.0.0.5"), n("10-gw"), n("zz-10")], "10", 50);
+    expect(r.hits.map((h) => h.name)).toEqual(["10-gw", "zz-10", "aaa"]);
+    expect(r.total).toBe(3);
+  });
+});
+
 describe("searchEntries ip", () => {
   it("trouve par prefixe d IP", () => {
     const vm = { hostId: "h1", id: "vm-14", name: "test", kind: "vm", ip: "10.0.0.120" } as SearchEntry;
@@ -62,5 +76,9 @@ describe("entriesFromInventory", () => {
       { hostId: "h1", id: "vm-14", name: "test", kind: "vm", node: "esx1", status: "poweredOn", ip: "10.0.0.120" },
       { hostId: "h1", id: "vm-20", name: "tpl", kind: "template" },
     ]);
+  });
+  it("n ajoute pas node quand l hote est introuvable", () => {
+    const objs = [{ id: "vm-1", kind: "vm", name: "orphan", host: "host-x" }] as VsObject[];
+    expect(entriesFromInventory("h1", objs)).toStrictEqual([{ hostId: "h1", id: "vm-1", name: "orphan", kind: "vm" }]);
   });
 });

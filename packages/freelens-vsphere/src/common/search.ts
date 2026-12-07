@@ -37,14 +37,14 @@ export function searchEntries(
   const rawQuery = query.trim();
   const q = normalize(rawQuery);
   if (q.length < MIN_QUERY) return { hits: [], total: 0 };
-  const found: { entry: SearchEntry; norm: string; start: boolean }[] = [];
+  const found: { entry: SearchEntry; norm: string; tier: number }[] = [];
   for (const entry of entries) {
     const norm = normalize(entry.name);
-    if (norm.includes(q)) found.push({ entry, norm, start: norm.startsWith(q) });
-    else if (entry.ip?.startsWith(rawQuery)) found.push({ entry, norm, start: false });
+    if (norm.includes(q)) found.push({ entry, norm, tier: norm.startsWith(q) ? 0 : 1 });
+    else if (entry.ip?.startsWith(rawQuery)) found.push({ entry, norm, tier: 2 });
   }
   found.sort((a, b) => {
-    if (a.start !== b.start) return a.start ? -1 : 1;
+    if (a.tier !== b.tier) return a.tier - b.tier;
     const byName = a.entry.name.localeCompare(b.entry.name);
     if (byName !== 0) return byName;
     return a.entry.hostId < b.entry.hostId ? -1 : a.entry.hostId > b.entry.hostId ? 1 : 0;
