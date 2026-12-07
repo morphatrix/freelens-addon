@@ -29,6 +29,7 @@ interface Runtime {
   inflight: boolean;
   rerun: boolean;
   forceIndex: boolean;
+  indexTriedAt?: number;
   timer?: unknown;
 }
 
@@ -231,6 +232,8 @@ export class HostWatcher {
       } else {
         const index = this.deps.index;
         if (index && this.indexDue(rt, index)) {
+          rt.indexTriedAt = this.now();
+          rt.forceIndex = false;
           const resources = parseResources(await t.request("GET", "/cluster/resources"));
           if (!this.current(rt, gen)) return;
           index.set(id, entriesFromResources(id, resources), this.now());
@@ -253,7 +256,8 @@ export class HostWatcher {
   private indexDue(rt: Runtime, index: Pick<SearchIndex, "indexedAt">): boolean {
     if (rt.forceIndex) return true;
     const at = index.indexedAt(rt.host.id);
-    return at === undefined || this.now() - at >= INDEX_INTERVAL_MS;
+    const last = Math.max(at ?? -Infinity, rt.indexTriedAt ?? -Infinity);
+    return this.now() - last >= INDEX_INTERVAL_MS;
   }
 
   private async readVersion(t: PveTransport, strict = false): Promise<string | undefined> {

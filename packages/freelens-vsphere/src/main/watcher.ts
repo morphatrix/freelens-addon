@@ -59,6 +59,7 @@ interface Runtime {
   forceIndex: boolean;
   /** Bumped at each force request, to tell a request made during a read from the one that read serves. */
   forceSeq: number;
+  indexTriedAt?: number;
   timer?: unknown;
   tasks: Map<string, VsTask>;
 }
@@ -301,7 +302,8 @@ export class HostWatcher {
   private indexDue(rt: Runtime, index: Pick<SearchIndex, "indexedAt">): boolean {
     if (rt.forceIndex) return true;
     const at = index.indexedAt(rt.host.id);
-    return at === undefined || this.now() - at >= INDEX_INTERVAL_MS;
+    const last = Math.max(at ?? -Infinity, rt.indexTriedAt ?? -Infinity);
+    return this.now() - last >= INDEX_INTERVAL_MS;
   }
 
   /** Stores a read; the force flag is cleared only if no refresh set it again while the read was in flight. */
@@ -339,6 +341,8 @@ export class HostWatcher {
         if (!this.current(rt, gen) || this.selected !== id) return;
         this.safeEmit(IPC.evTasks, id, this.mergeTasks(rt, tasks));
       } else if (index && this.indexDue(rt, index)) {
+        rt.indexTriedAt = this.now();
+        rt.forceIndex = false;
         const seq = rt.forceSeq;
         const objs = await this.inventory(s);
         if (!this.current(rt, gen)) return;

@@ -652,6 +652,28 @@ describe("HostWatcher", () => {
       w.stop();
     });
 
+    it("after a failed background read, the next poll does CurrentTime only and the read is retried at +300 s", async () => {
+      const a = api({
+        inventory: () => {
+          throw new Error("boom");
+        },
+      });
+      const ix = spyIndex();
+      const { w } = setup([host("a")], { a: session() }, { a: a.a }, { index: ix.real });
+      w.start();
+      await flush();
+      expect(reads(a.log)).toBe(1);
+      expect(w.states()[0]?.status).toBe("down");
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(reads(a.log)).toBe(1);
+      expect(a.log.filter((l) => l === "time")).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(INDEX_INTERVAL_MS - 60_000);
+      expect(reads(a.log)).toBe(1);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(reads(a.log)).toBe(2);
+      w.stop();
+    });
+
     it("a host in auth with a due index gets no request at all", async () => {
       const s = session();
       s.authRefused = true;

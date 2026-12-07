@@ -404,4 +404,33 @@ describe("HostWatcher search index", () => {
     expect(index.drop).not.toHaveBeenCalled();
     w.stop();
   });
+
+  it("apres un echec de lecture de fond : /version seul a +30 s, relecture a +300 s", async () => {
+    const a = table(selectedAnswers);
+    const b = table({
+      "/cluster/resources": () => {
+        throw new Error("boom");
+      },
+      "/version": () => ({ version: "8.1" }),
+    });
+    const { w, clock } = indexSetup([host("a"), host("b")], { a: a.t, b: b.t });
+    w.start();
+    w.select("a");
+    await flush();
+    expect(b.seen).toEqual(["/cluster/resources"]);
+    b.seen.length = 0;
+    clock.now += 30_000;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(b.seen).toEqual(["/version"]);
+    b.seen.length = 0;
+    for (let i = 0; i < 8; i++) {
+      clock.now += 30_000;
+      await vi.advanceTimersByTimeAsync(30_000);
+    }
+    expect(b.seen.filter((p) => p === "/cluster/resources")).toEqual([]);
+    clock.now += 30_000;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(b.seen.filter((p) => p === "/cluster/resources")).toHaveLength(1);
+    w.stop();
+  });
 });
