@@ -74,6 +74,8 @@ describe("VimSession sur serveur local", () => {
       taskManager: "TaskManager",
       eventManager: "EventManager",
       authorizationManager: "AuthorizationManager",
+      alarmManager: "AlarmManager",
+      licenseManager: "LicenseManager",
       fileManager: "FileManager",
     });
   });

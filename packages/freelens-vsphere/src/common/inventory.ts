@@ -62,6 +62,7 @@ export function parseObjects(nodes: XmlNode[]): VsObject[] {
       if (v !== undefined) o[k] = v;
     };
     set("parent", s("parent"));
+    if (kind === "host" || kind === "datastore") set("overallStatus", s("overallStatus")?.trim());
     if (kind === "vm") {
       set("resourcePool", s("resourcePool"));
       set("host", s("runtime.host"));

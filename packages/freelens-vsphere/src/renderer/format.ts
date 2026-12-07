@@ -241,6 +241,9 @@ const UI_ERRORS: Record<string, string> = {
   "parametre invalide": "Paramètre invalide.",
   "perte d acces possible : confirmation requise":
     "Vous risquez de perdre l’accès à ce vCenter : confirmation requise.",
+  "identifiant d alarme invalide": "Identifiant d’alarme invalide.",
+  "gestionnaire d alarmes indisponible": "Gestionnaire d’alarmes indisponible sur ce serveur.",
+  "gestionnaire de licences indisponible": "Gestionnaire de licences indisponible sur ce serveur.",
   "session expiree ou droit manquant": "Session expirée ou droit manquant.",
 };
 

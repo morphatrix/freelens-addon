@@ -4,7 +4,7 @@ import { child, children, text, xmlEscape } from "../../common/xml";
 import { propSet, retrieveAll } from "./inventory";
 import { fetchPropNodes } from "./props";
 
-import type { VsPermission, VsPrivilege, VsRole } from "../../common/types";
+import type { VsAlarm, VsLicense, VsLicenses, VsPermission, VsPrivilege, VsRole } from "../../common/types";
 import type { XmlNode } from "../../common/xml";
 import type { VimCaller } from "./inventory";
 
@@ -130,17 +130,22 @@ export function parsePermissions(nodes: XmlNode[]): VsPermission[] {
 }
 
 /** Names of the objects, read by batches; an object that cannot be read keeps its id as name. */
-export async function readNames(s: VimCaller, ids: readonly string[]): Promise<Map<string, string>> {
+export async function readNames(
+  s: VimCaller,
+  ids: readonly string[],
+  path = "name",
+  typeOf: (id: string) => string | undefined = moRefType,
+): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   const typed = [...new Set(ids)].flatMap((id) => {
-    const type = moRefType(id);
+    const type = typeOf(id);
     return type === undefined ? [] : [{ id, type }];
   });
   for (let i = 0; i < typed.length; i += NAME_BATCH) {
     const batch = typed.slice(i, i + NAME_BATCH);
     const types = [...new Set(batch.map((b) => b.type))];
     const spec =
-      `<specSet>${types.map((t) => propSet(t, ["name"])).join("")}` +
+      `<specSet>${types.map((t) => propSet(t, [path])).join("")}` +
       batch
         .map(
           (b) => `<objectSet><obj type="${xmlEscape(b.type)}">${xmlEscape(b.id)}</obj><skip>false</skip></objectSet>`,
@@ -151,7 +156,7 @@ export async function readNames(s: VimCaller, ids: readonly string[]): Promise<M
       for (const o of await retrieveAll(s, spec)) {
         const id = child(o, "obj")?.text.trim();
         const name = children(o, "propSet")
-          .map((ps) => (text(ps, "name") === "name" ? child(ps, "val")?.text : undefined))
+          .map((ps) => (text(ps, "name") === path ? child(ps, "val")?.text : undefined))
           .find((v) => v !== undefined);
         if (id && name) out.set(id, name);
       }
@@ -216,3 +221,145 @@ export const removePermissionBody = (
   `<RemoveEntityPermission><_this type="AuthorizationManager">${xmlEscape(am)}</_this>` +
   `<entity type="${xmlEscape(entity.type)}">${xmlEscape(entity.id)}</entity>` +
   `<user>${xmlEscape(principal)}</user><isGroup>${group}</isGroup></RemoveEntityPermission>`;
+
+const STATUS_RANK: Record<string, number> = { red: 0, yellow: 1, gray: 2 };
+const ALARM_REF = /^alarm-\d+$/;
+const KEY_TAIL = 5;
+
+/** AlarmState elements; green states are not alarms, a state without alarm or entity is skipped. */
+export function parseAlarmStates(val: XmlNode | undefined): VsAlarm[] {
+  if (!val) return [];
+  const out: VsAlarm[] = [];
+  for (const a of children(val, "AlarmState")) {
+    const status = text(a, "overallStatus")?.trim();
+    const alarm = text(a, "alarm")?.trim();
+    const entity = text(a, "entity")?.trim();
+    const key = text(a, "key")?.trim();
+    if (!key || !alarm || !entity || !ALARM_REF.test(alarm) || moRefType(entity) === undefined) continue;
+    if (status !== "red" && status !== "yellow" && status !== "gray") continue;
+    out.push({
+      key,
+      alarm,
+      alarmName: alarm,
+      entity,
+      entityName: entity,
+      status,
+      time: text(a, "time")?.trim() ?? "",
+      acknowledged: text(a, "acknowledged")?.trim() === "true",
+    });
+  }
+  return out;
+}
+
+/** Red first, then yellow, then gray; newest first inside a status. */
+export function sortAlarms(list: VsAlarm[]): VsAlarm[] {
+  return [...list].sort(
+    (a, b) =>
+      (STATUS_RANK[a.status] ?? 9) - (STATUS_RANK[b.status] ?? 9) || (a.time < b.time ? 1 : a.time > b.time ? -1 : 0),
+  );
+}
+
+/** Alarms triggered on the vCenter and its descendants, with alarm and object names read in batches. */
+export async function readTriggeredAlarms(s: VimCaller): Promise<VsAlarm[]> {
+  const root = (await s.serviceContent()).rootFolder;
+  const got = await fetchPropNodes(s, "Folder", root, ["triggeredAlarmState"]);
+  const raw = parseAlarmStates(got.get("triggeredAlarmState"));
+  if (raw.length === 0) return [];
+  const [alarmNames, entityNames] = await Promise.all([
+    readNames(
+      s,
+      raw.map((a) => a.alarm),
+      "info.name",
+      (id) => (ALARM_REF.test(id) ? "Alarm" : undefined),
+    ),
+    readNames(
+      s,
+      raw.map((a) => a.entity),
+    ),
+  ]);
+  return sortAlarms(
+    raw.map((a) => ({
+      ...a,
+      alarmName: alarmNames.get(a.alarm) ?? a.alarm,
+      entityName: entityNames.get(a.entity) ?? a.entity,
+    })),
+  );
+}
+
+/** A triggered alarm reference sent by the renderer: alarm id and the object it is triggered on. */
+export function checkAlarmRef(
+  alarm: unknown,
+  entity: unknown,
+): { alarm: string; entity: { id: string; type: string } } {
+  if (typeof alarm !== "string" || !ALARM_REF.test(alarm)) throw new Error("identifiant d alarme invalide");
+  return { alarm, entity: checkEntity(entity) };
+}
+
+export const acknowledgeAlarmBody = (am: string, alarm: string, entity: { id: string; type: string }): string =>
+  `<AcknowledgeAlarm><_this type="AlarmManager">${xmlEscape(am)}</_this><alarm type="Alarm">${xmlEscape(alarm)}</alarm>` +
+  `<entity type="${xmlEscape(entity.type)}">${xmlEscape(entity.id)}</entity></AcknowledgeAlarm>`;
+
+export const resetAlarmBody = (am: string, alarm: string, entity: { id: string; type: string }): string =>
+  `<SetAlarmStatus><_this type="AlarmManager">${xmlEscape(am)}</_this><alarm type="Alarm">${xmlEscape(alarm)}</alarm>` +
+  `<entity type="${xmlEscape(entity.type)}">${xmlEscape(entity.id)}</entity><status>green</status></SetAlarmStatus>`;
+
+const kvValue = (props: XmlNode[], key: string): string | undefined =>
+  props
+    .filter((p) => text(p, "key")?.trim() === key)
+    .map((p) => child(p, "value")?.text.trim())
+    .find((v) => v !== undefined && v !== "");
+
+/** Key reduced to its last characters; the full key is never kept. */
+export const maskKey = (key: string): string => key.trim().slice(-KEY_TAIL);
+
+/** LicenseManagerLicenseInfo elements; the license key is cut to keyTail here, before anything leaves main. */
+export function parseLicenses(val: XmlNode | undefined): VsLicense[] {
+  if (!val) return [];
+  const out: VsLicense[] = [];
+  for (const l of children(val, "LicenseManagerLicenseInfo")) {
+    const total = Number(text(l, "total")?.trim());
+    const used = Number(text(l, "used")?.trim());
+    const costUnit = text(l, "costUnit")?.trim();
+    const expires = kvValue(children(l, "properties"), "expirationDate");
+    out.push({
+      name: text(l, "name")?.trim() ?? "",
+      edition: text(l, "editionKey")?.trim() ?? "",
+      keyTail: maskKey(text(l, "licenseKey") ?? ""),
+      total: Number.isFinite(total) ? total : 0,
+      ...(text(l, "used")?.trim() && Number.isFinite(used) ? { used } : {}),
+      ...(costUnit ? { costUnit } : {}),
+      ...(expires ? { expires } : {}),
+    });
+  }
+  return out;
+}
+
+/** Hours left of the evaluation: expirationHours, else expirationMinutes rounded up to an hour. */
+export function parseEvaluationHours(val: XmlNode | undefined): number | undefined {
+  if (!val) return undefined;
+  const props = children(val, "properties");
+  const hours = Number(kvValue(props, "expirationHours"));
+  if (kvValue(props, "expirationHours") !== undefined && Number.isFinite(hours)) return Math.max(0, hours);
+  const mins = Number(kvValue(props, "expirationMinutes"));
+  return kvValue(props, "expirationMinutes") !== undefined && Number.isFinite(mins)
+    ? Math.max(0, Math.ceil(mins / 60))
+    : undefined;
+}
+
+export async function readLicenses(s: VimCaller): Promise<VsLicenses> {
+  const lm = (await s.serviceContent()).licenseManager;
+  if (!lm) throw new Error("gestionnaire de licences indisponible");
+  const got = await fetchPropNodes(s, "LicenseManager", lm, ["licenses", "evaluation"]);
+  const evaluationHours = parseEvaluationHours(got.get("evaluation"));
+  return {
+    licenses: parseLicenses(got.get("licenses")),
+    ...(evaluationHours !== undefined ? { evaluationHours } : {}),
+  };
+}
+
+/** Overall status of the vCenter: the one of its root folder. */
+export async function readRootStatus(s: VimCaller): Promise<string> {
+  const root = (await s.serviceContent()).rootFolder;
+  const got = await fetchPropNodes(s, "Folder", root, ["overallStatus"]);
+  return got.get("overallStatus")?.text.trim() || "gray";
+}

@@ -77,6 +77,7 @@ describe("fetchInventory", () => {
       "summary.hardware.memorySize",
       "summary.freeSpace",
       "summary.accessible",
+      "overallStatus",
     ]) {
       expect(b).toContain(`<pathSet>${p}</pathSet>`);
     }

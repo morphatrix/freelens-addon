@@ -2,7 +2,7 @@
 
 Extension Freelens (API v2, Freelens 2.1.0) pour VMware vCenter.
 
-## Fonctionnalités 0.5.0
+## Fonctionnalités 0.6.0
 
 - Un ou plusieurs vCenter, avec arbre d'inventaire (datacenters, clusters, hôtes ESXi, VM) et tableau.
 - Métriques : CPU, mémoire, état, rafraîchis toutes les 5 s pour le vCenter sélectionné uniquement. Les autres vCenter ne sont interrogés que toutes les 30 s, pour leur seul état de connexion (`CurrentTime`), sans métriques.
@@ -20,6 +20,7 @@ Extension Freelens (API v2, Freelens 2.1.0) pour VMware vCenter.
 - Sélecteur d'ISO depuis la ligne CD d'une VM (voir Navigateur de datastore).
 - Section « Réseau » d'un hôte ESXi : vSwitches standard, groupes de ports (ajouter, modifier, supprimer), cartes physiques, interfaces VMkernel. Changer le VLAN d'un groupe de ports utilisé par une interface VMkernel ou des VM demande une confirmation explicite ; les groupes de ports uplink sont exclus (heuristique sur le nom).
 - Fiches de détail Network et groupe de ports distribué (DV portgroup).
+- Onglet « Administration » (voir Administration) : rôles (créer, modifier, supprimer ; rôles système en lecture seule), permissions (par objet, avec héritage, et vue globale), alarmes déclenchées (acquitter, remettre au vert), licences (lecture seule, clés masquées) et santé (état global, hôtes et datastores par couleur).
 
 ## Prérequis
 
@@ -63,12 +64,25 @@ Inventaire, métriques, tâches et événements : rôle en lecture seule (`Syste
 | Parcourir un datastore, téléverser, télécharger                   | `Datastore.Browse`                           |
 | Créer un dossier, supprimer des fichiers d'un datastore           | `Datastore.FileManagement`                   |
 | Gérer vSwitches, groupes de ports, VMkernel d'un hôte             | `Host.Config.Network`                        |
+| Créer, modifier, supprimer un rôle (vérifié sur la racine)        | `Authorization.ModifyRoles`                  |
+| Ajouter, modifier, retirer une permission (vérifié sur l'objet)   | `Authorization.ModifyPermissions`            |
+| Acquitter une alarme (vérifié sur l'objet de l'alarme)            | `Alarm.Acknowledge`                          |
+| Remettre une alarme au vert (vérifié sur l'objet de l'alarme)     | `Alarm.SetStatus`                            |
 
 Un compte en lecture seule fonctionne : les actions sont simplement grisées.
 
-Les privilèges de la 0.4 et de la 0.5 s'ajoutent aux précédents. Au-delà de ce que l'extension vérifie, le vCenter exige aussi des droits sur les objets cibles (datastore : `Datastore.AllocateSpace`, réseau : `Network.Assign`, pool de ressources : `Resource.AssignVMToPool`) ; un refus apparaît dans la tâche.
+Les privilèges de la 0.4, de la 0.5 et de la 0.6 s'ajoutent aux précédents. Au-delà de ce que l'extension vérifie, le vCenter exige aussi des droits sur les objets cibles (datastore : `Datastore.AllocateSpace`, réseau : `Network.Assign`, pool de ressources : `Resource.AssignVMToPool`) ; un refus apparaît dans la tâche.
 
 Limite : les fonctions de la 0.4 (cycle de vie, matériel, clonage, migration, création) n'ont pas été testées sur un vrai vCenter, uniquement par les tests unitaires et les mesures de lecture du laboratoire.
+
+## Administration
+
+- Rôles et permissions : les rôles système (identifiant négatif) sont en lecture seule ; un rôle utilisé par des permissions ne peut pas être supprimé ; un changement qui retirerait au compte connecté le droit de modifier les permissions demande une confirmation.
+- Alarmes : celles déclenchées sur le vCenter et ses descendants, triées rouge, jaune, inconnu puis par date décroissante, filtrables, actualisées à la demande (pas de rafraîchissement automatique). « Remettre au vert » demande une confirmation.
+- Licences : lecture seule. Les clés sont masquées avant de quitter le processus principal : seuls les 5 derniers caractères sont affichés, la clé complète n'est ni transmise ni journalisée. Une licence d'évaluation affiche les heures restantes.
+- Santé : état global du vCenter (dossier racine), hôtes et datastores comptés par couleur, avec la liste des rouges et des jaunes.
+- Hors périmètre : services de l'appliance (VAMI), sauvegarde, certificats.
+- Limite : les écritures de l'administration (rôles, permissions, alarmes) n'ont pas été testées sur un vrai vCenter, uniquement par les tests unitaires et les mesures de lecture du laboratoire.
 
 ## Navigateur de datastore
 
@@ -138,4 +152,4 @@ pnpm build
 pnpm pack
 ```
 
-Produit `freelens-vsphere-0.5.0.tgz`. Dans Freelens, ouvrir Extensions, installer le tgz depuis son chemin, puis cliquer sur Enable (tarball local, sans checksum).
+Produit `freelens-vsphere-0.6.0.tgz`. Dans Freelens, ouvrir Extensions, installer le tgz depuis son chemin, puis cliquer sur Enable (tarball local, sans checksum).

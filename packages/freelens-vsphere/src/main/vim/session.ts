@@ -15,6 +15,9 @@ export interface ServiceContent {
   authorizationManager: string;
   /** Absent on a server that does not publish it: the file actions then fail, nothing else. */
   fileManager?: string;
+  /** Absent on a server that does not publish them: the alarm and license views then fail, nothing else. */
+  alarmManager?: string;
+  licenseManager?: string;
 }
 
 export type Credentials = () => Promise<{ username: string; password: string }>;
@@ -55,6 +58,8 @@ function parseServiceContent(resp: XmlNode): ServiceContent {
     return v && MOREF.test(v) ? v : undefined;
   };
   const fileManager = optionalRef("fileManager");
+  const alarmManager = optionalRef("alarmManager");
+  const licenseManager = optionalRef("licenseManager");
   const about = rv && child(rv, "about");
   const a = (name: string): string => (about ? (text(about, name) ?? "").trim() : "");
   return {
@@ -67,6 +72,8 @@ function parseServiceContent(resp: XmlNode): ServiceContent {
     eventManager: ref("eventManager"),
     authorizationManager: ref("authorizationManager"),
     ...(fileManager ? { fileManager } : {}),
+    ...(alarmManager ? { alarmManager } : {}),
+    ...(licenseManager ? { licenseManager } : {}),
   };
 }
 

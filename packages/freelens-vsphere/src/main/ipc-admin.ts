@@ -2,23 +2,29 @@ import { losesOwnAccess, sameAccount } from "../common/permissions";
 import { IPC } from "../common/types";
 import { child } from "../common/xml";
 import {
+  acknowledgeAlarmBody,
   addRoleBody,
+  checkAlarmRef,
   checkEntity,
   checkPrincipal,
   checkPrivIds,
   checkRoleName,
   readAllPermissions,
   readEntityPermissions,
+  readLicenses,
   readPrivilegeCatalog,
   readRoles,
+  readRootStatus,
+  readTriggeredAlarms,
   removePermissionBody,
   removeRoleBody,
+  resetAlarmBody,
   setPermissionBody,
   updateRoleBody,
 } from "./vim/admin";
 import { VimFault } from "./vim/soap";
 
-import type { VsPermission, VsPrivilege, VsRole } from "../common/types";
+import type { VsAlarm, VsLicenses, VsPermission, VsPrivilege, VsRole } from "../common/types";
 import type { VimCaller } from "./vim/inventory";
 
 export interface AdminDeps {
@@ -180,4 +186,45 @@ export function registerAdminHandlers(deps: AdminDeps): void {
       await s.call(removePermissionBody((await s.serviceContent()).authorizationManager, ent, who, group));
     },
   );
+
+  on(IPC.healthRoot, async (hostId: string): Promise<string> => {
+    knownHost(hostId);
+    return readRootStatus(await sessions.get(hostId));
+  });
+
+  on(IPC.alarmsTriggered, async (hostId: string): Promise<VsAlarm[]> => {
+    knownHost(hostId);
+    return readTriggeredAlarms(await sessions.get(hostId));
+  });
+
+  const alarmCall = async (
+    hostId: string,
+    alarm: unknown,
+    entity: unknown,
+    body: (am: string, a: string, e: { id: string; type: string }) => string,
+  ): Promise<void> => {
+    knownHost(hostId);
+    const ref = checkAlarmRef(alarm, entity);
+    const s = await sessions.get(hostId);
+    const am = (await s.serviceContent()).alarmManager;
+    if (!am) throw new Error("gestionnaire d alarmes indisponible");
+    await s.call(body(am, ref.alarm, ref.entity));
+  };
+
+  on(
+    IPC.alarmAcknowledge,
+    (hostId: string, alarm: unknown, entity: unknown): Promise<void> =>
+      alarmCall(hostId, alarm, entity, acknowledgeAlarmBody),
+  );
+
+  on(
+    IPC.alarmReset,
+    (hostId: string, alarm: unknown, entity: unknown): Promise<void> =>
+      alarmCall(hostId, alarm, entity, resetAlarmBody),
+  );
+
+  on(IPC.licensesList, async (hostId: string): Promise<VsLicenses> => {
+    knownHost(hostId);
+    return readLicenses(await sessions.get(hostId));
+  });
 }

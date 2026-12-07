@@ -57,8 +57,17 @@ const HOST_PROPS = [
   "summary.hardware.cpuMhz",
   "summary.hardware.numCpuCores",
   "summary.hardware.memorySize",
+  "overallStatus",
 ];
-const DS_PROPS = ["name", "parent", "summary.capacity", "summary.freeSpace", "summary.type", "summary.accessible"];
+const DS_PROPS = [
+  "name",
+  "parent",
+  "summary.capacity",
+  "summary.freeSpace",
+  "summary.type",
+  "summary.accessible",
+  "overallStatus",
+];
 const BASE_PROPS = ["name", "parent"];
 
 export const propSet = (type: string, paths: string[]): string =>

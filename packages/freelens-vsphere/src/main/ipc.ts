@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { moRefType } from "../common/inventory";
 import {
   ACTION_PRIVILEGE,
+  ALARM_PRIVILEGE,
   CONSOLE_DETACHED,
   CONSOLE_HOST_CHANGED,
   CONSOLE_PRIVILEGE,
@@ -120,6 +121,7 @@ const PRIV_IDS = [
     NET_PRIVILEGE,
     ROLE_PRIVILEGE,
     PERMISSION_PRIVILEGE,
+    ...Object.values(ALARM_PRIVILEGE),
   ]),
 ];
 const MAX_VM_NAME = 255;

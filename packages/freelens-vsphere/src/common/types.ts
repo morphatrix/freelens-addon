@@ -65,6 +65,8 @@ export interface VsObject {
   dsType?: string;
   accessible?: boolean;
   netKind?: "standard" | "distributed";
+  /** vCenter overall status of a host or datastore: gray, green, yellow or red. */
+  overallStatus?: string;
 }
 
 export interface TreeNode {
@@ -155,6 +157,42 @@ export interface VsPermission {
   propagate: boolean;
   /** Set by permissionsOf: the permission comes from a parent of the requested object. */
   inherited?: boolean;
+}
+
+/** vCenter privileges checked on the object of an alarm before offering to acknowledge it or reset it to green. */
+export const ALARM_PRIVILEGE = {
+  acknowledge: "Alarm.Acknowledge",
+  setStatus: "Alarm.SetStatus",
+} as const;
+
+/** A triggered alarm (not green) on an object of the vCenter. */
+export interface VsAlarm {
+  key: string;
+  alarm: string;
+  alarmName: string;
+  entity: string;
+  entityName: string;
+  status: "red" | "yellow" | "gray";
+  time: string;
+  acknowledged: boolean;
+}
+
+/** A license of the vCenter; only the last 5 characters of its key ever leave main. */
+export interface VsLicense {
+  name: string;
+  edition: string;
+  keyTail: string;
+  total: number;
+  used?: number;
+  costUnit?: string;
+  /** ISO date of the property expirationDate, when the license has one. */
+  expires?: string;
+}
+
+export interface VsLicenses {
+  licenses: VsLicense[];
+  /** Hours left of the evaluation period, when the vCenter is in evaluation. */
+  evaluationHours?: number;
 }
 
 /** Privileges that vCenter adds to every role. */
@@ -483,6 +521,11 @@ export const IPC = {
   permissionsOf: "admin:permissions-of",
   permissionSet: "admin:permission-set",
   permissionRemove: "admin:permission-remove",
+  alarmsTriggered: "admin:alarms-triggered",
+  alarmAcknowledge: "admin:alarm-acknowledge",
+  alarmReset: "admin:alarm-reset",
+  licensesList: "admin:licenses-list",
+  healthRoot: "admin:health-root",
   hostVisible: "host:visible",
   privileges: "privileges:get",
   taskInfo: "task:info",
