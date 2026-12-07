@@ -1,7 +1,7 @@
 {
   "name": "freelens-proxmox",
   "private": true,
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Proxmox VE hosts for Freelens",
   "main": "dist/main.js",
   "renderer": "dist/renderer.js",
