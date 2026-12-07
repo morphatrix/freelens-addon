@@ -297,8 +297,8 @@ export function CreateVmWizard({ store, ipc, hostId, dcId, dcName, onClose, onTa
         )}
         {!last && error !== undefined && step > 0 && <div style={{ color: "var(--textColorSecondary)" }}>{error}</div>}
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-          <Button label="Annuler" onClick={onClose} />
-          <Button label="Précédent" disabled={step === 0 || busy} onClick={() => setStep(step - 1)} />
+          <Button outlined label="Annuler" onClick={onClose} />
+          <Button outlined label="Précédent" disabled={step === 0 || busy} onClick={() => setStep(step - 1)} />
           {last ? (
             <Button primary label="Créer" disabled={busy} onClick={() => void submit()} />
           ) : (

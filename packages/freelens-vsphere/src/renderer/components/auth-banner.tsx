@@ -63,8 +63,15 @@ export function AuthBanner({ state, waiting, onEdit, onReconnect }: AuthBannerPr
             ? "État de blocage illisible : le mot de passe a peut-être été refusé, aucune tentative automatique. Modifiez le vCenter ou reconnectez-vous après confirmation."
             : `${hostStatusLabel(state)} : ${uiError(state.error ?? "")}`}
       </span>
-      <Button primary={confirm} label="Modifier" onClick={onEdit} />
-      <Button primary={!confirm} label="Reconnecter" waiting={waiting} disabled={waiting} onClick={reconnect} />
+      <Button primary={confirm} outlined={!confirm} label="Modifier" onClick={onEdit} />
+      <Button
+        primary={!confirm}
+        outlined={confirm}
+        label="Reconnecter"
+        waiting={waiting}
+        disabled={waiting}
+        onClick={reconnect}
+      />
     </div>
   );
 }

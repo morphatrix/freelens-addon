@@ -215,6 +215,8 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
     const reason = hw?.template === true ? "modèle : convertir en VM d’abord" : off;
     return (
       <Button
+        outlined={!/^(Retirer|Supprimer|Tout supprimer|Désenregistrer)/.test(label)}
+        accent={/^(Retirer|Supprimer|Tout supprimer|Désenregistrer)/.test(label)}
         label={label}
         disabled={busy || m !== undefined || reason !== undefined}
         title={m !== undefined ? `droit manquant : ${m}` : reason}

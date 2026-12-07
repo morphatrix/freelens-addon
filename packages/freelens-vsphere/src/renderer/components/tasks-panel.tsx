@@ -150,7 +150,7 @@ export function TaskDetail({
         </>
       )}
       {error !== null && <div style={{ color: "var(--colorError)" }}>{error}</div>}
-      {gaveUp && <Button label="Réessayer" onClick={() => setAttempt((n) => n + 1)} />}
+      {gaveUp && <Button outlined label="Réessayer" onClick={() => setAttempt((n) => n + 1)} />}
     </div>
   );
 }

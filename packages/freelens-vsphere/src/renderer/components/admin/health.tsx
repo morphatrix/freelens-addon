@@ -94,7 +94,7 @@ export const HealthSection = observer(
       <div style={{ marginBottom: 16 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
           <strong>Santé</strong>
-          <Button label="Actualiser" onClick={() => setTick((n) => n + 1)} />
+          <Button outlined label="Actualiser" onClick={() => setTick((n) => n + 1)} />
         </div>
         {error !== null && <div style={{ color: "var(--colorError)" }}>{error}</div>}
         {root !== null && (

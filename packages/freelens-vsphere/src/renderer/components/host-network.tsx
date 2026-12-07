@@ -221,6 +221,7 @@ export const HostNetworkSection = observer(({ store, ipc, hostId, host }: HostNe
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
         <strong>Groupes de ports</strong>
         <Button
+          outlined
           label="Ajouter"
           disabled={busy || missing !== undefined || net.vswitches.length === 0}
           title={title}
@@ -271,12 +272,14 @@ export const HostNetworkSection = observer(({ store, ipc, hostId, host }: HostNe
               <td style={cell}>{g.usedBy.length > 0 ? g.usedBy.join(", ") : "-"}</td>
               <td style={{ ...cell, whiteSpace: "nowrap" }}>
                 <Button
+                  outlined
                   label="Modifier"
                   disabled={busy || missing !== undefined}
                   title={title}
                   onClick={() => setMode({ kind: "edit", name: g.name })}
                 />
                 <Button
+                  accent
                   label="Supprimer"
                   disabled={busy || missing !== undefined || g.usedBy.length > 0}
                   title={title ?? (g.usedBy.length > 0 ? `utilisé par : ${g.usedBy.join(", ")}` : undefined)}

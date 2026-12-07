@@ -120,6 +120,8 @@ export const SnapshotsSection = observer(({ store, ipc, hostId, vm, onTask }: Sn
     const m = missing(priv);
     return (
       <Button
+        outlined={!/^(Retirer|Supprimer|Tout supprimer|Désenregistrer)/.test(label)}
+        accent={/^(Retirer|Supprimer|Tout supprimer|Désenregistrer)/.test(label)}
         label={label}
         disabled={busy || m !== undefined}
         title={m !== undefined ? `droit manquant : ${m}` : undefined}

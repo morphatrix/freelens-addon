@@ -228,6 +228,7 @@ export const PermissionsSection = observer(({ store, ipc, hostId, entity }: Perm
           </label>
         )}
         <Button
+          outlined
           label="Ajouter"
           disabled={busy || addMissing !== undefined || roles.length === 0}
           title={addMissing}
@@ -268,6 +269,7 @@ export const PermissionsSection = observer(({ store, ipc, hostId, entity }: Perm
                   {!p.inherited && (
                     <span style={{ display: "inline-flex", gap: 4 }}>
                       <Button
+                        outlined
                         label="Modifier"
                         disabled={busy || miss !== undefined}
                         title={miss}
@@ -283,6 +285,7 @@ export const PermissionsSection = observer(({ store, ipc, hostId, entity }: Perm
                         }
                       />
                       <Button
+                        accent
                         label="Retirer"
                         disabled={busy || miss !== undefined}
                         title={miss}
@@ -304,7 +307,11 @@ export const PermissionsSection = observer(({ store, ipc, hostId, entity }: Perm
         </tbody>
       </table>
       {rows.length > shown.length && (
-        <Button label={`Afficher plus (${rows.length - shown.length})`} onClick={() => setLimit((n) => n + PAGE)} />
+        <Button
+          outlined
+          label={`Afficher plus (${rows.length - shown.length})`}
+          onClick={() => setLimit((n) => n + PAGE)}
+        />
       )}
       {form && (
         <form

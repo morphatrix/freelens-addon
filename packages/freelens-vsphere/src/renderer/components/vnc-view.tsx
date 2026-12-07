@@ -169,11 +169,16 @@ export function VncView({
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0, padding: "2px 10px" }}>
-        <Button label="Ctrl+Alt+Suppr" onClick={() => rfbRef.current?.sendCtrlAltDel()} />
-        <Button label="Détacher" disabled={detaching} onClick={detach} />
-        <Button label="Plein écran" onClick={() => void wrapper.current?.requestFullscreen().catch(() => undefined)} />
+        <Button outlined label="Ctrl+Alt+Suppr" onClick={() => rfbRef.current?.sendCtrlAltDel()} />
+        <Button outlined label="Détacher" disabled={detaching} onClick={detach} />
+        <Button
+          outlined
+          label="Plein écran"
+          onClick={() => void wrapper.current?.requestFullscreen().catch(() => undefined)}
+        />
         <span title={MODE_TITLE}>
           <Button
+            outlined
             label={mode === "scancode" ? "Clavier : position physique" : "Clavier : caractères"}
             onClick={toggleMode}
           />

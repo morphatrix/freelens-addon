@@ -213,7 +213,14 @@ export function DatastoreBrowser({ ipc, hostId, ds, onPick, onTask }: DatastoreB
   const nameOk = newName !== null && isDsSegment(newName.trim());
 
   const btn = (label: string, onClick: () => void, priv: string) => (
-    <Button label={label} disabled={busy || missing(priv) !== undefined} title={reasonOf(priv)} onClick={onClick} />
+    <Button
+      outlined={!/^(Retirer|Supprimer|Tout supprimer|Désenregistrer)/.test(label)}
+      accent={/^(Retirer|Supprimer|Tout supprimer|Désenregistrer)/.test(label)}
+      label={label}
+      disabled={busy || missing(priv) !== undefined}
+      title={reasonOf(priv)}
+      onClick={onClick}
+    />
   );
 
   return (
@@ -232,7 +239,7 @@ export function DatastoreBrowser({ ipc, hostId, ds, onPick, onTask }: DatastoreB
         ))}
       </nav>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
-        <Button label="Rafraîchir" disabled={busy} onClick={() => setTick((n) => n + 1)} />
+        <Button outlined label="Rafraîchir" disabled={busy} onClick={() => setTick((n) => n + 1)} />
         {!pick && btn("Nouveau dossier", () => setNewName(""), DS_PRIVILEGE.fileManagement)}
         {!pick && btn("Téléverser", () => void upload(), DS_PRIVILEGE.fileManagement)}
       </div>
@@ -294,9 +301,9 @@ export function DatastoreBrowser({ ipc, hostId, ds, onPick, onTask }: DatastoreB
                 <td style={cellStyle}>{e.kind === "folder" ? "-" : formatBytes(e.size)}</td>
                 <td style={cellStyle}>{formatDate(e.modified)}</td>
                 <td style={{ ...cellStyle, display: "flex", gap: 4 }}>
-                  {e.kind === "folder" && <Button label="Ouvrir" disabled={busy} onClick={() => go(e.path)} />}
+                  {e.kind === "folder" && <Button outlined label="Ouvrir" disabled={busy} onClick={() => go(e.path)} />}
                   {pick && e.kind === "iso" && (
-                    <Button label="Choisir" onClick={() => onPick(isoPathOf(ds.name, e.path))} />
+                    <Button outlined label="Choisir" onClick={() => onPick(isoPathOf(ds.name, e.path))} />
                   )}
                   {!pick && e.kind !== "folder" && btn("Télécharger", () => void download(e), DS_PRIVILEGE.browse)}
                   {!pick && btn("Supprimer", () => remove(e), DS_PRIVILEGE.fileManagement)}

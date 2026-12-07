@@ -166,7 +166,13 @@ export function HostForm({ ipc, host, onClose, onSaved }: HostFormProps) {
               return false;
             }}
             moreButtons={
-              <Button label="Tester" waiting={testing} disabled={!complete || busy} onClick={() => void runTest(f)} />
+              <Button
+                outlined
+                label="Tester"
+                waiting={testing}
+                disabled={!complete || busy}
+                onClick={() => void runTest(f)}
+              />
             }
           >
             <div style={column}>
@@ -237,14 +243,14 @@ export function HostForm({ ipc, host, onClose, onSaved }: HostFormProps) {
                       disabled={busy}
                       onClick={() => void trustVmca()}
                     />
-                    {!pinned && <Button label="Épingler ce certificat" disabled={busy} onClick={pin} />}
+                    {!pinned && <Button outlined label="Épingler ce certificat" disabled={busy} onClick={pin} />}
                   </div>
                 </div>
               )}
               {f.extraCa !== "" && (
                 <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                   <span style={{ flex: 1 }}>Autorité du vCenter approuvée pour cet hôte.</span>
-                  <Button label="Retirer l’autorité" disabled={busy} onClick={() => update({ extraCa: "" })} />
+                  <Button accent label="Retirer l’autorité" disabled={busy} onClick={() => update({ extraCa: "" })} />
                 </div>
               )}
               {pinned && (
@@ -254,6 +260,7 @@ export function HostForm({ ipc, host, onClose, onSaved }: HostFormProps) {
                   </div>
                   <div>
                     <Button
+                      accent
                       label="Retirer l’épinglage"
                       disabled={busy}
                       onClick={() => update({ tlsFingerprint: "" })}

@@ -88,6 +88,8 @@ export const VmLifecycleSection = observer(({ store, ipc, hostId, vm, onTask }: 
     const m = store.missingPrivilegeId(vm.id, priv);
     return (
       <Button
+        outlined={!/^(Retirer|Supprimer|Tout supprimer|Désenregistrer)/.test(label)}
+        accent={/^(Retirer|Supprimer|Tout supprimer|Désenregistrer)/.test(label)}
         label={label}
         disabled={busy || m !== undefined || off !== undefined}
         title={m !== undefined ? `droit manquant : ${m}` : off}

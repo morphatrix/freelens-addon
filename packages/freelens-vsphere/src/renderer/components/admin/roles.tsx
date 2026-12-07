@@ -313,7 +313,13 @@ export const RolesSection = observer(({ store, ipc, hostId }: RolesSectionProps)
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
-        <Button label="Nouveau rôle" disabled={busy || missing !== undefined} title={title} onClick={startCreate} />
+        <Button
+          outlined
+          label="Nouveau rôle"
+          disabled={busy || missing !== undefined}
+          title={title}
+          onClick={startCreate}
+        />
       </div>
       <table style={{ width: "100%", marginBottom: 12 }}>
         <thead>
@@ -394,12 +400,14 @@ export const RolesSection = observer(({ store, ipc, hostId }: RolesSectionProps)
             ) : (
               <>
                 <Button
+                  outlined
                   label="Modifier"
                   disabled={busy || missing !== undefined}
                   title={title}
                   onClick={() => startEdit(current)}
                 />
                 <Button
+                  accent
                   label="Supprimer"
                   disabled={busy || missing !== undefined}
                   title={title}
