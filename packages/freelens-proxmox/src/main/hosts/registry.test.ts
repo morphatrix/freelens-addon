@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -82,5 +82,71 @@ describe("HostRegistry", () => {
   it("rejects a corrupt file", async () => {
     await writeFile(file, "{not json", "utf8");
     await expect(new HostRegistry(file, () => undefined).load()).rejects.toThrow("corrupt");
+  });
+});
+
+describe("HostRegistry fallbacks", () => {
+  const fb = { node: "pve2", address: "10.0.0.21", fingerprint: FP };
+
+  it("persists and reloads fallbacks and primaryNode", async () => {
+    const reg = new HostRegistry(file, () => undefined);
+    await reg.save(host({ primaryNode: "pve1", fallbacks: [fb] }));
+    const reg2 = new HostRegistry(file, () => undefined);
+    await reg2.load();
+    expect(reg2.get("pve1")).toEqual(host({ primaryNode: "pve1", fallbacks: [fb] }));
+  });
+
+  it("drops an invalid fallback entry but keeps the host", async () => {
+    await writeFile(
+      file,
+      JSON.stringify([
+        host({
+          fallbacks: [
+            { ...fb, fingerprint: "nope" },
+            { ...fb, node: "pve3" },
+          ],
+        }),
+      ]),
+      "utf8",
+    );
+    const reg = new HostRegistry(file, () => undefined);
+    await reg.load();
+    expect(reg.list()).toEqual([host({ fallbacks: [{ ...fb, node: "pve3" }] })]);
+  });
+
+  it("caps the list at 64 entries", async () => {
+    const many = Array.from({ length: 70 }, (_, i) => ({ ...fb, node: `n${i}` }));
+    const reg = new HostRegistry(file, () => undefined);
+    await reg.save(host({ fallbacks: many }));
+    expect(reg.get("pve1")?.fallbacks).toHaveLength(64);
+  });
+
+  it("setLearned writes only on change", async () => {
+    const reg = new HostRegistry(file, () => undefined);
+    await reg.save(host());
+    expect(await reg.setLearned("pve1", host(), "pve1", [fb])).toBe(true);
+    const before = (await stat(file)).mtimeMs;
+    await new Promise((r) => setTimeout(r, 20));
+    expect(await reg.setLearned("pve1", host(), "pve1", [fb])).toBe(false);
+    expect((await stat(file)).mtimeMs).toBe(before);
+    expect(await reg.setLearned("nope", host(), "pve1", [fb])).toBe(false);
+    expect(reg.get("pve1")?.fallbacks).toEqual([fb]);
+  });
+
+  it("setLearned does not write over an endpoint change queued before it", async () => {
+    const reg = new HostRegistry(file, () => undefined);
+    await reg.save(host());
+    // Both queued while the learning read the old endpoint: the re-point runs first.
+    const moved = reg.save(host({ address: "10.9.9.9" }));
+    const learned = reg.setLearned("pve1", host(), "pve1", [fb]);
+    await moved;
+    await expect(learned).resolves.toBe(false);
+    expect(reg.get("pve1")).toEqual(host({ address: "10.9.9.9" }));
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual([host({ address: "10.9.9.9" })]);
+    for (const over of [{ port: 8007 }, { tokenId: "other@pam!x" }]) {
+      await reg.save(host(over));
+      expect(await reg.setLearned("pve1", host(), "pve1", [fb])).toBe(false);
+      expect(reg.get("pve1")).not.toHaveProperty("fallbacks");
+    }
   });
 });

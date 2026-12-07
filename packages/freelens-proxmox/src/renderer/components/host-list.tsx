@@ -25,9 +25,17 @@ interface HostItemProps {
 
 const domId = (id: string) => `proxmox-host-${id.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 
+/** Discreet suffix shown while a fallback node answers in place of the entered one. */
+export function ViaNode({ via }: { via?: string }) {
+  if (!via) return null;
+  return <span style={{ fontSize: "0.85em", opacity: 0.8, whiteSpace: "nowrap" }}>{`· via ${via}`}</span>;
+}
+
 function HostItem({ host, state, selected, onSelect, onEdit, onDelete }: HostItemProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const id = domId(host.id);
+  // A certificate change seen on another node: the host serves, but the user must know.
+  const warned = state?.status === "up" && !!state.warning;
   return (
     <>
       <div
@@ -46,10 +54,11 @@ function HostItem({ host, state, selected, onSelect, onEdit, onDelete }: HostIte
         <Icon
           material="circle"
           size={10}
-          style={{ color: hostStatusColor(state?.status) }}
-          tooltip={state?.error ?? state?.status ?? "connecting"}
+          style={{ color: warned ? "var(--colorWarning)" : hostStatusColor(state?.status) }}
+          tooltip={state?.error ?? (warned ? state.warning : undefined) ?? state?.status ?? "connecting"}
         />
         <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{host.name}</span>
+        <ViaNode via={state?.via} />
       </div>
       <Menu
         usePortal

@@ -16,6 +16,11 @@ export function serverName(address: string): string | undefined {
   return net.isIP(address) ? undefined : address;
 }
 
+/** The address as the host part of a URL: an IPv6 literal goes in brackets. */
+export function urlHost(address: string): string {
+  return net.isIPv6(address) ? `[${address}]` : address;
+}
+
 function dn(o: Record<string, string | string[] | undefined> | undefined): string {
   if (!o) return "";
   return Object.entries(o)
