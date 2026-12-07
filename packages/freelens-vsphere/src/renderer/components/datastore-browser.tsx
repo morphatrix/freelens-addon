@@ -168,10 +168,13 @@ export function DatastoreBrowser({ ipc, hostId, ds, onPick, onTask }: DatastoreB
       if ("exists" in res) {
         const { exists, token } = res;
         // Escape or a click outside may not call cancel: the token then expires in main.
-        confirmText(`Remplacer ${exists} ?`, "Remplacer", () =>
-          guard(async () => {
-            watch(await ipc.invoke(IPC.dsUploadConfirm, token));
-          }),
+        confirmText(
+          `Remplacer ${exists} ? Si le téléversement est annulé ou échoue, le fichier existant est perdu.`,
+          "Remplacer",
+          () =>
+            guard(async () => {
+              watch(await ipc.invoke(IPC.dsUploadConfirm, token));
+            }),
         );
         return;
       }
@@ -180,7 +183,7 @@ export function DatastoreBrowser({ ipc, hostId, ds, onPick, onTask }: DatastoreB
 
   const remove = (e: DsEntry) =>
     confirmText(
-      `Supprimer ${e.kind === "folder" ? "le dossier" : "le fichier"} « ${e.name} » de [${ds.name}] ?`,
+      `Supprimer ${e.kind === "folder" ? "le dossier" : "le fichier"} « ${e.name} » de [${ds.name}]${e.kind === "folder" ? " et tout son contenu" : ""} ?`,
       "Supprimer",
       () =>
         guard(async () => {

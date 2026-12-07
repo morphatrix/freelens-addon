@@ -76,6 +76,7 @@ export function registerStorageHandlers(deps: StorageDeps): void {
     knownHost(hostId);
     const rel = relPathOf(path, { allowRoot: false });
     const s = await sessions.get(hostId);
+    if (rel.startsWith(".")) throw new Error("suppression refusee: dossier systeme du datastore");
     const ds = await withDatacenter(s, await fetchDatastore(s, dsId));
     if (holdsRegisteredVm(await registeredVmFiles(s, dsId), ds.name, rel)) {
       throw new Error("suppression refusee: une VM enregistree utilise ce fichier ou ce dossier");
@@ -145,7 +146,9 @@ export function registerStorageHandlers(deps: StorageDeps): void {
     }
     if (checkName) {
       const listing = await browseDatastore(s, ds, dir);
-      if (listing.entries.some((e) => e.name === name)) {
+      const same = listing.entries.find((e) => e.name === name);
+      if (same?.kind === "folder") throw new Error("un dossier porte deja ce nom");
+      if (same) {
         sweep();
         const token = newId();
         pending.set(token, { owner: o, hostId, dsId, dir, local, at: now(), before });

@@ -195,6 +195,20 @@ describe("storage handlers", () => {
     expect(await t.call(IPC.dsDelete, "h1", "datastore-13", "other")).toBe("task-7");
   });
 
+  it("refuses to delete dot-prefixed names, at the root or deeper", async () => {
+    const t = setup();
+    for (const p of [".sdd.sf", ".vSphere-HA", ".dvsData"]) {
+      await expect(t.call(IPC.dsDelete, "h1", "datastore-13", p)).rejects.toThrow("dossier systeme");
+    }
+    expect(t.bodies.some((b) => b.startsWith("<DeleteDatastoreFile_Task>"))).toBe(false);
+    expect(await t.call(IPC.dsDelete, "h1", "datastore-13", "iso/.hidden")).toBe("task-7");
+  });
+
+  it("fails closed when vCenter refuses the vm property of the datastore", async () => {
+    const t = setup([], undefined, { noVmProp: true });
+    await expect(t.call(IPC.dsDelete, "h1", "datastore-13", "iso/a.iso")).rejects.toThrow("illisible");
+  });
+
   it("refuses to delete a folder holding a registered VM, deletes any other", async () => {
     const t = setup(["[Datastore] test/test.vmx"]);
     await expect(t.call(IPC.dsDelete, "h1", "datastore-13", "test")).rejects.toThrow("une VM enregistree");
@@ -313,6 +327,17 @@ describe("transfer handlers", () => {
     expect(await t2.call(IPC.dsUpload, "h1", "datastore-13", "")).toEqual({ exists: "test", token: "tid" });
     vms.push("[Datastore] test");
     await expect(t2.call(IPC.dsUploadConfirm, "tid")).rejects.toThrow("une VM enregistree");
+    expect(started).toHaveLength(0);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("upload named like an existing folder is refused", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ds-up-"));
+    const f = path.join(tmp, "test");
+    fs.writeFileSync(f, "x");
+    const started: any[] = [];
+    const t = setup([], { started, dialogs: { open: async () => f, save: async () => undefined } as never });
+    await expect(t.call(IPC.dsUpload, "h1", "datastore-13", "")).rejects.toThrow("un dossier porte deja ce nom");
     expect(started).toHaveLength(0);
     fs.rmSync(tmp, { recursive: true, force: true });
   });

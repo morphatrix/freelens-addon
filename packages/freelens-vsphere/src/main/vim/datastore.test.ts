@@ -288,7 +288,9 @@ describe("registered VMs", () => {
       "[Datastore] other/o.vmx",
     ]);
     expect(bodies).toHaveLength(2);
-    expect(bodies[1]).toContain("<pathSet>config.files.vmPathName</pathSet><pathSet>layoutEx.file</pathSet>");
+    expect(bodies[1]).toContain(
+      "<pathSet>config.files.vmPathName</pathSet><pathSet>layoutEx.file</pathSet><pathSet>config.hardware.device</pathSet>",
+    );
     expect(bodies[1]).toContain('<obj type="VirtualMachine">vm-14</obj>');
   });
   it("fails closed on a VM without config or layout, or missing from the answer", async () => {
@@ -298,6 +300,27 @@ describe("registered VMs", () => {
     await expect(registeredVmFiles(noLayout.s, "datastore-13")).rejects.toThrow("illisibles");
     const missing = fake(answer(2, vm("vm-14", "[Datastore] a/a.vmx", ["[Datastore] a/a.vmx"])));
     await expect(registeredVmFiles(missing.s, "datastore-13")).rejects.toThrow("illisibles");
+  });
+  it("fails closed when the vm property is refused (missingSet), not when the list is empty", async () => {
+    const { s } = fake(
+      () =>
+        `<RetrievePropertiesExResponse><returnval><objects><obj type="Datastore">datastore-13</obj>` +
+        `<missingSet><path>vm</path><fault><faultstring>NoPermission</faultstring></fault></missingSet></objects></returnval></RetrievePropertiesExResponse>`,
+    );
+    await expect(registeredVmFiles(s, "datastore-13")).rejects.toThrow("illisible");
+  });
+  it("adds the ISO mounted on a CD-ROM of a registered VM", async () => {
+    const dev =
+      `<propSet><name>config.hardware.device</name><val xsi:type="ArrayOfVirtualDevice">` +
+      `<VirtualDevice xsi:type="VirtualCdrom"><backing xsi:type="VirtualCdromIsoBackingInfo"><fileName>[Datastore] iso/x.iso</fileName></backing></VirtualDevice>` +
+      `<VirtualDevice xsi:type="VirtualCdrom"><backing xsi:type="VirtualCdromRemotePassthroughBackingInfo"><deviceName>d</deviceName></backing></VirtualDevice>` +
+      `</val></propSet>`;
+    const vms = vm("vm-14", "[Datastore] a/a.vmx", ["[Datastore] a/a.vmx"]).replace("</objects>", `${dev}</objects>`);
+    const { s } = fake(answer(1, vms));
+    const files = await registeredVmFiles(s, "datastore-13");
+    expect(files).toContain("[Datastore] iso/x.iso");
+    expect(holdsRegisteredVm(files, "Datastore", "iso/x.iso")).toBe(true);
+    expect(holdsRegisteredVm(files, "Datastore", "iso")).toBe(true);
   });
   it("no VM, no second read", async () => {
     const { s, bodies } = fake(

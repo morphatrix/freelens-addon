@@ -168,13 +168,22 @@ export async function browseDatastore(
  * properties (orphaned, inaccessible) makes the whole read fail.
  */
 export async function registeredVmFiles(s: VimCaller, dsId: string): Promise<string[]> {
-  const vms = (await fetchPropNodes(s, "Datastore", dsId, ["vm"])).get("vm");
+  const dsSpec =
+    `<specSet>${propSet("Datastore", ["vm"])}` +
+    `<objectSet><obj type="Datastore">${xmlEscape(dsId)}</obj><skip>false</skip></objectSet></specSet>`;
+  let vms: XmlNode | undefined;
+  // An empty list is omitted by vCenter; a missingSet is a refused read (permission): fail closed.
+  for (const o of await retrieveAll(s, dsSpec)) {
+    if (children(o, "missingSet").length > 0)
+      throw new Error("suppression refusee: liste des VM du datastore illisible");
+    for (const ps of children(o, "propSet")) if (text(ps, "name") === "vm") vms = child(ps, "val");
+  }
   const refs = vms ? children(vms, "ManagedObjectReference").map((n) => n.text.trim()) : [];
   const ids = refs.filter((r) => isMoRef(r) && moRefType(r) === "VirtualMachine");
   if (ids.length !== refs.length) throw new Error("liste des VM du datastore invalide");
   if (ids.length === 0) return [];
   const specSet =
-    `<specSet>${propSet("VirtualMachine", ["config.files.vmPathName", "layoutEx.file"])}` +
+    `<specSet>${propSet("VirtualMachine", ["config.files.vmPathName", "layoutEx.file", "config.hardware.device"])}` +
     ids
       .map((id) => `<objectSet><obj type="VirtualMachine">${xmlEscape(id)}</obj><skip>false</skip></objectSet>`)
       .join("") +
@@ -192,6 +201,16 @@ export async function registeredVmFiles(s: VimCaller, dsId: string): Promise<str
       if (name === "config.files.vmPathName" && val.text.trim()) {
         out.push(val.text.trim());
         vmx = true;
+      } else if (name === "config.hardware.device") {
+        // Mounted ISOs are not in layoutEx.
+        for (const d of val.children) {
+          const b = child(d, "backing");
+          const iso =
+            b && b.attrs.xsiType?.replace(/^.*:/, "") === "VirtualCdromIsoBackingInfo"
+              ? text(b, "fileName")
+              : undefined;
+          if (iso?.trim()) out.push(iso.trim());
+        }
       } else if (name === "layoutEx.file") {
         for (const f of val.children) {
           const n = text(f, "name")?.trim();

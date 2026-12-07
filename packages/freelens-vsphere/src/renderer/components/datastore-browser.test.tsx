@@ -156,6 +156,17 @@ describe("DatastoreBrowser", () => {
     expect(notifyError).toHaveBeenCalledWith(expect.stringContaining("une VM enregistrée utilise ce fichier"));
   });
 
+  it("says a folder is deleted with its content, a file is not", async () => {
+    const { ipc } = setup(browse);
+    render(<DatastoreBrowser ipc={ipc} hostId="h" ds={ds} />);
+    await screen.findByText("alpha");
+    fireEvent.click(screen.getByTestId("ds-alpha").querySelectorAll("button")[1] as HTMLButtonElement);
+    fireEvent.click(screen.getByTestId("ds-a.txt").querySelectorAll("button")[1] as HTMLButtonElement);
+    const text = (i: number) => JSON.stringify(confirmOpen.mock.calls[i]?.[0]);
+    expect(text(0)).toContain("et tout son contenu");
+    expect(text(1)).not.toContain("tout son contenu");
+  });
+
   it("validates the new folder name and creates it under the current path", async () => {
     const { invoke, ipc } = setup(browse);
     render(<DatastoreBrowser ipc={ipc} hostId="h" ds={ds} />);
@@ -187,7 +198,9 @@ describe("DatastoreBrowser", () => {
       message: { props: { children: string } };
       ok: () => Promise<void>;
     };
-    expect(opts.message.props.children).toBe("Remplacer x.iso ?");
+    expect(opts.message.props.children).toBe(
+      "Remplacer x.iso ? Si le téléversement est annulé ou échoue, le fichier existant est perdu.",
+    );
     expect(notifyError).not.toHaveBeenCalled();
     expect(invoke).not.toHaveBeenCalledWith(IPC.dsUploadConfirm, "tok");
     await opts.ok();
