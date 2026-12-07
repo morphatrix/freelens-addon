@@ -200,6 +200,11 @@ const UI_ERRORS: Record<string, string> = {
   [CONSOLE_HOST_CHANGED]: "Hôte supprimé ou modifié.",
   [CONSOLE_DETACHED]: "Console détachée dans une fenêtre",
   "fenetre inconnue": "Fenêtre inconnue.",
+  "chemin de datastore invalide": "Chemin de datastore invalide.",
+  "identifiant de datastore invalide": "Identifiant de datastore invalide.",
+  "suppression refusee: une VM enregistree utilise ce fichier ou ce dossier":
+    "Suppression refusée : une VM enregistrée utilise ce fichier ou ce dossier.",
+  "session expiree ou droit manquant": "Session expirée ou droit manquant.",
 };
 
 const UI_PATTERNS: [RegExp, (m: RegExpMatchArray) => string][] = [

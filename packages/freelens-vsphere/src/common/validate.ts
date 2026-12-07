@@ -70,3 +70,19 @@ const MAX_ISO_LENGTH = 1024;
 /** Datastore path of an ISO, `[datastore] dir/file.iso` (extension in any case): no `..`, no control character. */
 export const isIsoPath = (s: unknown): s is string =>
   typeof s === "string" && s.length <= MAX_ISO_LENGTH && ISO_PATH.test(s) && !s.includes("..") && !ISO_CONTROL.test(s);
+
+const DS_SEGMENT_CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
+/** One name of a datastore path: 1 to 255 characters, no slash, backslash, control character, dot names or edge spaces. */
+export const isDsSegment = (s: unknown): s is string =>
+  typeof s === "string" &&
+  s.length >= 1 &&
+  s.length <= 255 &&
+  s !== "." &&
+  s !== ".." &&
+  !s.includes("/") &&
+  !s.includes("\\") &&
+  s === s.trim() &&
+  !DS_SEGMENT_CONTROL.test(s) &&
+  s.isWellFormed() &&
+  !/[\uFFFE\uFFFF]/.test(s);

@@ -106,3 +106,13 @@ describe("actions", () => {
     expect(hostActionsFor(vm({ kind: "vm" }))).toEqual([]);
   });
 });
+
+describe("isDsSegment", () => {
+  it("accepts a plain name and refuses slash, dot names, control characters, edge spaces and long names", async () => {
+    const { isDsSegment } = await import("./validate");
+    expect(isDsSegment("ISO 2026")).toBe(true);
+    for (const bad of ["", ".", "..", "a/b", "a\\b", " a", "a ", "a\u0000b", "a\u0085b", "\ud800", "x".repeat(256), 3])
+      expect(isDsSegment(bad)).toBe(false);
+    expect(isDsSegment("x".repeat(255))).toBe(true);
+  });
+});

@@ -1,5 +1,5 @@
 import { moRefType } from "../../common/inventory";
-import { isMoRef, isTaskRef } from "../../common/validate";
+import { isDsSegment, isMoRef, isTaskRef } from "../../common/validate";
 import { child, children, text, xmlEscape } from "../../common/xml";
 import { propSet, retrieveAll } from "./inventory";
 import { fetchPropNodes, fetchProps } from "./props";
@@ -9,13 +9,10 @@ import type { XmlNode } from "../../common/xml";
 import type { VimCaller } from "./inventory";
 
 export const MAX_DS_ENTRIES = 2000;
-const MAX_SEGMENT = 255;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 const MAX_PARENT_HOPS = 16;
 const STORAGE_POD = /^group-p\d+$/;
 
-/** No lone surrogate (String.prototype.isWellFormed needs Node 20+, Node 24 here). */
-const isWellFormed = (v: string): boolean => v.isWellFormed();
 const POLL_INTERVAL_MS = 300;
 const POLL_TIMEOUT_MS = 60_000;
 
@@ -29,17 +26,7 @@ export function relPathOf(v: unknown, { allowRoot }: { allowRoot: boolean }): st
   }
   if (trimmed.startsWith("[")) throw new Error("chemin de datastore invalide");
   for (const seg of trimmed.split("/")) {
-    if (
-      seg.length < 1 ||
-      seg.length > MAX_SEGMENT ||
-      seg === "." ||
-      seg === ".." ||
-      seg.includes("\\") ||
-      seg !== seg.trim() ||
-      CONTROL.test(seg) ||
-      !isWellFormed(seg) ||
-      /[\uFFFE\uFFFF]/.test(seg)
-    ) {
+    if (!isDsSegment(seg)) {
       throw new Error("chemin de datastore invalide");
     }
   }

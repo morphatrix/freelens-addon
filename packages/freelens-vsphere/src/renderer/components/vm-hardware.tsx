@@ -5,6 +5,7 @@ import { IPC, VM_PRIVILEGE } from "../../common/types";
 import { isIsoPath } from "../../common/validate";
 import { uiError } from "../format";
 import { confirmText } from "./confirm";
+import { IsoPicker } from "./datastore-browser";
 
 import type { ReactNode } from "react";
 
@@ -142,6 +143,7 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
   const busyRef = useRef(false);
   const [f1, setF1] = useState("");
   const [f2, setF2] = useState("");
+  const [browsing, setBrowsing] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -181,6 +183,7 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
   const open = (m: Mode, a = "", b = "") => {
     setF1(a);
     setF2(b);
+    setBrowsing(false);
     setMode(m);
   };
   const close = () => setMode({ k: "none" });
@@ -321,6 +324,23 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
             Chemin de l’ISO
             <input placeholder="[datastore] chemin/fichier.iso" value={f1} onChange={(e) => setF1(e.target.value)} />
           </label>
+          <div style={rowStyle}>
+            <button type="button" disabled={busy} onClick={() => setBrowsing((b) => !b)}>
+              {browsing ? "Fermer le navigateur" : "Parcourir…"}
+            </button>
+          </div>
+          {browsing && (
+            <IsoPicker
+              ipc={ipc}
+              hostId={hostId}
+              hostRef={vm.host}
+              datastores={store.byId}
+              onPick={(iso) => {
+                setF1(iso);
+                setBrowsing(false);
+              }}
+            />
+          )}
         </MiniForm>
       )}
     </div>

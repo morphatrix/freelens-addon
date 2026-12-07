@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { IPC } from "../../common/types";
 import { formatDate, formatTaskName, formatTaskState, taskStateColor, uiError } from "../format";
 import { ConsolePanel } from "./console-panel";
+import { TransfersPanel } from "./transfers-panel";
 
 import type { VsEvent, VsTask } from "../../common/types";
 import type { IpcLike, VsphereStore } from "../store";
@@ -242,6 +243,7 @@ export const TasksPanel = observer(({ ipc, store, hostId, tasks, active, onOpen,
           <EventList ipc={ipc} hostId={hostId} entityId={null} />
         </div>
       )}
+      <TransfersPanel ipc={ipc} />
       <ConsolePanel
         ipc={ipc}
         tabs={consoles}

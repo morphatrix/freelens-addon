@@ -5,6 +5,7 @@ import { CONFIRM_ACTIONS, IPC } from "../../common/types";
 import { hostActionsFor, vmActionsFor } from "../../common/validate";
 import { actionLabel, formatMhz, KIND_LABEL, objectState, uiError } from "../format";
 import { confirmAction, maintenanceWarning } from "./confirm";
+import { DatastoreBrowser } from "./datastore-browser";
 import { memText, storageText } from "./resource-table";
 import { SnapshotsSection } from "./snapshots-section";
 import { EventList } from "./tasks-panel";
@@ -47,6 +48,7 @@ export const ResourceDetails = observer(({ store, ipc, onTask, onClose }: Resour
   const [running, setRunning] = useState<string | null>(null);
   const o = store.selectedObject;
   const hostId = store.selectedHostId;
+  const [browsing, setBrowsing] = useState<string | null>(null);
   const busy = o !== undefined && running === `${hostId}/${o.id}`;
 
   /** Runs on the host captured with the object; the result is dropped once another host is selected. */
@@ -161,6 +163,20 @@ export const ResourceDetails = observer(({ store, ipc, onTask, onClose }: Resour
             <DrawerItem name="Réseau">
               {o.netKind === "distributed" ? "Groupe de ports distribué" : "Standard"}
             </DrawerItem>
+          )}
+          {o.kind === "datastore" && hostId !== null && (
+            <>
+              <DrawerTitle>Fichiers</DrawerTitle>
+              <div style={{ marginBottom: 8 }}>
+                <Button
+                  label={browsing === `${hostId}/${o.id}` ? "Fermer" : "Parcourir"}
+                  onClick={() => setBrowsing(browsing === `${hostId}/${o.id}` ? null : `${hostId}/${o.id}`)}
+                />
+              </div>
+              {browsing === `${hostId}/${o.id}` && (
+                <DatastoreBrowser key={`${hostId}/${o.id}`} ipc={ipc} hostId={hostId} ds={o} onTask={onTask} />
+              )}
+            </>
           )}
           {o.kind === "vm" && hostId !== null && (
             <>

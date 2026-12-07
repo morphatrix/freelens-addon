@@ -1,0 +1,273 @@
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const confirmOpen = vi.fn();
+const notifyError = vi.fn();
+const notifyOk = vi.fn();
+
+vi.mock("@freelensapp/extensions", () => ({
+  Renderer: {
+    Component: {
+      Button: ({
+        label,
+        disabled,
+        title,
+        onClick,
+      }: {
+        label?: string;
+        disabled?: boolean;
+        title?: string;
+        onClick?: () => void;
+      }) => (
+        <button type="button" disabled={disabled} title={title} onClick={onClick}>
+          {label}
+        </button>
+      ),
+      Notifications: { error: (m: string) => notifyError(m), ok: (m: string) => notifyOk(m) },
+      ConfirmDialog: { open: (o: unknown) => confirmOpen(o) },
+    },
+  },
+}));
+
+import { DS_PRIVILEGE, IPC } from "../../common/types";
+import { DatastoreBrowser, IsoPicker, isoPathOf, sortEntries } from "./datastore-browser";
+
+import type { DsEntry, DsListing } from "../../common/types";
+
+afterEach(() => {
+  cleanup();
+  confirmOpen.mockReset();
+  notifyError.mockReset();
+  notifyOk.mockReset();
+});
+
+const e = (name: string, kind: DsEntry["kind"], dir = "", size?: number): DsEntry => ({
+  name,
+  kind,
+  path: dir === "" ? name : `${dir}/${name}`,
+  ...(size === undefined ? {} : { size }),
+});
+
+const ROOT: DsListing = {
+  entries: [e("b.iso", "iso", "", 2048), e("zeta", "folder"), e("alpha", "folder"), e("a.txt", "file", "", 10)],
+  truncated: false,
+};
+const SUB: DsListing = { entries: [e("deb.iso", "iso", "alpha", 4096)], truncated: false };
+
+type Handler = (ch: string, ...a: unknown[]) => unknown;
+
+function setup(handler: Handler, privs: Record<string, boolean> = {}) {
+  const listeners: ((ev: unknown, t: unknown) => void)[] = [];
+  const invoke = vi.fn(async (ch: string, ...a: unknown[]) => {
+    if (ch === IPC.privileges) return { "datastore-1": privs };
+    return handler(ch, ...a);
+  });
+  const ipc = {
+    invoke,
+    listen: (_c: string, l: (ev: unknown, t: unknown) => void) => {
+      listeners.push(l);
+      return () => {
+        listeners.splice(listeners.indexOf(l), 1);
+      };
+    },
+  };
+  return { invoke, listeners, ipc };
+}
+
+const browse: Handler = (ch, _h, _d, path) => {
+  if (ch === IPC.dsBrowse) return path === "alpha" ? SUB : ROOT;
+  return null;
+};
+
+const ds = { id: "datastore-1", name: "ds1" };
+
+describe("sortEntries", () => {
+  it("puts folders first, then sorts by name", () => {
+    expect(sortEntries(ROOT.entries).map((x) => x.name)).toEqual(["alpha", "zeta", "a.txt", "b.iso"]);
+  });
+});
+
+describe("DatastoreBrowser", () => {
+  it("lists the root with folders first, sizes and kinds, then navigates and returns by the breadcrumb", async () => {
+    const { invoke, ipc } = setup(browse);
+    render(<DatastoreBrowser ipc={ipc} hostId="h" ds={ds} />);
+    await screen.findByText("alpha");
+    const rows = screen.getAllByTestId(/^ds-/).map((r) => r.getAttribute("data-testid"));
+    expect(rows).toEqual(["ds-alpha", "ds-zeta", "ds-a.txt", "ds-b.iso"]);
+    expect(screen.getByTestId("ds-b.iso").textContent).toContain("2,0 Kio");
+    expect(screen.getByTestId("ds-b.iso").textContent).toContain("Image ISO");
+    fireEvent.click(screen.getByTestId("ds-alpha").querySelector("button") as HTMLButtonElement);
+    await screen.findByText("deb.iso");
+    expect(invoke).toHaveBeenCalledWith(IPC.dsBrowse, "h", "datastore-1", "alpha");
+    const crumb = screen.getByRole("navigation");
+    expect(crumb.textContent).toContain("ds1");
+    expect(crumb.textContent).toContain("alpha");
+    fireEvent.click(screen.getByText("ds1"));
+    await screen.findByText("zeta");
+    expect(invoke).toHaveBeenLastCalledWith(IPC.dsBrowse, "h", "datastore-1", "");
+  });
+
+  it("shows the truncation notice", async () => {
+    const { ipc } = setup(() => ({ entries: [], truncated: true }));
+    render(<DatastoreBrowser ipc={ipc} hostId="h" ds={ds} />);
+    await screen.findByText("Liste tronquée à 2000 entrées");
+  });
+
+  it("greys the actions without privilege, with the tooltip", async () => {
+    const { ipc } = setup(browse, { [DS_PRIVILEGE.fileManagement]: false, [DS_PRIVILEGE.browse]: true });
+    render(<DatastoreBrowser ipc={ipc} hostId="h" ds={ds} />);
+    await screen.findByText("alpha");
+    await waitFor(() => expect((screen.getByText("Téléverser") as HTMLButtonElement).disabled).toBe(true));
+    expect((screen.getByText("Téléverser") as HTMLButtonElement).title).toBe(
+      `droit manquant : ${DS_PRIVILEGE.fileManagement}`,
+    );
+    expect((screen.getByText("Nouveau dossier") as HTMLButtonElement).disabled).toBe(true);
+    for (const b of screen.getAllByText("Supprimer")) expect((b as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getAllByText("Télécharger")[0] as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("greys the download without the browse privilege", async () => {
+    const { ipc } = setup(browse, { [DS_PRIVILEGE.browse]: false });
+    render(<DatastoreBrowser ipc={ipc} hostId="h" ds={ds} />);
+    await screen.findByText("alpha");
+    await waitFor(() => expect((screen.getAllByText("Télécharger")[0] as HTMLButtonElement).disabled).toBe(true));
+  });
+
+  it("confirms before deleting, then calls main and shows its refusal", async () => {
+    const { invoke, ipc } = setup((ch, ...a) => {
+      if (ch === IPC.dsDelete)
+        throw new Error("suppression refusee: une VM enregistree utilise ce fichier ou ce dossier");
+      return browse(ch, ...a);
+    });
+    render(<DatastoreBrowser ipc={ipc} hostId="h" ds={ds} />);
+    await screen.findByText("alpha");
+    fireEvent.click(screen.getByTestId("ds-a.txt").querySelectorAll("button")[1] as HTMLButtonElement);
+    expect(invoke).not.toHaveBeenCalledWith(IPC.dsDelete, expect.anything(), expect.anything(), expect.anything());
+    const opts = confirmOpen.mock.calls[0]?.[0] as { ok: () => Promise<void> };
+    await opts.ok();
+    expect(invoke).toHaveBeenCalledWith(IPC.dsDelete, "h", "datastore-1", "a.txt");
+    expect(notifyError).toHaveBeenCalledWith(expect.stringContaining("une VM enregistrée utilise ce fichier"));
+  });
+
+  it("validates the new folder name and creates it under the current path", async () => {
+    const { invoke, ipc } = setup(browse);
+    render(<DatastoreBrowser ipc={ipc} hostId="h" ds={ds} />);
+    await screen.findByText("alpha");
+    fireEvent.click(screen.getByTestId("ds-alpha").querySelector("button") as HTMLButtonElement);
+    await screen.findByText("deb.iso");
+    fireEvent.click(screen.getByText("Nouveau dossier"));
+    const input = screen.getByLabelText("Nom du dossier");
+    fireEvent.change(input, { target: { value: "a/b" } });
+    expect((screen.getByText("Créer") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(input, { target: { value: ".." } });
+    expect((screen.getByText("Créer") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(input, { target: { value: "new" } });
+    fireEvent.click(screen.getByText("Créer"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith(IPC.dsMkdir, "h", "datastore-1", "alpha/new"));
+  });
+
+  it("asks before replacing an existing file, then uploads again with overwrite", async () => {
+    let calls = 0;
+    const { invoke, ipc } = setup((ch, ...a) => {
+      if (ch === IPC.dsUpload) {
+        calls++;
+        if (calls === 1) throw new Error("un fichier nomme x.iso existe deja");
+        return "t1";
+      }
+      return browse(ch, ...a);
+    });
+    render(<DatastoreBrowser ipc={ipc} hostId="h" ds={ds} />);
+    await screen.findByText("alpha");
+    fireEvent.click(screen.getByText("Téléverser"));
+    await waitFor(() => expect(confirmOpen).toHaveBeenCalled());
+    const opts = confirmOpen.mock.calls[0]?.[0] as {
+      message: { props: { children: string } };
+      ok: () => Promise<void>;
+    };
+    expect(opts.message.props.children).toBe("Remplacer x.iso ?");
+    expect(notifyError).not.toHaveBeenCalled();
+    await opts.ok();
+    expect(invoke).toHaveBeenLastCalledWith(IPC.dsUpload, "h", "datastore-1", "", true);
+  });
+
+  it("reloads when an upload it started is done, and removes its listener on unmount", async () => {
+    const { invoke, listeners, ipc } = setup((ch, ...a) => (ch === IPC.dsUpload ? "t9" : browse(ch, ...a)));
+    const r = render(<DatastoreBrowser ipc={ipc} hostId="h" ds={ds} />);
+    await screen.findByText("alpha");
+    fireEvent.click(screen.getByText("Téléverser"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith(IPC.dsUpload, "h", "datastore-1", "", undefined));
+    const before = invoke.mock.calls.filter((c) => c[0] === IPC.dsBrowse).length;
+    listeners[0]?.({}, { id: "other", done: 1, total: 1, state: "done" });
+    listeners[0]?.({}, { id: "t9", done: 1, total: 1, state: "done" });
+    await waitFor(() => expect(invoke.mock.calls.filter((c) => c[0] === IPC.dsBrowse).length).toBe(before + 1));
+    r.unmount();
+    expect(listeners).toHaveLength(0);
+  });
+
+  it("downloads a file and not a folder", async () => {
+    const { invoke, ipc } = setup((ch, ...a) => (ch === IPC.dsDownload ? "d1" : browse(ch, ...a)));
+    render(<DatastoreBrowser ipc={ipc} hostId="h" ds={ds} />);
+    await screen.findByText("alpha");
+    expect(screen.getAllByText("Télécharger")).toHaveLength(2);
+    fireEvent.click(screen.getAllByText("Télécharger")[0] as HTMLButtonElement);
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith(IPC.dsDownload, "h", "datastore-1", "a.txt"));
+  });
+
+  it("ignores the answer of a path left meanwhile", async () => {
+    let release: (l: DsListing) => void = () => undefined;
+    const slow = new Promise<DsListing>((r) => {
+      release = r;
+    });
+    const { ipc } = setup((ch, _h, _d, path) => {
+      if (ch !== IPC.dsBrowse) return null;
+      if (path === "alpha") return slow;
+      return ROOT;
+    });
+    render(<DatastoreBrowser ipc={ipc} hostId="h" ds={ds} />);
+    await screen.findByText("alpha");
+    fireEvent.click(screen.getByTestId("ds-alpha").querySelector("button") as HTMLButtonElement);
+    fireEvent.click(screen.getByText("ds1"));
+    await screen.findByText("zeta");
+    release(SUB);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(screen.queryByText("deb.iso")).toBeNull();
+  });
+
+  it("pick mode lists folders and ISO only, and returns [ds] path", async () => {
+    const onPick = vi.fn();
+    const { ipc } = setup(browse);
+    render(<DatastoreBrowser ipc={ipc} hostId="h" ds={ds} onPick={onPick} />);
+    await screen.findByText("alpha");
+    expect(screen.queryByText("a.txt")).toBeNull();
+    expect(screen.queryByText("Téléverser")).toBeNull();
+    expect(screen.queryByText("Supprimer")).toBeNull();
+    fireEvent.click(screen.getByTestId("ds-alpha").querySelector("button") as HTMLButtonElement);
+    await screen.findByText("deb.iso");
+    fireEvent.click(screen.getByText("Choisir"));
+    expect(onPick).toHaveBeenCalledWith("[ds1] alpha/deb.iso");
+    expect(isoPathOf("ds1", "x.iso")).toBe("[ds1] x.iso");
+  });
+});
+
+describe("IsoPicker", () => {
+  it("offers only the datastores the host sees, by inventory name", async () => {
+    const { invoke, ipc } = setup((ch, ...a) =>
+      ch === IPC.hostVisible ? { datastores: ["datastore-1", "datastore-9"], networks: [] } : browse(ch, ...a),
+    );
+    const onPick = vi.fn();
+    const map = new Map([
+      ["datastore-1", ds],
+      ["datastore-2", { id: "datastore-2", name: "hidden" }],
+    ]);
+    render(<IsoPicker ipc={ipc} hostId="h" hostRef="host-9" datastores={map} onPick={onPick} />);
+    await screen.findByText("Choisir un datastore");
+    expect(invoke).toHaveBeenCalledWith(IPC.hostVisible, "h", "host-9");
+    expect(screen.queryByText("hidden")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Datastore"), { target: { value: "datastore-1" } });
+    await screen.findByText("alpha");
+    fireEvent.click(screen.getByTestId("ds-b.iso").querySelector("button") as HTMLButtonElement);
+    expect(onPick).toHaveBeenCalledWith("[ds1] b.iso");
+  });
+});
