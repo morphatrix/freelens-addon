@@ -196,6 +196,13 @@ function harness(opts: HarnessOptions = {}) {
   const watcher = opts.realWatcher
     ? new HostWatcher({ hosts: () => registry.list(), session: sessions.get, emit })
     : fakeWatcher;
+  const index = {
+    query: vi.fn((_q: string, _l: number, hosts: { hostId: string }[]) => ({
+      hits: [],
+      total: 0,
+      hosts: hosts.map((h) => ({ hostId: h.hostId, indexedAt: null, stale: false })),
+    })),
+  };
   let now = 1_000_000;
   const ids = [ID1, ID2];
   const deps: IpcDeps = {
@@ -203,6 +210,7 @@ function harness(opts: HarnessOptions = {}) {
     secrets: secretStore,
     sessions,
     watcher,
+    index: { query: index.query } as unknown as IpcDeps["index"],
     probeTls: async () => {
       const p = opts.probe ?? tlsOk();
       if (p instanceof Error) throw p;
@@ -244,6 +252,7 @@ function harness(opts: HarnessOptions = {}) {
     vmca,
     watcher: fakeWatcher,
     realWatcher: watcher,
+    index,
     emitted,
     logins,
     count,
@@ -267,6 +276,25 @@ async function withHost(over: Partial<HostDraft> = {}, hopts: Parameters<typeof 
   const saved = (await h.call(IPC.hostsSave, draft(over))) as HostConfig;
   return { h, saved };
 }
+
+describe("vmSearch", () => {
+  it("returns an empty result for a non-string query", async () => {
+    const h = harness();
+    h.watcher.states.mockReturnValue([{ hostId: "h1", status: "up" }]);
+    const r = await h.call(IPC.vmSearch, 42);
+    expect(r).toEqual({ hits: [], total: 0, hosts: [{ hostId: "h1", indexedAt: null, stale: false }] });
+    expect(h.index.query).toHaveBeenCalledWith("", 50, [{ hostId: "h1", status: "up" }]);
+  });
+
+  it("clamps the limit between 1 and 200, default 50", async () => {
+    const h = harness();
+    await h.call(IPC.vmSearch, "web", 1000);
+    await h.call(IPC.vmSearch, "web", 0);
+    await h.call(IPC.vmSearch, "web", 2.5);
+    await h.call(IPC.vmSearch, "web");
+    expect(h.index.query.mock.calls.map((c) => c[1])).toEqual([200, 1, 50, 50]);
+  });
+});
 
 describe("hostsSave", () => {
   it("generates a UUID id, stores the password apart and returns no password", async () => {
