@@ -1,11 +1,12 @@
 import { Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { isServiceAccount, losesOwnAccess, sameAccount } from "../../../common/permissions";
+import { isServiceAccount, lockoutRisk, sameAccount } from "../../../common/permissions";
 import { IPC, PERMISSION_PRIVILEGE } from "../../../common/types";
-import { uiError } from "../../format";
+import { errorMessage, uiError } from "../../format";
 import { confirmText } from "../confirm";
 
+import type { LockoutRisk } from "../../../common/permissions";
 import type { Privileges, VsPermission, VsRole } from "../../../common/types";
 import type { IpcLike, VsphereStore } from "../../store";
 
@@ -17,6 +18,9 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 const cell = { padding: "2px 8px", textAlign: "left", verticalAlign: "top" } as const;
 
 export const RISK = "Vous risquez de perdre l’accès à ce vCenter";
+const RISK_GROUP = "Si vous appartenez à ce groupe, vous risquez de perdre l’accès à ce vCenter";
+/** Start of main's refusal, see ipc-admin. */
+const LOCKOUT = "perte d acces possible";
 
 export const validPrincipal = (p: string): boolean => p.trim() !== "" && p.length <= 256 && !CONTROL.test(p);
 
@@ -119,25 +123,44 @@ export const PermissionsSection = observer(({ store, ipc, hostId, entity }: Perm
     id !== null && privs[id]?.[PERMISSION_PRIVILEGE] === false ? `droit manquant : ${PERMISSION_PRIVILEGE}` : undefined;
 
   const self = store.selectedHost?.username;
-  const risky = (p: { principal: string; group: boolean; entity: string }, next: VsRole | undefined): boolean => {
-    const current = perms?.find(
+  const risky = (
+    p: { principal: string; group: boolean; entity: string },
+    next: VsRole | undefined,
+    nextPropagate?: boolean,
+  ): LockoutRisk | undefined => {
+    const cur = perms?.find(
       (x) => x.entity === p.entity && !x.inherited && x.group === p.group && sameAccount(x.principal, p.principal),
     );
-    return losesOwnAccess(self, p.principal, p.group, current && roleById.get(current.roleId), next);
+    return lockoutRisk({
+      self,
+      principal: p.principal,
+      group: p.group,
+      entity: p.entity,
+      root: root ?? undefined,
+      current: cur && { propagate: cur.propagate, role: roleById.get(cur.roleId) },
+      next,
+      ...(nextPropagate === undefined ? {} : { nextPropagate }),
+    });
   };
+  const riskText = (r: LockoutRisk): string => (r === "group" ? RISK_GROUP : RISK);
 
-  const run = async (what: string, channel: string, ...args: unknown[]): Promise<boolean> => {
+  /** Calls main; when main sees a lockout risk the screen missed, asks and retries once with the confirmation. */
+  const run = async (what: string, channel: string, args: unknown[], confirmed = false): Promise<boolean> => {
     if (busyRef.current) return false;
     busyRef.current = true;
     setBusy(true);
     try {
-      await ipc.invoke(channel, hostId, ...args);
+      await ipc.invoke(channel, hostId, ...args, confirmed);
       if (store.selectedHostId !== hostId) return false;
       Notifications.ok(what);
       setForm(null);
       setTick((n) => n + 1);
       return true;
     } catch (e) {
+      if (!confirmed && errorMessage(e).includes(LOCKOUT)) {
+        confirmText(`${RISK}. Continuer ?`, "Continuer", () => void run(what, channel, args, true));
+        return false;
+      }
       Notifications.error(uiError(e));
       setTick((n) => n + 1);
       return false;
@@ -150,26 +173,17 @@ export const PermissionsSection = observer(({ store, ipc, hostId, entity }: Perm
   const save = () => {
     if (!form || busy || !validPrincipal(form.principal)) return;
     const f = form;
-    const go = (confirmSelf: boolean) =>
-      void run(
-        `Permission de ${f.principal.trim()} enregistrée`,
-        IPC.permissionSet,
-        f.entity,
-        f.principal,
-        f.group,
-        f.roleId,
-        f.propagate,
-        confirmSelf,
-      );
-    if (risky(f, roleById.get(f.roleId))) {
-      confirmText(`${RISK}. Le rôle choisi ne permet plus de modifier les permissions. Continuer ?`, "Modifier", () =>
-        go(true),
-      );
-    } else go(false);
+    const args = [f.entity, f.principal, f.group, f.roleId, f.propagate];
+    const what = `Permission de ${f.principal.trim()} enregistrée`;
+    const risk = risky(f, roleById.get(f.roleId), f.propagate);
+    if (risk) {
+      confirmText(`${riskText(risk)}. Continuer ?`, "Modifier", () => void run(what, IPC.permissionSet, args, true));
+    } else void run(what, IPC.permissionSet, args);
   };
 
   const remove = (p: VsPermission) => {
-    const warn = risky(p, undefined) ? `${RISK}. ` : "";
+    const risk = risky(p, undefined);
+    const warn = risk ? `${riskText(risk)}. ` : "";
     confirmText(
       `${warn}Retirer la permission de « ${p.principal} » (${roleName(p.roleId)}) sur « ${p.entityName} » ?`,
       "Retirer",
@@ -177,10 +191,8 @@ export const PermissionsSection = observer(({ store, ipc, hostId, entity }: Perm
         void run(
           `Permission de ${p.principal} retirée`,
           IPC.permissionRemove,
-          p.entity,
-          p.principal,
-          p.group,
-          risky(p, undefined),
+          [p.entity, p.principal, p.group],
+          risk !== undefined,
         ),
     );
   };

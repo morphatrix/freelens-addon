@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canModifyPermissions, isServiceAccount, losesOwnAccess, principalParts, sameAccount } from "./permissions";
+import { canModifyPermissions, isServiceAccount, lockoutRisk, principalParts, sameAccount } from "./permissions";
 
 const admin = { id: -1, privileges: [] };
 const ro = { id: -2, privileges: ["System.Read"] };
@@ -18,15 +18,43 @@ describe("permissions helpers", () => {
     expect(sameAccount("CORP\\jdoe", "jdoe@other.local")).toBe(false);
     expect(sameAccount("CORP\\jdoe", "bob@corp.local")).toBe(false);
   });
-  it("detects the loss of the right to change permissions", () => {
+  it("matches on the name alone in loose mode", () => {
+    expect(sameAccount("jdoe@example.com", "CORP\\jdoe")).toBe(false);
+    expect(sameAccount("jdoe@example.com", "CORP\\jdoe", true)).toBe(true);
+  });
+  it("fails closed on the own account, whatever the permission held today", () => {
+    const base = {
+      self: "jdoe@corp.local",
+      principal: "CORP\\jdoe",
+      group: false,
+      entity: "group-d1",
+      root: "group-d1",
+      next: ro,
+    };
     expect(canModifyPermissions(admin)).toBe(true);
     expect(canModifyPermissions(custom)).toBe(true);
     expect(canModifyPermissions(ro)).toBe(false);
-    expect(losesOwnAccess("jdoe@corp.local", "CORP\\jdoe", false, admin, ro)).toBe(true);
-    expect(losesOwnAccess("jdoe@corp.local", "CORP\\jdoe", false, admin, undefined)).toBe(true);
-    expect(losesOwnAccess("jdoe@corp.local", "CORP\\jdoe", false, admin, custom)).toBe(false);
-    expect(losesOwnAccess("jdoe@corp.local", "CORP\\jdoe", false, ro, undefined)).toBe(false);
-    expect(losesOwnAccess("jdoe@corp.local", "CORP\\jdoe", true, admin, undefined)).toBe(false);
-    expect(losesOwnAccess(undefined, "CORP\\jdoe", false, admin, undefined)).toBe(false);
+    expect(lockoutRisk({ ...base, current: undefined })).toBe("self");
+    expect(lockoutRisk({ ...base, current: { propagate: true, role: admin }, next: undefined })).toBe("self");
+    expect(lockoutRisk({ ...base, principal: "jdoe@example.com", current: undefined })).toBe("self");
+    expect(lockoutRisk({ ...base, current: undefined, next: custom })).toBeUndefined();
+    expect(lockoutRisk({ ...base, principal: "CORP\\bob", current: undefined })).toBeUndefined();
+    expect(lockoutRisk({ ...base, self: undefined, current: undefined })).toBe("self");
+  });
+  it("flags propagation turned off on the root only", () => {
+    const base = { self: "jdoe@corp.local", principal: "CORP\\jdoe", group: false, root: "group-d1", next: admin };
+    const current = { propagate: true, role: admin };
+    expect(lockoutRisk({ ...base, entity: "group-d1", current, nextPropagate: false })).toBe("self");
+    expect(lockoutRisk({ ...base, entity: "group-d1", current, nextPropagate: true })).toBeUndefined();
+    expect(lockoutRisk({ ...base, entity: "datacenter-2", current, nextPropagate: false })).toBeUndefined();
+  });
+  it("warns softly on a group that carries the right on the root or a datacenter", () => {
+    const base = { self: "jdoe@corp.local", principal: "CORP\\admins", group: true, root: "group-d1", next: ro };
+    const current = { propagate: true, role: admin };
+    expect(lockoutRisk({ ...base, entity: "group-d1", current })).toBe("group");
+    expect(lockoutRisk({ ...base, entity: "datacenter-2", current, next: undefined })).toBe("group");
+    expect(lockoutRisk({ ...base, entity: "vm-5", current })).toBeUndefined();
+    expect(lockoutRisk({ ...base, entity: "group-d1", current: { propagate: true, role: ro } })).toBeUndefined();
+    expect(lockoutRisk({ ...base, entity: "group-d1", current, next: custom })).toBeUndefined();
   });
 });

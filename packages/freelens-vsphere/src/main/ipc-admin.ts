@@ -1,4 +1,4 @@
-import { losesOwnAccess, sameAccount } from "../common/permissions";
+import { lockoutRisk, sameAccount } from "../common/permissions";
 import { IPC } from "../common/types";
 import { child } from "../common/xml";
 import {
@@ -123,8 +123,8 @@ export function registerAdminHandlers(deps: AdminDeps): void {
     return readEntityPermissions(await sessions.get(hostId), checkEntity(entity), true);
   });
 
-  // Lockout guard: the connected user is the host's configured username. Only the direct principal is compared;
-  // membership in a group cannot be known here, so a change on a group holding the user is not detected.
+  // Lockout guard, fails closed: see lockoutRisk. The connected user is the host's configured username; group
+  // membership cannot be known, so group permissions carrying the right on the root or a datacenter need confirmation.
   const guardSelf = async (
     s: VimCaller,
     hostId: string,
@@ -132,16 +132,25 @@ export function registerAdminHandlers(deps: AdminDeps): void {
     principal: string,
     group: boolean,
     next: VsRole | undefined,
+    nextPropagate: boolean | undefined,
     confirmSelf: unknown,
   ): Promise<void> => {
-    const self = hostUsername?.(hostId);
-    if (self === undefined || confirmSelf === true) return;
+    if (confirmSelf === true) return;
     const direct = (await readEntityPermissions(s, entity, false)).find(
       (p) => p.entity === entity.id && p.group === group && sameAccount(p.principal, principal),
     );
-    if (!direct) return;
-    const current = (await readRoles(s)).find((r) => r.id === direct.roleId);
-    if (losesOwnAccess(self, principal, group, current, next)) throw new Error(LOCKOUT);
+    const roles = await readRoles(s);
+    const risk = lockoutRisk({
+      self: hostUsername?.(hostId),
+      principal,
+      group,
+      entity: entity.id,
+      root: (await s.serviceContent()).rootFolder,
+      current: direct && { propagate: direct.propagate, role: roles.find((r) => r.id === direct.roleId) },
+      next,
+      ...(nextPropagate === undefined ? {} : { nextPropagate }),
+    });
+    if (risk !== undefined) throw new Error(LOCKOUT);
   };
 
   on(
@@ -163,7 +172,7 @@ export function registerAdminHandlers(deps: AdminDeps): void {
       const s = await sessions.get(hostId);
       const role = (await readRoles(s)).find((r) => r.id === rid);
       if (!role) throw new Error("role introuvable");
-      await guardSelf(s, hostId, ent, who, group, role, confirmSelf);
+      await guardSelf(s, hostId, ent, who, group, role, propagate, confirmSelf);
       await s.call(setPermissionBody((await s.serviceContent()).authorizationManager, ent, who, group, rid, propagate));
     },
   );
@@ -182,7 +191,7 @@ export function registerAdminHandlers(deps: AdminDeps): void {
       const who = checkPrincipal(principal);
       if (typeof group !== "boolean") throw new Error("parametre invalide");
       const s = await sessions.get(hostId);
-      await guardSelf(s, hostId, ent, who, group, undefined, confirmSelf);
+      await guardSelf(s, hostId, ent, who, group, undefined, undefined, confirmSelf);
       await s.call(removePermissionBody((await s.serviceContent()).authorizationManager, ent, who, group));
     },
   );

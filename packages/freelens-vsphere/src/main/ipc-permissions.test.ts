@@ -19,7 +19,7 @@ const ALL =
   perm("Folder", "group-d1", "VSPHERE.LOCAL\\vpxd-87dee64f-9b2d-4cec-a817-c5268a254e68", false, -1) +
   perm("VirtualMachine", "vm-5", "CORP\\team", true, -2);
 
-function setup(opts: { username?: string; setFault?: VimFault } = {}) {
+function setup(opts: { username?: string; setFault?: VimFault; rootGroup?: boolean } = {}) {
   const handlers = new Map<string, (...a: any[]) => Promise<unknown>>();
   const bodies: string[] = [];
   const answer = (b: string): string => {
@@ -31,7 +31,7 @@ function setup(opts: { username?: string; setFault?: VimFault } = {}) {
     if (b.startsWith("<RetrieveEntityPermissions>"))
       return b.includes('type="VirtualMachine"')
         ? `<R>${perm("VirtualMachine", "vm-5", "CORP\\team", true, -2)}${perm("Folder", "group-d1", "CORP\\jdoe", false, 12)}</R>`
-        : `<R>${perm("Folder", "group-d1", "CORP\\jdoe", false, 12)}</R>`;
+        : `<R>${perm("Folder", "group-d1", "CORP\\jdoe", false, 12)}${opts.rootGroup ? perm("Folder", "group-d1", "CORP\\admins", true, -1) : ""}</R>`;
     return "<R/>";
   };
   registerAdminHandlers({
@@ -94,7 +94,7 @@ describe("permissions handlers", () => {
   });
 
   it("sets a permission with the element order of the schema, and validates its input", async () => {
-    const t = setup();
+    const t = setup({ username: "admin@corp.local" });
     await t.call(IPC.permissionSet, "h1", "vm-5", "CORP\\bob", false, 13, false);
     expect(t.writes()[0]).toContain(
       '<entity type="VirtualMachine">vm-5</entity><permission><principal>CORP\\bob</principal><group>false</group><roleId>13</roleId><propagate>false</propagate></permission>',
@@ -134,17 +134,57 @@ describe("permissions handlers", () => {
     expect(t.writes()).toHaveLength(2);
   });
 
-  it("lets through a change that keeps the right, another account, or another object", async () => {
+  it("lets through a change that keeps the right or concerns another account", async () => {
     const t = setup({ username: "jdoe@corp.local" });
     await t.call(IPC.permissionSet, "h1", "group-d1", "CORP\\jdoe", false, -1, true);
     await t.call(IPC.permissionSet, "h1", "group-d1", "CORP\\other", false, 13, true);
-    await t.call(IPC.permissionSet, "h1", "vm-5", "CORP\\jdoe", false, 13, true);
-    await t.call(IPC.permissionRemove, "h1", "group-d1", "CORP\\jdoe", true);
-    expect(t.writes()).toHaveLength(4);
+    await t.call(IPC.permissionRemove, "h1", "vm-5", "CORP\\team", true);
+    expect(t.writes()).toHaveLength(3);
+  });
+
+  it("fails closed without a direct permission, with a differently written domain, or without username", async () => {
+    const t = setup({ username: "jdoe@example.com" });
+    await expect(t.call(IPC.permissionSet, "h1", "vm-5", "CORP\\jdoe", false, -2, true)).rejects.toThrow(
+      "perte d acces possible",
+    );
+    await expect(t.call(IPC.permissionSet, "h1", "group-d1", "jdoe@example.com", false, -2, true)).rejects.toThrow(
+      "perte d acces possible",
+    );
+    expect(t.writes()).toHaveLength(0);
+    const u = setup();
+    await expect(u.call(IPC.permissionSet, "h1", "vm-5", "CORP\\bob", false, -2, true)).rejects.toThrow(
+      "perte d acces possible",
+    );
+    expect(u.writes()).toHaveLength(0);
+  });
+
+  it("refuses to stop the propagation of the own permission on the root", async () => {
+    const t = setup({ username: "jdoe@corp.local" });
+    await expect(t.call(IPC.permissionSet, "h1", "group-d1", "CORP\\jdoe", false, 12, false)).rejects.toThrow(
+      "perte d acces possible",
+    );
+    await t.call(IPC.permissionSet, "h1", "group-d1", "CORP\\jdoe", false, 12, false, true);
+    expect(t.writes()).toHaveLength(1);
+  });
+
+  it("asks confirmation to remove or downgrade a group holding the right on the root", async () => {
+    const t = setup({ username: "jdoe@corp.local", rootGroup: true });
+    await expect(t.call(IPC.permissionRemove, "h1", "group-d1", "CORP\\admins", true)).rejects.toThrow(
+      "perte d acces possible",
+    );
+    await expect(t.call(IPC.permissionSet, "h1", "group-d1", "CORP\\admins", true, -2, true)).rejects.toThrow(
+      "perte d acces possible",
+    );
+    await t.call(IPC.permissionSet, "h1", "group-d1", "CORP\\admins", true, -1, true);
+    await t.call(IPC.permissionRemove, "h1", "group-d1", "CORP\\admins", true, true);
+    expect(t.writes()).toHaveLength(2);
   });
 
   it("shows the vCenter refusal of an unknown principal and changes nothing else", async () => {
-    const t = setup({ setFault: new VimFault("UserNotFound", "faute vCenter UserNotFound: inconnu") });
+    const t = setup({
+      username: "admin@corp.local",
+      setFault: new VimFault("UserNotFound", "faute vCenter UserNotFound: inconnu"),
+    });
     await expect(t.call(IPC.permissionSet, "h1", "vm-5", "CORP\\nobody", false, 13, true)).rejects.toThrow(
       "UserNotFound",
     );

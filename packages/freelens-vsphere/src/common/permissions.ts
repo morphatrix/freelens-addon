@@ -1,6 +1,6 @@
 import { PERMISSION_PRIVILEGE } from "./types";
 
-import type { VsRole } from "./types";
+import type { VsPermission, VsRole } from "./types";
 
 const SERVICE_ACCOUNT = /^VSPHERE\.LOCAL\\.+-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -19,30 +19,53 @@ export function principalParts(p: string): { name: string; domain: string } {
 /** The two domains name the same one: equal, or one is the NetBIOS (first) label of the other. */
 const sameDomain = (a: string, b: string): boolean => a === b || a === b.split(".")[0] || b === a.split(".")[0];
 
-/** Same account, whatever the notation (DOMAIN\name or name@domain), compared on name and domain, case-insensitive. */
-export function sameAccount(a: string, b: string): boolean {
+/**
+ * Same account, whatever the notation (DOMAIN\\name or name@domain), case-insensitive. Strict: name and domain.
+ * Loose (guards): name only, because a UPN suffix and a NetBIOS domain may differ; over-warning is the safe side.
+ */
+export function sameAccount(a: string, b: string, loose = false): boolean {
   const x = principalParts(a);
   const y = principalParts(b);
-  return x.name === y.name && sameDomain(x.domain, y.domain);
+  return x.name === y.name && (loose || sameDomain(x.domain, y.domain));
 }
 
 /** The role keeps the right to change permissions: Admin (-1) always does, others by their privilege list. */
 export const canModifyPermissions = (role: Pick<VsRole, "id" | "privileges"> | undefined): boolean =>
   role !== undefined && (role.id === -1 || role.privileges.includes(PERMISSION_PRIVILEGE));
 
+type RoleLike = Pick<VsRole, "id" | "privileges">;
+
+/** Which warning a permission change needs: the user's own access, or a group the user may belong to. */
+export type LockoutRisk = "self" | "group";
+
 /**
- * The change takes from the connected user (the host's configured username) the right to change permissions on
- * the object: their own direct permission there carries it, and the new role (undefined: removal) does not.
- * Only the direct principal is compared: membership of the user in a group cannot be known from here, so a
- * change on a group that contains the user is not detected.
+ * Fails closed. The change is risky when
+ * - the principal is the connected user (host username; unknown username counts as a match) and the new role
+ *   lacks the right to change permissions (removal included), whatever permission exists today: the user's
+ *   access may come from a group or a parent, and an explicit permission overrides it;
+ * - the user's own propagating permission on the root folder stops propagating;
+ * - the principal is a group whose current permission carries the right on the root folder or a datacenter and
+ *   the change removes or downgrades it. Membership of the user in the group cannot be known, hence the softer
+ *   warning.
  */
-export function losesOwnAccess(
-  self: string | undefined,
-  principal: string,
-  group: boolean,
-  current: Pick<VsRole, "id" | "privileges"> | undefined,
-  next: Pick<VsRole, "id" | "privileges"> | undefined,
-): boolean {
-  if (self === undefined || group || !sameAccount(self, principal)) return false;
-  return canModifyPermissions(current) && !canModifyPermissions(next);
+export function lockoutRisk(a: {
+  self: string | undefined;
+  principal: string;
+  group: boolean;
+  entity: string;
+  root: string | undefined;
+  current: (Pick<VsPermission, "propagate"> & { role: RoleLike | undefined }) | undefined;
+  next: RoleLike | undefined;
+  nextPropagate?: boolean;
+}): LockoutRisk | undefined {
+  const weak = !canModifyPermissions(a.next);
+  if (!a.group) {
+    if (a.self !== undefined && !sameAccount(a.self, a.principal, true)) return undefined;
+    if (weak) return "self";
+    if (a.entity === a.root && a.current?.propagate === true && a.nextPropagate === false) return "self";
+    return undefined;
+  }
+  const top = a.entity === a.root || a.entity.startsWith("datacenter-");
+  if (top && weak && canModifyPermissions(a.current?.role)) return "group";
+  return undefined;
 }
