@@ -139,6 +139,31 @@ export const DS_PRIVILEGE = {
   fileManagement: "Datastore.FileManagement",
 } as const;
 
+/** vCenter privilege checked on the host before offering the standard port group actions. */
+export const NET_PRIVILEGE = "Host.Config.Network";
+
+/** Standard networking of an ESXi host. */
+export interface HostNetwork {
+  vswitches: { name: string; mtu?: number; pnics: string[]; portgroups: string[] }[];
+  /** vlanId 4095 is the trunk (all VLANs); usedBy lists the VMkernel NICs and the VMs of the host on the group. */
+  portgroups: { name: string; vswitch: string; vlanId: number; usedBy: string[] }[];
+  pnics: { device: string; mac: string; speedMb?: number }[];
+  vmknics: { device: string; portgroup: string; ip?: string; mac: string }[];
+}
+
+/** What a Network or a distributed portgroup shows: where it is, and its VMs. */
+export interface DvsInfo {
+  distributed: boolean;
+  /** VLAN as text: an id, a range list for a trunk, "PVLAN n" ; absent for a standard network. */
+  vlan?: string;
+  switchName?: string;
+  switchUuid?: string;
+  maxMtu?: number;
+  /** The portgroup carries the uplinks of the switch: it is not offered to VMs. */
+  uplink?: boolean;
+  vms: string[];
+}
+
 /** vCenter privileges checked on the VM before offering the lifecycle actions. */
 export const VM_PRIVILEGE = {
   delete: "VirtualMachine.Inventory.Delete",
@@ -398,6 +423,11 @@ export const IPC = {
   dsUpload: "ds:upload",
   dsDownload: "ds:download",
   transferCancel: "transfer:cancel",
+  hostNetwork: "net:host",
+  portgroupAdd: "net:pg-add",
+  portgroupUpdate: "net:pg-update",
+  portgroupRemove: "net:pg-remove",
+  dvsInfo: "net:dvs-info",
   hostVisible: "host:visible",
   privileges: "privileges:get",
   taskInfo: "task:info",

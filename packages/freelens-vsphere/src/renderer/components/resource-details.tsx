@@ -6,6 +6,7 @@ import { hostActionsFor, vmActionsFor } from "../../common/validate";
 import { actionLabel, formatMhz, KIND_LABEL, objectState, uiError } from "../format";
 import { confirmAction, maintenanceWarning } from "./confirm";
 import { DatastoreBrowser } from "./datastore-browser";
+import { HostNetworkSection, NetworkInfoSection } from "./host-network";
 import { memText, storageText } from "./resource-table";
 import { SnapshotsSection } from "./snapshots-section";
 import { EventList } from "./tasks-panel";
@@ -163,6 +164,15 @@ export const ResourceDetails = observer(({ store, ipc, onTask, onClose }: Resour
             <DrawerItem name="Réseau">
               {o.netKind === "distributed" ? "Groupe de ports distribué" : "Standard"}
             </DrawerItem>
+          )}
+          {o.kind === "host" && hostId !== null && (
+            <>
+              <DrawerTitle>Réseau</DrawerTitle>
+              <HostNetworkSection key={`${hostId}/${o.id}`} store={store} ipc={ipc} hostId={hostId} host={o} />
+            </>
+          )}
+          {o.kind === "network" && hostId !== null && (
+            <NetworkInfoSection key={`${hostId}/${o.id}`} ipc={ipc} hostId={hostId} net={o} />
           )}
           {o.kind === "datastore" && hostId !== null && (
             <>

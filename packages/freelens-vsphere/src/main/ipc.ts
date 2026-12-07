@@ -7,6 +7,7 @@ import {
   CONSOLE_PRIVILEGE,
   DS_PRIVILEGE,
   IPC,
+  NET_PRIVILEGE,
   SNAPSHOT_PRIVILEGE,
   VM_PRIVILEGE,
 } from "../common/types";
@@ -21,6 +22,7 @@ import {
   isVmAction,
 } from "../common/validate";
 import { child, xmlEscape } from "../common/xml";
+import { registerNetworkHandlers } from "./ipc-network";
 import { registerSnapshotHandlers } from "./ipc-snapshots";
 import { registerStorageHandlers } from "./ipc-storage";
 import { registerVmHandlers } from "./ipc-vm";
@@ -112,6 +114,7 @@ const PRIV_IDS = [
     ...Object.values(SNAPSHOT_PRIVILEGE),
     ...Object.values(VM_PRIVILEGE),
     ...Object.values(DS_PRIVILEGE),
+    NET_PRIVILEGE,
   ]),
 ];
 const MAX_VM_NAME = 255;
@@ -588,6 +591,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
 
   registerSnapshotHandlers({ on, knownHost, sessions, refresh, taskRefOf });
   registerVmHandlers({ on, knownHost, sessions, refresh, taskRefOf });
+  registerNetworkHandlers({ on, knownHost, sessions, refresh });
   registerStorageHandlers({
     on,
     knownHost,
