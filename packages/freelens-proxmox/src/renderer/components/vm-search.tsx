@@ -1,6 +1,7 @@
 import { observer } from "mobx-react";
 import { useEffect, useRef, useState } from "react";
 import { MIN_QUERY, matchRange } from "../../common/search";
+import { stateColor, stateLabel } from "../format";
 import { StatusPill } from "./ui";
 import styles from "./ui.module.scss";
 
@@ -157,7 +158,7 @@ export const VmSearch = observer(({ store }: { store: ProxmoxStore }) => {
                   <Highlighted name={hit.name} query={answer?.query ?? ""} />
                 </span>
                 <span className={styles.searchMeta}>{`${hostName(hit.hostId)} · ${hit.node}${readAt}`}</span>
-                <StatusPill label={hit.status} color={hit.status === "running" ? "var(--colorSuccess)" : undefined} />
+                <StatusPill label={stateLabel(hit.status)} color={stateColor(hit.status)} />
               </div>
             );
           })}

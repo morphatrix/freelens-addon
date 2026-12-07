@@ -58,6 +58,14 @@ describe("VmSearch", () => {
     expect(store.searchVms).toHaveBeenCalledWith("web");
   });
 
+  it("shows the state in French", async () => {
+    const { store } = fakeStore(async () => result([entry("a", "web01", 100)]));
+    render(<VmSearch store={store} />);
+    type("web");
+    await tick(150);
+    expect(screen.getByText("En marche")).toBeTruthy();
+  });
+
   it("ignores a stale answer", async () => {
     const pending: Record<string, (r: SearchResult) => void> = {};
     const { store } = fakeStore((q) => new Promise((resolve) => (pending[q] = resolve)));
