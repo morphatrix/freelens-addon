@@ -39,8 +39,8 @@ export const ResourceTable = observer(({ resources, selectedId, onOpen }: Resour
       <TableCell>Type</TableCell>
       <TableCell>ID</TableCell>
       <TableCell style={{ flex: 2 }}>Nom</TableCell>
-      <TableCell>Nœud</TableCell>
       <TableCell style={STATE_CELL}>État</TableCell>
+      <TableCell>Nœud</TableCell>
       <TableCell>CPU</TableCell>
       <TableCell>Mémoire</TableCell>
       <TableCell>Disque</TableCell>
@@ -66,10 +66,10 @@ export const ResourceTable = observer(({ resources, selectedId, onOpen }: Resour
             {r.name}
             {r.template ? " (modèle)" : ""}
           </TableCell>
-          <TableCell>{r.node}</TableCell>
           <TableCell style={STATE_CELL}>
             <StatusPill label={stateLabel(r.status)} color={stateColor(r.status)} />
           </TableCell>
+          <TableCell>{r.node}</TableCell>
           <TableCell>{formatPercent(r.cpu)}</TableCell>
           <TableCell>{r.maxmem ? `${formatBytes(r.mem)} / ${formatBytes(r.maxmem)}` : "-"}</TableCell>
           <TableCell>{r.maxdisk ? `${formatBytes(r.disk)} / ${formatBytes(r.maxdisk)}` : "-"}</TableCell>

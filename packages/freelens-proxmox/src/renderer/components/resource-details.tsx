@@ -145,8 +145,21 @@ function GuestLifecycle({ ipc, hostId, resource: r, caps, protection, onTask }: 
 function GuestConfigSections({ ipc, hostId, resource: r, tasks, onTask }: GuestConfigSectionsProps) {
   const { load, caps, reload } = useGuestConfig(ipc, hostId, r, tasks);
   const protection = load.status === "ok" ? effective(load.config, "protection") === "1" : null;
+  const snapshots =
+    r.template === true ? null : (
+      <CollapsibleSection key="snapshots" id="snapshots" title="Snapshots">
+        <SnapshotsSection
+          key={`snapshots:${hostId}/${r.id}`}
+          ipc={ipc}
+          hostId={hostId}
+          resource={r}
+          tasks={tasks}
+          onTask={onTask}
+        />
+      </CollapsibleSection>
+    );
   const lifecycle = (
-    <CollapsibleSection id="lifecycle" title="Cycle de vie" defaultOpen>
+    <CollapsibleSection key="lifecycle" id="lifecycle" title="Cycle de vie" defaultOpen>
       <GuestLifecycle
         key={`lifecycle:${hostId}/${r.id}`}
         ipc={ipc}
@@ -162,6 +175,7 @@ function GuestConfigSections({ ipc, hostId, resource: r, tasks, onTask }: GuestC
     return (
       <>
         {lifecycle}
+        {snapshots}
         <div style={{ marginTop: 16 }}>
           <Spinner /> Chargement de la configuration...
         </div>
@@ -171,6 +185,7 @@ function GuestConfigSections({ ipc, hostId, resource: r, tasks, onTask }: GuestC
     return (
       <>
         {lifecycle}
+        {snapshots}
         <div style={{ marginTop: 16, color: "var(--colorError)" }}>Configuration indisponible : {load.message}</div>
       </>
     );
@@ -179,12 +194,13 @@ function GuestConfigSections({ ipc, hostId, resource: r, tasks, onTask }: GuestC
   return (
     <>
       {lifecycle}
-      <CollapsibleSection id="hardware" title="Matériel">
+      <CollapsibleSection key="hardware" id="hardware" title="Matériel">
         <HardwareSection key={`hardware:${hostId}/${r.id}`} ctx={ctx} readOnly={readOnly} />
       </CollapsibleSection>
-      <CollapsibleSection id="options" title="Options">
+      <CollapsibleSection key="options" id="options" title="Options">
         <OptionsSection key={`options:${hostId}/${r.id}`} ctx={ctx} readOnly={readOnly} />
       </CollapsibleSection>
+      {snapshots}
     </>
   );
 }
@@ -296,18 +312,6 @@ export function ResourceDetails({
                 />
               )}
             </div>
-            {guest && hostId !== undefined && (
-              <CollapsibleSection id="snapshots" title="Snapshots">
-                <SnapshotsSection
-                  key={`snapshots:${hostId}/${r.id}`}
-                  ipc={ipc}
-                  hostId={hostId}
-                  resource={r}
-                  tasks={tasks}
-                  onTask={onTask}
-                />
-              </CollapsibleSection>
-            )}
             {anyGuest && hostId !== undefined && (
               <GuestConfigSections
                 key={`config:${hostId}/${r.id}`}
