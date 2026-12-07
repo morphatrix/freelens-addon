@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { parseXml } from "../../common/xml";
-import { buildReconfigSpec, hardwareOf, parseVmChange, readVmHardware, readVmState, resolveNetwork } from "./vm-spec";
+import {
+  buildCreateSpec,
+  buildReconfigSpec,
+  hardwareOf,
+  parseVmChange,
+  readVmHardware,
+  readVmState,
+  resolveNetwork,
+} from "./vm-spec";
 
 import type { VimCaller } from "./inventory";
 import type { VmState } from "./vm-spec";
@@ -387,5 +395,36 @@ describe("resolveNetwork", () => {
     });
     expect(asked.some((b) => b.includes("<type>VmwareDistributedVirtualSwitch</type>"))).toBe(true);
     expect(asked.some((b) => b.includes("<type>DistributedVirtualSwitch</type>"))).toBe(false);
+  });
+});
+
+describe("buildCreateSpec by guest family", () => {
+  const base = {
+    name: "vm",
+    guestId: "debian12_64Guest",
+    datastoreName: "ds",
+    cpus: 2,
+    coresPerSocket: 1,
+    memoryMB: 2048,
+    diskGB: 10,
+    net: { kind: "standard", ref: "network-12", name: "VM Network" } as const,
+  };
+  it("keeps PVSCSI and vmxnet3 for Linux", () => {
+    const b = buildCreateSpec(base);
+    expect(b).toContain(
+      `<device xsi:type="ParaVirtualSCSIController"><key>-100</key><busNumber>0</busNumber><sharedBus>noSharing</sharedBus>`,
+    );
+    expect(b).toContain(`xsi:type="VirtualVmxnet3"><key>-104</key>`);
+  });
+  it("uses LSI Logic SAS and E1000e for Windows", () => {
+    for (const guestId of ["windows2019srvNext_64Guest", "windows9_64Guest"]) {
+      const b = buildCreateSpec({ ...base, guestId });
+      expect(b).toContain(
+        `<device xsi:type="VirtualLsiLogicSASController"><key>-100</key><busNumber>0</busNumber><sharedBus>noSharing</sharedBus>`,
+      );
+      expect(b).toContain(`xsi:type="VirtualE1000e"><key>-104</key>`);
+      expect(b).not.toContain("ParaVirtualSCSIController");
+      expect(b).not.toContain("VirtualVmxnet3");
+    }
   });
 });

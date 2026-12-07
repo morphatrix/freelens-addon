@@ -509,17 +509,21 @@ export interface CreateSpecInput {
 
 /**
  * Body of the VirtualMachineConfigSpec of CreateVM_Task, children in WSDL order: name, guestId, files, CPU, memory,
- * devices. Temporary keys are negative: PVSCSI controller -100 with the thin disk -101 on unit 0, AHCI controller -102
- * with the CD -103 (ISO or remote passthrough), optional vmxnet3 -104.
+ * devices. Temporary keys are negative: PVSCSI controller (LSI Logic SAS for a Windows guest) -100 with the thin disk -101 on unit 0, AHCI controller -102
+ * with the CD -103 (ISO or remote passthrough), optional vmxnet3 (E1000e for Windows) -104.
  */
 export function buildCreateSpec(i: CreateSpecInput): string {
   const cdBacking = i.iso
     ? `<backing xsi:type="VirtualCdromIsoBackingInfo"><fileName>${xmlEscape(i.iso)}</fileName></backing>`
     : `<backing xsi:type="VirtualCdromRemotePassthroughBackingInfo"><deviceName></deviceName><exclusive>false</exclusive></backing>`;
+  // Windows has no built-in pvscsi or vmxnet3 driver: LSI Logic SAS and E1000e let the installer see disk and network.
+  const windows = i.guestId.startsWith("windows");
+  const scsi = windows ? "VirtualLsiLogicSASController" : "ParaVirtualSCSIController";
+  const nic = windows ? "VirtualE1000e" : "VirtualVmxnet3";
   const devices = [
     deviceChange(
       "add",
-      `<device xsi:type="ParaVirtualSCSIController"><key>-100</key><busNumber>0</busNumber><sharedBus>noSharing</sharedBus></device>`,
+      `<device xsi:type="${scsi}"><key>-100</key><busNumber>0</busNumber><sharedBus>noSharing</sharedBus></device>`,
     ),
     deviceChange(
       "add",
@@ -542,7 +546,7 @@ export function buildCreateSpec(i: CreateSpecInput): string {
     devices.push(
       deviceChange(
         "add",
-        `<device xsi:type="VirtualVmxnet3"><key>-104</key>${ser(backingOf(i.net))}` +
+        `<device xsi:type="${nic}"><key>-104</key>${ser(backingOf(i.net))}` +
           `<connectable><startConnected>true</startConnected><allowGuestControl>true</allowGuestControl>` +
           `<connected>false</connected></connectable>` +
           `<addressType>generated</addressType><wakeOnLanEnabled>true</wakeOnLanEnabled></device>`,

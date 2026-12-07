@@ -15,7 +15,7 @@ Extension Freelens (API v2, Freelens 2.1.0) pour VMware vCenter.
 - Cycle de vie d'une VM : renommer, supprimer (saisie du nom), notes, conversion en modèle et retour en VM (pool et hôte relus dans le vCenter).
 - Matériel : CPU et cœurs par socket, mémoire, disques (agrandir, ajouter en allocation dynamique, retirer avec ou sans suppression du fichier), cartes réseau vmxnet3 (ajouter, changer de réseau standard ou distribué, retirer), ISO d'un datastore (monter, éjecter). VM allumée : CPU et mémoire seulement si l'ajout à chaud est actif, jamais de réduction.
 - Cloner une VM, déployer un modèle, migrer (hôte et/ou datastore, VM éteinte ou allumée).
-- Assistant « Nouvelle VM » : nom et système invité (liste fermée), hôte, datastore visible de cet hôte, CPU, mémoire, disque, carte réseau et ISO optionnels, résumé. Dossier des VM du datacenter, pool racine de l'hôte, contrôleur PVSCSI, disque thin, lecteur CD SATA. La VM n'est pas allumée à la création.
+- Assistant « Nouvelle VM » : nom et système invité (liste fermée), hôte, datastore visible de cet hôte, CPU, mémoire, disque, carte réseau et ISO optionnels, résumé. Dossier des VM du datacenter, pool racine de l'hôte, contrôleur PVSCSI et carte vmxnet3 (invités Windows : contrôleur LSI Logic SAS et carte E1000e, dont les pilotes sont intégrés à l'installateur), disque thin, lecteur CD SATA. La VM n'est pas allumée à la création.
 
 ## Prérequis
 
