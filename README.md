@@ -4,9 +4,9 @@ Extensions [Freelens](https://freelens.app) (API d'extension v2, Freelens 2.x) p
 
 | Paquet | Version | Rôle |
 |---|---|---|
-| [`packages/freelens-proxmox`](packages/freelens-proxmox) | 0.9.0 | Hôtes et clusters Proxmox VE par jeton API : inventaire, actions, consoles, snapshots, sauvegardes, création et édition de VM/CT, stockage, réseau, administration, recherche de VM, bascule automatique entre nœuds du cluster |
-| [`packages/freelens-vsphere`](packages/freelens-vsphere) | 0.8.0 | vCenter VMware vSphere : inventaire, actions, console, snapshots, création et édition de VM, datastores, réseaux, rôles et permissions, recherche de VM par nom ou IP |
-| [`packages/freelens-docker`](packages/freelens-docker) | 0.1.8 | Hôtes Docker distants par SSH |
+| [`packages/freelens-proxmox`](packages/freelens-proxmox) | 0.9.1 | Hôtes et clusters Proxmox VE par jeton API : inventaire, actions, consoles, snapshots, sauvegardes, création et édition de VM/CT, stockage, réseau, administration, recherche de VM, bascule automatique entre nœuds du cluster |
+| [`packages/freelens-vsphere`](packages/freelens-vsphere) | 0.8.1 | vCenter VMware vSphere : inventaire, actions, console, snapshots, création et édition de VM, datastores, réseaux, rôles et permissions, recherche de VM par nom ou IP |
+| [`packages/freelens-docker`](packages/freelens-docker) | 0.1.9 | Hôtes Docker distants par SSH |
 
 Chaque paquet est autonome et a son propre README (fonctionnalités, droits requis, TLS).
 
@@ -35,23 +35,23 @@ Les paquets prêts à installer (`.tgz`) sont publiés dans les [Releases GitHub
 
 | Paquet | Dernière version | Release |
 |---|---|---|
-| Proxmox | [`freelens-proxmox-0.9.0.tgz`](https://github.com/morphatrix/freelens-addon/releases/download/freelens-proxmox-v0.9.0/freelens-proxmox-0.9.0.tgz) | [`freelens-proxmox-v0.9.0`](https://github.com/morphatrix/freelens-addon/releases/tag/freelens-proxmox-v0.9.0) |
-| vSphere | [`freelens-vsphere-0.8.0.tgz`](https://github.com/morphatrix/freelens-addon/releases/download/freelens-vsphere-v0.8.0/freelens-vsphere-0.8.0.tgz) | [`freelens-vsphere-v0.8.0`](https://github.com/morphatrix/freelens-addon/releases/tag/freelens-vsphere-v0.8.0) |
-| Docker | [`freelens-docker-0.1.8.tgz`](https://github.com/morphatrix/freelens-addon/releases/download/freelens-docker-v0.1.8/freelens-docker-0.1.8.tgz) | [`freelens-docker-v0.1.8`](https://github.com/morphatrix/freelens-addon/releases/tag/freelens-docker-v0.1.8) |
+| Proxmox | [`freelens-proxmox-0.9.1.tgz`](https://github.com/morphatrix/freelens-addon/releases/download/freelens-proxmox-v0.9.1/freelens-proxmox-0.9.1.tgz) | [`freelens-proxmox-v0.9.1`](https://github.com/morphatrix/freelens-addon/releases/tag/freelens-proxmox-v0.9.1) |
+| vSphere | [`freelens-vsphere-0.8.1.tgz`](https://github.com/morphatrix/freelens-addon/releases/download/freelens-vsphere-v0.8.1/freelens-vsphere-0.8.1.tgz) | [`freelens-vsphere-v0.8.1`](https://github.com/morphatrix/freelens-addon/releases/tag/freelens-vsphere-v0.8.1) |
+| Docker | [`freelens-docker-0.1.9.tgz`](https://github.com/morphatrix/freelens-addon/releases/download/freelens-docker-v0.1.9/freelens-docker-0.1.9.tgz) | [`freelens-docker-v0.1.9`](https://github.com/morphatrix/freelens-addon/releases/tag/freelens-docker-v0.1.9) |
 
 Prérequis : Freelens 2.x (API d'extension v2).
 
 1. Télécharger le `.tgz` et ses empreintes, par exemple pour Proxmox :
 
    ```bash
-   curl -fLO https://github.com/morphatrix/freelens-addon/releases/download/freelens-proxmox-v0.9.0/freelens-proxmox-0.9.0.tgz
-   curl -fLO https://github.com/morphatrix/freelens-addon/releases/download/freelens-proxmox-v0.9.0/SHA256SUMS
+   curl -fLO https://github.com/morphatrix/freelens-addon/releases/download/freelens-proxmox-v0.9.1/freelens-proxmox-0.9.1.tgz
+   curl -fLO https://github.com/morphatrix/freelens-addon/releases/download/freelens-proxmox-v0.9.1/SHA256SUMS
    ```
 
    ou avec la CLI GitHub :
 
    ```bash
-   gh release download freelens-proxmox-v0.9.0 -R morphatrix/freelens-addon
+   gh release download freelens-proxmox-v0.9.1 -R morphatrix/freelens-addon
    ```
 
 2. Vérifier l'empreinte :

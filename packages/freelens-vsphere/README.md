@@ -154,4 +154,4 @@ pnpm build
 pnpm pack
 ```
 
-Produit `freelens-vsphere-0.8.0.tgz`, aussi publié dans la [release `freelens-vsphere-v0.8.0`](https://github.com/morphatrix/freelens-addon/releases/tag/freelens-vsphere-v0.8.0) (procédure complète : [README racine](../../README.md#installer-dans-freelens)). Dans Freelens, ouvrir Extensions, installer le tgz depuis son chemin, puis cliquer sur Enable (tarball local, sans checksum).
+Produit `freelens-vsphere-0.8.1.tgz`, aussi publié dans la [release `freelens-vsphere-v0.8.1`](https://github.com/morphatrix/freelens-addon/releases/tag/freelens-vsphere-v0.8.1) (procédure complète : [README racine](../../README.md#installer-dans-freelens)). Dans Freelens, ouvrir Extensions, installer le tgz depuis son chemin, puis cliquer sur Enable (tarball local, sans checksum).
