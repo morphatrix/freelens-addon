@@ -167,7 +167,6 @@ export const GUEST_OS = [
   { id: "windows2022srvNext_64Guest", label: "Windows Server 2025" },
   { id: "windows2019srvNext_64Guest", label: "Windows Server 2022" },
   { id: "windows2019srv_64Guest", label: "Windows Server 2019" },
-  { id: "windows11_64Guest", label: "Windows 11" },
   { id: "windows9_64Guest", label: "Windows 10 (64 bits)" },
   { id: "otherGuest64", label: "Autre système (64 bits)" },
 ] as const;
