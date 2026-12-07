@@ -2,9 +2,9 @@ import { execFileSync } from "node:child_process";
 import { X509Certificate } from "node:crypto";
 import fs from "node:fs";
 import https from "node:https";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import net from "node:net";
 import { gzipSync } from "node:zlib";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { WebSocketServer } from "ws";
@@ -615,9 +615,9 @@ describe("failure kinds", () => {
     handler = (_req, res) => json(res, 200, { data: 1 });
     const { ca: _ca, ...o } = base();
     const other = fp().replace(/^../, (h) => (h === "AA" ? "BB" : "AA"));
-    await expect(createHttpsTransport({ ...o, tlsFingerprint: other }).request("GET", "/version")).rejects.toMatchObject(
-      { kind: "tls" },
-    );
+    await expect(
+      createHttpsTransport({ ...o, tlsFingerprint: other }).request("GET", "/version"),
+    ).rejects.toMatchObject({ kind: "tls" });
   });
 
   it("tags an untrusted certificate as tls", async () => {
