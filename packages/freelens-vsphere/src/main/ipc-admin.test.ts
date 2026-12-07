@@ -21,6 +21,7 @@ function setup(removeFault?: VimFault) {
         role(-1, "Admin", ["System.Read"], true) +
           role(-9, "Weird", [], undefined) +
           role(12, "Custom", ["Alarm.Create", "System.Read"]) +
+          role(14, "Admins", ["Authorization.ModifyPermissions", "Authorization.ModifyRoles", "Alarm.Create"]) +
           role(13, "Flagged", [], true),
       );
     }
@@ -29,6 +30,8 @@ function setup(removeFault?: VimFault) {
         "privilegeList",
         priv("Alarm.Create", "Alarm") +
           priv("Alarm.Delete", "Alarm") +
+          priv("Authorization.ModifyPermissions", "Authorization") +
+          priv("Authorization.ModifyRoles", "Authorization") +
           priv("Folder.Create") +
           priv("System.Read", "System") +
           priv("System.View", "System") +
@@ -83,6 +86,7 @@ describe("admin handlers", () => {
       [-1, true],
       [-9, true],
       [12, false],
+      [14, false],
       [13, true],
     ]);
     expect(roles[2]).toEqual({
@@ -132,6 +136,18 @@ describe("admin handlers", () => {
     await expect(t.call(IPC.roleUpdate, "h1", "12", "X", [])).rejects.toThrow("identifiant de role invalide");
     await expect(t.call(IPC.roleUpdate, "h1", 12, "admin", [])).rejects.toThrow("deja ce nom");
     expect(t.writes()).toHaveLength(1);
+  });
+
+  it("refuses a role edit that drops an admin privilege unless confirmed", async () => {
+    const t = setup();
+    await expect(t.call(IPC.roleUpdate, "h1", 14, "Admins", ["Alarm.Create"])).rejects.toThrow("perte d acces");
+    await expect(
+      t.call(IPC.roleUpdate, "h1", 14, "Admins", ["Authorization.ModifyPermissions", "Alarm.Create"]),
+    ).rejects.toThrow("perte d acces");
+    expect(t.writes()).toHaveLength(0);
+    await t.call(IPC.roleUpdate, "h1", 14, "Admins", ["Alarm.Create"], true);
+    await t.call(IPC.roleUpdate, "h1", 14, "Admins", ["Authorization.ModifyPermissions", "Authorization.ModifyRoles"]);
+    expect(t.writes()).toHaveLength(2);
   });
 
   it("removes with failIfUsed, refuses system roles", async () => {

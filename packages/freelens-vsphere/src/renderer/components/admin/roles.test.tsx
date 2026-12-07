@@ -47,6 +47,7 @@ afterEach(() => {
 const CATALOG: VsPrivilege[] = [
   { id: "Alarm.Create", group: "Alarm", name: "Create alarm" },
   { id: "Alarm.Delete", group: "Alarm", name: "Delete alarm" },
+  { id: "Authorization.ModifyPermissions", group: "Authorization", name: "Modify permissions" },
   { id: "Folder.Create", group: "Folder", name: "Create folder" },
   { id: "System.Anonymous", group: "System", name: "Anonymous" },
   { id: "System.Read", group: "System", name: "Read" },
@@ -61,6 +62,13 @@ const ROLES: VsRole[] = [
     privileges: ["System.Anonymous", "System.Read", "System.View"],
   },
   { id: 12, name: "Custom", summary: "c", system: false, privileges: ["Alarm.Create", "System.Read"] },
+  {
+    id: 14,
+    name: "Admins",
+    summary: "a",
+    system: false,
+    privileges: ["Authorization.ModifyPermissions", "Alarm.Create", "System.Read"],
+  },
 ];
 
 function setup(opts: { missing?: boolean; fail?: string } = {}) {
@@ -83,8 +91,8 @@ function setup(opts: { missing?: boolean; fail?: string } = {}) {
 describe("helpers", () => {
   it("groups, sorts and filters privileges", () => {
     const g = groupPrivileges(CATALOG);
-    expect(g.map(([n]) => n)).toEqual(["Alarm", "Folder", "System"]);
-    expect(filterGroups(g, "").length).toBe(3);
+    expect(g.map(([n]) => n)).toEqual(["Alarm", "Authorization", "Folder", "System"]);
+    expect(filterGroups(g, "").length).toBe(4);
     expect(filterGroups(g, "folder").map(([n]) => n)).toEqual(["Folder"]);
     expect(filterGroups(g, "delete")).toEqual([["Alarm", [CATALOG[1]]]]);
     expect(filterGroups(g, "nothing")).toEqual([]);
@@ -162,6 +170,21 @@ describe("RolesSection", () => {
     expect(call?.slice(1, 3)).toEqual(["h", 12]);
     expect(call?.[3]).toBe("Custom");
     expect(call?.[4]).toContain("Folder.Create");
+  });
+
+  it("confirms before an edit that drops an admin privilege, then sends confirmSelf", async () => {
+    const t = setup();
+    fireEvent.click(await screen.findByTestId("role-14"));
+    fireEvent.click(screen.getByText("Modifier"));
+    fireEvent.click(await screen.findByLabelText("Tout sélectionner : Authorization"));
+    fireEvent.click(screen.getByText(/^Enregistrer/));
+    expect(confirmOpen).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(confirmOpen.mock.calls[0]?.[0])).toContain("accès d’administration");
+    expect(t.invoke.mock.calls.some((c) => c[0] === IPC.roleUpdate)).toBe(false);
+    await (confirmOpen.mock.calls[0]?.[0] as { ok: () => Promise<void> }).ok();
+    await waitFor(() => expect(notifyOk).toHaveBeenCalled());
+    const call = t.invoke.mock.calls.find((c) => c[0] === IPC.roleUpdate);
+    expect(call?.[5]).toBe(true);
   });
 
   it("refuses a duplicate name locally", async () => {

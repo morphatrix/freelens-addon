@@ -1,4 +1,4 @@
-import { PERMISSION_PRIVILEGE } from "./types";
+import { PERMISSION_PRIVILEGE, ROLE_PRIVILEGE } from "./types";
 
 import type { VsPermission, VsRole } from "./types";
 
@@ -69,3 +69,10 @@ export function lockoutRisk(a: {
   if (top && weak && canModifyPermissions(a.current?.role)) return "group";
   return undefined;
 }
+
+/**
+ * The change takes Authorization.ModifyPermissions or Authorization.ModifyRoles away from a role that holds it
+ * today: whoever gets administration through this role may lose it.
+ */
+export const roleLosesAdmin = (cur: Pick<VsRole, "privileges">, nextIds: readonly string[]): boolean =>
+  [PERMISSION_PRIVILEGE, ROLE_PRIVILEGE].some((p) => cur.privileges.includes(p) && !nextIds.includes(p));

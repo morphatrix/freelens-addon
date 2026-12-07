@@ -1,8 +1,9 @@
 import { Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { roleLosesAdmin } from "../../../common/permissions";
 import { ALWAYS_PRIVILEGES, IPC, ROLE_PRIVILEGE } from "../../../common/types";
-import { uiError } from "../../format";
+import { errorMessage, uiError } from "../../format";
 import { confirmText } from "../confirm";
 
 import type { Privileges, VsPrivilege, VsRole } from "../../../common/types";
@@ -13,6 +14,9 @@ const { Button, Notifications } = Renderer.Component;
 const MAX_NAME = 80;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 const cell = { padding: "2px 8px", textAlign: "left", verticalAlign: "top" } as const;
+const LOCKOUT = "perte d acces possible";
+const ROLE_RISK =
+  "Ce rôle peut être celui qui vous donne l’accès d’administration : le modifier peut vous faire perdre l’accès à ce vCenter";
 const ALWAYS: ReadonlySet<string> = new Set(ALWAYS_PRIVILEGES);
 
 export const validRoleName = (n: string): boolean => n.trim().length > 0 && n.length <= MAX_NAME && !CONTROL.test(n);
@@ -224,12 +228,12 @@ export const RolesSection = observer(({ store, ipc, hostId }: RolesSectionProps)
   const missing = privs?.[ROLE_PRIVILEGE] === false ? ROLE_PRIVILEGE : undefined;
   const title = missing !== undefined ? `droit manquant : ${missing}` : undefined;
 
-  const run = async (what: string, channel: string, ...args: unknown[]): Promise<boolean> => {
+  const run = async (what: string, channel: string, args: unknown[], confirmed = false): Promise<boolean> => {
     if (busyRef.current) return false;
     busyRef.current = true;
     setBusy(true);
     try {
-      const out = await ipc.invoke(channel, hostId, ...args);
+      const out = await ipc.invoke(channel, hostId, ...args, ...(channel === IPC.roleUpdate ? [confirmed] : []));
       if (store.selectedHostId !== hostId) return false;
       Notifications.ok(what);
       setMode({ kind: "none" });
@@ -238,6 +242,10 @@ export const RolesSection = observer(({ store, ipc, hostId }: RolesSectionProps)
       setTick((n) => n + 1);
       return true;
     } catch (e) {
+      if (!confirmed && channel === IPC.roleUpdate && errorMessage(e).includes(LOCKOUT)) {
+        confirmText(`${ROLE_RISK}. Continuer ?`, "Modifier", () => void run(what, channel, args, true));
+        return false;
+      }
       Notifications.error(uiError(e));
       // The roles may have changed meanwhile: show what the vCenter really holds.
       setTick((n) => n + 1);
@@ -268,9 +276,13 @@ export const RolesSection = observer(({ store, ipc, hostId }: RolesSectionProps)
   const submit = () => {
     if (!validRoleName(name) || busy) return;
     const ids = [...picked];
-    if (mode.kind === "create") void run(`Rôle « ${name.trim()} » créé`, IPC.roleCreate, name.trim(), ids);
+    if (mode.kind === "create") void run(`Rôle « ${name.trim()} » créé`, IPC.roleCreate, [name.trim(), ids]);
     else if (mode.kind === "edit" && current && !current.system) {
-      void run(`Rôle « ${name.trim()} » modifié`, IPC.roleUpdate, current.id, name.trim(), ids);
+      const what = `Rôle « ${name.trim()} » modifié`;
+      const args = [current.id, name.trim(), ids];
+      if (roleLosesAdmin(current, ids)) {
+        confirmText(`${ROLE_RISK}. Continuer ?`, "Modifier", () => void run(what, IPC.roleUpdate, args, true));
+      } else void run(what, IPC.roleUpdate, args);
     }
   };
 
@@ -278,7 +290,7 @@ export const RolesSection = observer(({ store, ipc, hostId }: RolesSectionProps)
     confirmText(
       `Supprimer le rôle « ${r.name} » ? Le vCenter refuse si des permissions l’utilisent.`,
       "Supprimer",
-      () => void run(`Rôle « ${r.name} » supprimé`, IPC.roleRemove, r.id),
+      () => void run(`Rôle « ${r.name} » supprimé`, IPC.roleRemove, [r.id]),
     );
 
   if (error !== null && roles === null) return <div style={{ color: "var(--colorError)" }}>{error}</div>;

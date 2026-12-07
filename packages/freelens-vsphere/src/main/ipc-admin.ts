@@ -1,4 +1,4 @@
-import { lockoutRisk, sameAccount } from "../common/permissions";
+import { lockoutRisk, roleLosesAdmin, sameAccount } from "../common/permissions";
 import { IPC } from "../common/types";
 import { child } from "../common/xml";
 import {
@@ -80,21 +80,26 @@ export function registerAdminHandlers(deps: AdminDeps): void {
     return id;
   });
 
-  on(IPC.roleUpdate, async (hostId: string, roleId: unknown, name: unknown, privIds: unknown): Promise<void> => {
-    knownHost(hostId);
-    const rid = roleIdOf(roleId);
-    const n = checkRoleName(name);
-    const s = await sessions.get(hostId);
-    const ids = checkPrivIds(privIds, await readPrivilegeCatalog(s));
-    const roles = await readRoles(s);
-    const cur = roles.find((r) => r.id === rid);
-    if (!cur) throw new Error("role introuvable");
-    if (cur.system) throw new Error("role systeme en lecture seule");
-    if (roles.some((r) => r.id !== rid && r.name.toLowerCase() === n.toLowerCase())) {
-      throw new Error("un role porte deja ce nom");
-    }
-    await s.call(updateRoleBody((await s.serviceContent()).authorizationManager, rid, n, ids));
-  });
+  on(
+    IPC.roleUpdate,
+    async (hostId: string, roleId: unknown, name: unknown, privIds: unknown, confirmSelf?: unknown): Promise<void> => {
+      knownHost(hostId);
+      const rid = roleIdOf(roleId);
+      const n = checkRoleName(name);
+      const s = await sessions.get(hostId);
+      const ids = checkPrivIds(privIds, await readPrivilegeCatalog(s));
+      const roles = await readRoles(s);
+      const cur = roles.find((r) => r.id === rid);
+      if (!cur) throw new Error("role introuvable");
+      if (cur.system) throw new Error("role systeme en lecture seule");
+      if (roles.some((r) => r.id !== rid && r.name.toLowerCase() === n.toLowerCase())) {
+        throw new Error("un role porte deja ce nom");
+      }
+      // Fails closed: the role may be the one that gives the connected user their administration rights.
+      if (confirmSelf !== true && roleLosesAdmin(cur, ids)) throw new Error(LOCKOUT);
+      await s.call(updateRoleBody((await s.serviceContent()).authorizationManager, rid, n, ids));
+    },
+  );
 
   on(IPC.roleRemove, async (hostId: string, roleId: unknown): Promise<void> => {
     knownHost(hostId);

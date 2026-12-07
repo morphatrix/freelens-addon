@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { canModifyPermissions, isServiceAccount, lockoutRisk, principalParts, sameAccount } from "./permissions";
+import {
+  canModifyPermissions,
+  isServiceAccount,
+  lockoutRisk,
+  principalParts,
+  roleLosesAdmin,
+  sameAccount,
+} from "./permissions";
 
 const admin = { id: -1, privileges: [] };
 const ro = { id: -2, privileges: ["System.Read"] };
@@ -56,5 +63,16 @@ describe("permissions helpers", () => {
     expect(lockoutRisk({ ...base, entity: "vm-5", current })).toBeUndefined();
     expect(lockoutRisk({ ...base, entity: "group-d1", current: { propagate: true, role: ro } })).toBeUndefined();
     expect(lockoutRisk({ ...base, entity: "group-d1", current, next: custom })).toBeUndefined();
+  });
+});
+
+describe("roleLosesAdmin", () => {
+  const cur = { privileges: ["Authorization.ModifyPermissions", "Alarm.Create"] };
+  it("is true when a held admin privilege is dropped", () => {
+    expect(roleLosesAdmin(cur, ["Alarm.Create"])).toBe(true);
+  });
+  it("is false when kept, or never held", () => {
+    expect(roleLosesAdmin(cur, ["Authorization.ModifyPermissions"])).toBe(false);
+    expect(roleLosesAdmin({ privileges: ["Alarm.Create"] }, [])).toBe(false);
   });
 });
