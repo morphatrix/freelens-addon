@@ -1,8 +1,10 @@
+import { entriesFromResources } from "../common/search";
 import { IPC } from "../common/types";
 import { isUpid, parseResources } from "../common/validate";
 
 import type { HostConfig, HostState, PveTask } from "../common/types";
 import type { PveTransport } from "./pve/client";
+import type { SearchIndex } from "./search-index";
 
 export interface HostWatcherDeps {
   hosts(): HostConfig[];
@@ -10,11 +12,14 @@ export interface HostWatcherDeps {
   emit(channel: string, ...args: unknown[]): void;
   setTimer?(fn: () => void, ms: number): unknown;
   clearTimer?(handle: unknown): void;
+  index?: Pick<SearchIndex, "set" | "drop" | "indexedAt">;
+  now?(): number;
 }
 
 const SELECTED_INTERVAL_MS = 5000;
 const OTHER_INTERVAL_MS = 30000;
 const MAX_TASKS = 50;
+export const INDEX_INTERVAL_MS = 300_000;
 
 interface Runtime {
   host: HostConfig;
@@ -23,6 +28,7 @@ interface Runtime {
   gen: number;
   inflight: boolean;
   rerun: boolean;
+  forceIndex: boolean;
   timer?: unknown;
 }
 
@@ -64,9 +70,11 @@ export class HostWatcher {
   private running = false;
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
   private readonly clearTimer: (handle: unknown) => void;
+  private readonly now: () => number;
 
   constructor(private readonly deps: HostWatcherDeps) {
     this.setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+    this.now = deps.now ?? Date.now;
     this.clearTimer = deps.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
   }
 
@@ -102,6 +110,7 @@ export class HostWatcher {
   /** Takes the host list into account (added, changed, deleted hosts) and polls everything now. */
   async refresh(): Promise<void> {
     this.sync();
+    for (const rt of this.runtimes.values()) rt.forceIndex = true;
     await Promise.all(
       [...this.runtimes.values()].map((rt) => {
         if (rt.inflight) {
@@ -129,6 +138,7 @@ export class HostWatcher {
       this.clearTimer(rt.timer);
       rt.gen++;
       this.runtimes.delete(id);
+      this.deps.index?.drop(id);
       if (this.selected === id) this.selected = undefined;
       changed = true;
     }
@@ -143,6 +153,7 @@ export class HostWatcher {
           gen: 0,
           inflight: false,
           rerun: false,
+          forceIndex: true,
         };
         this.runtimes.set(host.id, created);
         this.schedule(created);
@@ -151,6 +162,8 @@ export class HostWatcher {
         rt.host = host;
         rt.key = key;
         rt.gen++;
+        rt.forceIndex = true;
+        this.deps.index?.drop(host.id);
         rt.state = { hostId: host.id, status: "connecting" };
         this.schedule(rt);
         changed = true;
@@ -204,6 +217,10 @@ export class HostWatcher {
       if (this.selected === id) {
         const resources = parseResources(await t.request("GET", "/cluster/resources"));
         if (!this.current(rt, gen) || this.selected !== id) return;
+        if (this.deps.index) {
+          this.deps.index.set(id, entriesFromResources(id, resources), this.now());
+          rt.forceIndex = false;
+        }
         this.safeEmit(IPC.evResources, id, resources);
         const tasks = parseTasks(await t.request("GET", "/cluster/tasks"));
         if (!this.current(rt, gen) || this.selected !== id) return;
@@ -212,6 +229,13 @@ export class HostWatcher {
           version = await this.readVersion(t);
         }
       } else {
+        const index = this.deps.index;
+        if (index && this.indexDue(rt, index)) {
+          const resources = parseResources(await t.request("GET", "/cluster/resources"));
+          if (!this.current(rt, gen)) return;
+          index.set(id, entriesFromResources(id, resources), this.now());
+          rt.forceIndex = false;
+        }
         version = await this.readVersion(t, true);
       }
       if (this.current(rt, gen)) this.setState(rt, { hostId: id, status: "up", ...(version ? { version } : {}) });
@@ -224,6 +248,12 @@ export class HostWatcher {
         if (this.running && this.runtimes.get(id) === rt) void this.poll(rt);
       }
     }
+  }
+
+  private indexDue(rt: Runtime, index: Pick<SearchIndex, "indexedAt">): boolean {
+    if (rt.forceIndex) return true;
+    const at = index.indexedAt(rt.host.id);
+    return at === undefined || this.now() - at >= INDEX_INTERVAL_MS;
   }
 
   private async readVersion(t: PveTransport, strict = false): Promise<string | undefined> {

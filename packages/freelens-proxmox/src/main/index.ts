@@ -7,6 +7,7 @@ import { DetachedConsoles } from "./detached-console";
 import { HostRegistry } from "./hosts/registry";
 import { HostSecrets } from "./hosts/secrets";
 import { createTransports, registerHandlers } from "./ipc";
+import { SearchIndex } from "./search-index";
 import { HostWatcher } from "./watcher";
 
 import type { DetachedElectron, DetachedSession } from "./detached-console";
@@ -54,7 +55,8 @@ export default class ProxmoxMain extends Main.LensExtension {
     await registry.load();
     const secrets = new HostSecrets(Common.Credentials.forExtension(this));
     const transports = createTransports(registry, secrets);
-    const watcher = new HostWatcher({ hosts: () => registry.list(), transport: transports.get, emit });
+    const index = new SearchIndex();
+    const watcher = new HostWatcher({ hosts: () => registry.list(), transport: transports.get, emit, index });
     this.watcher = watcher;
     const consoles = new ConsoleManager({ transport: transports.get, emit });
     this.consoles = consoles;
@@ -64,6 +66,7 @@ export default class ProxmoxMain extends Main.LensExtension {
       registry,
       secrets,
       watcher,
+      index,
       transports,
       consoles,
       emit,

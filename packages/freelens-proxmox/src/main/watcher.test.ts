@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { entriesFromResources } from "../common/search";
 import { IPC } from "../common/types";
-import { HostWatcher } from "./watcher";
+import { parseResources } from "../common/validate";
+import { HostWatcher, INDEX_INTERVAL_MS } from "./watcher";
 
 import type { HostConfig, HostState, PveResource, PveTask } from "../common/types";
 import type { PveTransport } from "./pve/client";
@@ -274,6 +276,132 @@ describe("HostWatcher", () => {
     await vi.advanceTimersByTimeAsync(60000);
     expect(a.seen.length).toBe(n);
     expect(w.states()).toEqual([]);
+    w.stop();
+  });
+});
+
+const VM_RAW = [
+  { id: "qemu/100", type: "qemu", node: "pve1", name: "web-1", status: "running", vmid: 100 },
+  { id: "node/pve1", type: "node", node: "pve1", status: "online" },
+];
+
+function indexSetup(hosts: HostConfig[], transports: Record<string, PveTransport>) {
+  const clock = { now: 1_000_000 };
+  const log: string[] = [];
+  const at = new Map<string, number>();
+  const index = {
+    set: vi.fn((id: string, _entries: unknown, when: number) => {
+      log.push(`set:${id}`);
+      at.set(id, when);
+    }),
+    drop: vi.fn((id: string) => {
+      log.push(`drop:${id}`);
+      at.delete(id);
+    }),
+    indexedAt: vi.fn((id: string) => at.get(id)),
+  };
+  const emitted: [string, ...unknown[]][] = [];
+  const w = new HostWatcher({
+    hosts: () => hosts,
+    transport: async (id) => transports[id]!,
+    emit: (channel, ...args) => emitted.push([channel, ...args]),
+    index,
+    now: () => clock.now,
+  });
+  return { w, index, clock, log, emitted };
+}
+
+const selectedAnswers = {
+  "/cluster/resources": () => VM_RAW,
+  "/cluster/tasks": () => [],
+  "/version": () => ({ version: "8.2" }),
+};
+
+describe("HostWatcher search index", () => {
+  it("alimente l index a chaque poll de l hote selectionne", async () => {
+    const a = table(selectedAnswers);
+    const { w, index, clock } = indexSetup([host("h1")], { h1: a.t });
+    w.start();
+    w.select("h1");
+    await flush();
+    const expected = entriesFromResources("h1", parseResources(VM_RAW));
+    expect(index.set).toHaveBeenCalledWith("h1", expected, clock.now);
+    expect(expected).toHaveLength(1);
+    clock.now += 5000;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(index.set).toHaveBeenLastCalledWith("h1", expected, clock.now);
+    w.stop();
+  });
+
+  it("lit l inventaire d un hote non selectionne une fois par INDEX_INTERVAL_MS", async () => {
+    const a = table(selectedAnswers);
+    const b = table({ "/cluster/resources": () => VM_RAW, "/version": () => ({ version: "8.1" }) });
+    const { w, clock, emitted } = indexSetup([host("a"), host("b")], { a: a.t, b: b.t });
+    w.start();
+    w.select("a");
+    await flush();
+    expect(b.seen).toEqual(["/cluster/resources", "/version"]);
+    expect(emitted.filter((e) => e[0] === IPC.evResources && e[1] === "b")).toEqual([]);
+    b.seen.length = 0;
+    clock.now += 30_000;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(b.seen).toEqual(["/version"]);
+    b.seen.length = 0;
+    clock.now += INDEX_INTERVAL_MS - 30_000;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(b.seen).toEqual(["/cluster/resources", "/version"]);
+    w.stop();
+  });
+
+  it("refresh force la relecture d index", async () => {
+    const a = table(selectedAnswers);
+    const b = table({ "/cluster/resources": () => VM_RAW, "/version": () => ({ version: "8.1" }) });
+    const { w } = indexSetup([host("a"), host("b")], { a: a.t, b: b.t });
+    w.start();
+    w.select("a");
+    await flush();
+    b.seen.length = 0;
+    await w.refresh();
+    await flush();
+    expect(b.seen).toEqual(["/cluster/resources", "/version"]);
+    w.stop();
+  });
+
+  it("hote supprime ou reconfigure : index.drop", async () => {
+    const a = table(selectedAnswers);
+    const b = table({ "/cluster/resources": () => VM_RAW, "/version": () => ({ version: "8.1" }) });
+    const hosts = [host("h1"), host("h2")];
+    const { w, index, log } = indexSetup(hosts, { h1: a.t, h2: b.t });
+    w.start();
+    w.select("h1");
+    await flush();
+    log.length = 0;
+    hosts[0] = { ...host("h1"), address: "other.lan" };
+    await w.refresh();
+    await flush();
+    expect(index.drop).toHaveBeenCalledWith("h1");
+    expect(log.indexOf("drop:h1")).toBe(0);
+    expect(log).toContain("set:h1");
+    hosts.splice(1, 1);
+    await w.refresh();
+    expect(index.drop).toHaveBeenCalledWith("h2");
+    w.stop();
+  });
+
+  it("echec de la lecture de fond : hote down, index conserve", async () => {
+    const a = table(selectedAnswers);
+    const b = table({
+      "/cluster/resources": () => {
+        throw new Error("boom");
+      },
+      "/version": () => ({ version: "8.1" }),
+    });
+    const { w, index } = indexSetup([host("a"), host("b")], { a: a.t, b: b.t });
+    w.start();
+    w.select("a");
+    await flush();
+    expect(w.states().find((s) => s.hostId === "b")).toMatchObject({ status: "down", error: "boom" });
+    expect(index.drop).not.toHaveBeenCalled();
     w.stop();
   });
 });
