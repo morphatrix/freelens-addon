@@ -156,6 +156,11 @@ export class VimSession {
     return this.key;
   }
 
+  /** Cookie header of the live session, for the transfer module only: no IPC returns it, no message contains it. */
+  transferCookie(): string | undefined {
+    return this.key ? this.t.cookieHeader?.() : undefined;
+  }
+
   resetAuth(): void {
     this.authRefused = false;
     this.loginBlocked = false;

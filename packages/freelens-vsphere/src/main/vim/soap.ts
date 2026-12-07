@@ -40,6 +40,8 @@ export interface SoapTransport {
   call(body: string, opts?: CallOptions): Promise<XmlNode>;
   /** Forgets the session cookie. */
   clearCookie(): void;
+  /** The Cookie header value of the current session, for the datastore transfers only; undefined when none. */
+  cookieHeader?(): string | undefined;
 }
 
 export interface SoapTransportOptions extends TlsOptions {
@@ -107,6 +109,9 @@ export function createSoapTransport(opts: SoapTransportOptions): SoapTransport {
   return {
     clearCookie() {
       cookie = undefined;
+    },
+    cookieHeader() {
+      return cookie ? `vmware_soap_session=${cookie}` : undefined;
     },
     async call(body: string, callOpts?: CallOptions): Promise<XmlNode> {
       if (!versionOk) throw new TransportError("version d api invalide");

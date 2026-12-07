@@ -9,11 +9,13 @@ import { AuthStateStore } from "./hosts/auth-state";
 import { HostRegistry } from "./hosts/registry";
 import { HostSecrets } from "./hosts/secrets";
 import { CONSOLE_BLOCKED, createSessions, registerHandlers, tlsOf } from "./ipc";
+import { TransferManager } from "./vim/transfer";
 import { HostWatcher } from "./watcher";
 
 import type { ConsoleWindowDeps } from "./console-window";
 import type { DetachedElectron, DetachedSession } from "./detached-console";
 import type { Sessions } from "./ipc";
+import type { TransferDialogs } from "./ipc-storage";
 
 export class VsphereIpcMain extends Main.Ipc {}
 
@@ -40,6 +42,24 @@ async function detachedElectron(): Promise<DetachedElectron> {
   };
 }
 
+/** Open and save dialogs of the transfers, attached to the window of the view that asked. */
+const transferDialogs: TransferDialogs = {
+  async open(owner) {
+    const { BrowserWindow, dialog } = await import("electron");
+    const win = BrowserWindow.fromWebContents(owner as unknown as Electron.WebContents);
+    const opts = { properties: ["openFile" as const] };
+    const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+    return r.canceled ? undefined : r.filePaths[0];
+  },
+  async save(owner, defaultName) {
+    const { BrowserWindow, dialog } = await import("electron");
+    const win = BrowserWindow.fromWebContents(owner as unknown as Electron.WebContents);
+    const opts = { defaultPath: defaultName };
+    const r = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
+    return r.canceled ? undefined : r.filePath;
+  },
+};
+
 /** Best effort: logs every session out, bounded by a short timeout. */
 async function logoutAll(sessions: Sessions | undefined): Promise<void> {
   if (!sessions) return;
@@ -57,6 +77,7 @@ export default class VsphereMain extends Main.LensExtension {
   private watcher?: HostWatcher;
   private sessions?: Sessions;
   private consoles?: ConsoleManager;
+  private transfers?: TransferManager;
   private consoleWindows?: ConsoleWindows;
   private detached?: DetachedConsoles;
   private disposeCategory?: () => void;
@@ -66,6 +87,8 @@ export default class VsphereMain extends Main.LensExtension {
     try {
       await this.start(ipc);
     } catch (e) {
+      this.transfers?.cancelAll();
+      this.transfers = undefined;
       this.consoles?.stopAll();
       this.consoles = undefined;
       this.consoleWindows?.close();
@@ -99,6 +122,7 @@ export default class VsphereMain extends Main.LensExtension {
     const sessions = createSessions(registry, secrets, {
       auth,
       onBlocked: (hostId) => {
+        this.transfers?.cancelHost(hostId);
         this.consoles?.stopHost(hostId, CONSOLE_BLOCKED);
         consoleWindows.close(hostId);
         this.detached?.close(hostId);
@@ -116,6 +140,8 @@ export default class VsphereMain extends Main.LensExtension {
       emit,
     });
     this.consoles = consoles;
+    const transfers = new TransferManager();
+    this.transfers = transfers;
     const detached = new DetachedConsoles({ electron: detachedElectron, consoles, dir: import.meta.dirname });
     this.detached = detached;
     const watcher = new HostWatcher({ hosts: () => registry.list(), session: sessions.get, emit });
@@ -126,6 +152,7 @@ export default class VsphereMain extends Main.LensExtension {
       sessions,
       watcher,
       consoles,
+      transfers: { manager: transfers, dialogs: transferDialogs },
       closeConsoleWindows: (hostId) => consoleWindows.close(hostId),
       closeDetachedConsoles: (hostId) => detached.close(hostId),
       consoleDetach: (host, vm) => detached.open(host, vm),

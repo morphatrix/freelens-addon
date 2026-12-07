@@ -292,6 +292,17 @@ export interface DsListing {
   truncated: boolean;
 }
 
+export type TransferState = "running" | "done" | "error" | "cancelled";
+
+/** Progress of a datastore upload or download, sent only to the view that started it; total is 0 when unknown. */
+export interface TransferEvent {
+  id: string;
+  done: number;
+  total: number;
+  state: TransferState;
+  error?: string;
+}
+
 /** A snapshot of a VM; id is the snapshot MoRef (snapshot-N). */
 export interface VsSnapshot {
   id: string;
@@ -376,6 +387,9 @@ export const IPC = {
   dsBrowse: "ds:browse",
   dsMkdir: "ds:mkdir",
   dsDelete: "ds:delete",
+  dsUpload: "ds:upload",
+  dsDownload: "ds:download",
+  transferCancel: "transfer:cancel",
   hostVisible: "host:visible",
   privileges: "privileges:get",
   taskInfo: "task:info",
@@ -388,6 +402,7 @@ export const IPC = {
   evHostsState: "ev:hosts-state",
   evInventory: "ev:inventory",
   evTasks: "ev:tasks",
+  evTransfer: "ev:transfer",
   evConsoleBinary: "ev:console-binary",
   evConsoleEnd: "ev:console-end",
 } as const;

@@ -1,13 +1,18 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { IPC } from "../common/types";
 import { parseXml } from "../common/xml";
 import { registerStorageHandlers } from "./ipc-storage";
 
+import type { StorageTransfers } from "./ipc-storage";
+
 const REF = "session[52cfaaf0-5333-e9e8-21da-97d2f902b71f]5204d5ea-9786-6cc9-61fb-f3edb9aa9ec4";
 const RP = (inner: string) =>
   `<RetrievePropertiesExResponse><returnval>${inner}</returnval></RetrievePropertiesExResponse>`;
 
-function setup(vmx: string[] = []) {
+function setup(vmx: string[] = [], tr?: Partial<StorageTransfers> & { started?: unknown[] }) {
   const handlers = new Map<string, (...a: any[]) => Promise<unknown>>();
   const bodies: string[] = [];
   const answer = (b: string): string => {
@@ -37,6 +42,12 @@ function setup(vmx: string[] = []) {
           `<propSet><name>parent</name><val>group-s6</val></propSet></objects>`,
       );
     }
+    if (b.includes("<type>Datacenter</type>")) {
+      return RP(
+        `<objects><obj type="Datacenter">datacenter-3</obj><propSet><name>name</name><val>Datacenter</val></propSet>` +
+          `<propSet><name>parent</name><val>group-d1</val></propSet></objects>`,
+      );
+    }
     if (b.includes("<type>Folder</type>")) {
       return RP(
         `<objects><obj type="Folder">group-s6</obj><propSet><name>parent</name><val>datacenter-3</val></propSet></objects>`,
@@ -52,8 +63,9 @@ function setup(vmx: string[] = []) {
     );
   };
   const session = {
-    serviceContent: async () => ({ propertyCollector: "pc", fileManager: "FileManager" }),
+    serviceContent: async () => ({ propertyCollector: "pc", fileManager: "FileManager", rootFolder: "group-d1" }),
     sessionKey: () => "k",
+    transferCookie: () => 'vmware_soap_session="K"',
     call: async (b: string) => {
       bodies.push(b);
       return parseXml(answer(b));
@@ -66,6 +78,18 @@ function setup(vmx: string[] = []) {
       return id;
     },
     sessions: { get: async () => session as never },
+    ...(tr
+      ? {
+          transfers: {
+            manager: { start: (j: unknown) => tr.started?.push(j), cancel: () => undefined },
+            dialogs: tr.dialogs as never,
+            endpoint: () => ({ address: "vc", port: 443 }),
+            newId: () => "tid",
+            onFrom: (ch: string, fn: (...a: any[]) => unknown) =>
+              handlers.set(ch, async (...a) => fn({ send: () => undefined }, ...a)),
+          } as StorageTransfers,
+        }
+      : {}),
   });
   const call = (ch: string, ...a: unknown[]) => {
     const h = handlers.get(ch);
@@ -115,5 +139,44 @@ describe("storage handlers", () => {
     expect(t.bodies.some((b) => b.startsWith("<DeleteDatastoreFile_Task>"))).toBe(false);
     expect(await t.call(IPC.dsDelete, "h1", "datastore-13", "iso/old.iso")).toBe("task-7");
     expect(t.bodies.at(-1)).toContain("<name>[Datastore] iso/old.iso</name>");
+  });
+});
+
+describe("transfer handlers", () => {
+  it("upload: dialog in main, existing name refused unless overwrite, job built from vCenter names", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ds-up-"));
+    const f = path.join(tmp, "test");
+    fs.writeFileSync(f, "x");
+    const started: any[] = [];
+    const dialogs = { open: async () => f, save: async () => undefined };
+    const t = setup([], { started, dialogs: dialogs as never });
+    await expect(t.call(IPC.dsUpload, "h1", "datastore-13", "")).rejects.toThrow("un fichier nomme test existe deja");
+    expect(started).toHaveLength(0);
+    expect(await t.call(IPC.dsUpload, "h1", "datastore-13", "", true)).toBe("tid");
+    expect(started[0]).toMatchObject({
+      method: "PUT",
+      path: "/folder/test?dcPath=Datacenter&dsName=Datastore",
+      cookie: 'vmware_soap_session="K"',
+      localPath: f,
+      size: 1,
+    });
+    await expect(t.call(IPC.dsUpload, "h1", "datastore-13", "../x")).rejects.toThrow("chemin de datastore invalide");
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("upload returns null when the dialog is cancelled", async () => {
+    const dialogs = { open: async () => undefined, save: async () => undefined };
+    const t = setup([], { started: [], dialogs: dialogs as never });
+    expect(await t.call(IPC.dsUpload, "h1", "datastore-13", "")).toBeNull();
+  });
+
+  it("download refuses a folder and a forged path", async () => {
+    const started: any[] = [];
+    const dialogs = { open: async () => undefined, save: async () => "/tmp/out" };
+    const t = setup([], { started, dialogs: dialogs as never });
+    await expect(t.call(IPC.dsDownload, "h1", "datastore-13", "test")).rejects.toThrow("dossier");
+    await expect(t.call(IPC.dsDownload, "h1", "datastore-13", "../x")).rejects.toThrow("chemin de datastore invalide");
+    await expect(t.call(IPC.dsDownload, "h1", "datastore-13", "")).rejects.toThrow("chemin de datastore invalide");
+    expect(started).toHaveLength(0);
   });
 });

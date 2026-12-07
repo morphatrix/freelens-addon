@@ -48,6 +48,7 @@ import type { ConsoleManager, ConsoleOwner } from "./consoles";
 import type { AuthStateStore } from "./hosts/auth-state";
 import type { HostRegistry } from "./hosts/registry";
 import type { HostSecrets } from "./hosts/secrets";
+import type { StorageTransfers } from "./ipc-storage";
 import type { VimCaller } from "./vim/inventory";
 import type { LoginBlock } from "./vim/session";
 import type { SoapTransport, SoapTransportOptions } from "./vim/soap";
@@ -76,6 +77,8 @@ export interface IpcDeps {
   newId?: () => string;
   now?: () => number;
   consoles: Pick<ConsoleManager, "start" | "send" | "stop" | "stopHost" | "stopVm">;
+  /** Datastore transfers (Electron dialogs and the manager); absent, upload and download are not registered. */
+  transfers?: Pick<StorageTransfers, "manager" | "dialogs">;
   /** Closes the vCenter console windows of the host. */
   closeConsoleWindows?: (hostId: string) => void;
   /** Closes the detached console windows of the host. */
@@ -582,7 +585,24 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
 
   registerSnapshotHandlers({ on, knownHost, sessions, refresh, taskRefOf });
   registerVmHandlers({ on, knownHost, sessions, refresh, taskRefOf });
-  registerStorageHandlers({ on, knownHost, sessions });
+  registerStorageHandlers({
+    on,
+    knownHost,
+    sessions,
+    ...(deps.transfers
+      ? {
+          transfers: {
+            ...deps.transfers,
+            onFrom: onFrom as unknown as StorageTransfers["onFrom"],
+            endpoint: (hostId) => {
+              const h = registry.get(hostId);
+              if (!h) throw new Error("hote inconnu");
+              return { address: h.address, port: h.port, ...tlsOf(h) };
+            },
+          },
+        }
+      : {}),
+  });
 
   on(IPC.hostAction, async (hostId: string, hostRef: string, action: string): Promise<string> => {
     knownHost(hostId);

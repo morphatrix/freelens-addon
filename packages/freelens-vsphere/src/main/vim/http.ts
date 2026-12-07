@@ -34,23 +34,56 @@ export interface HttpResponse {
 
 export const DEFAULT_MAX_BODY = 32 * 1024 * 1024;
 
+/** The pin, when set, must be a valid fingerprint: same check for the buffered and the streamed requests. */
+export function connectionOptions(
+  address: string,
+  port: number,
+  t: TlsOptions,
+  onPeerCert?: (der: Buffer) => void,
+): https.RequestOptions {
+  const pin = t.tlsFingerprint ? normalizeFingerprint(t.tlsFingerprint) : "";
+  if (t.tlsFingerprint !== undefined && !isFingerprint(pin)) throw new TransportError("empreinte invalide");
+  const servername = serverName(address);
+  if (!pin) return { servername, ca: caList(t.ca, t.extraCa), rejectUnauthorized: true, agent: false };
+  const pinnedConnection = (): Duplex => {
+    const socket = tls.connect({ host: address, port, servername, rejectUnauthorized: false });
+    // The http layer writes right away: hold every byte until the leaf matches the pin.
+    socket.cork();
+    socket.once("secureConnect", () => {
+      const c = socket.getPeerCertificate();
+      const got = normalizeFingerprint(c.fingerprint256 ?? "");
+      if (got === pin) {
+        onPeerCert?.(c.raw);
+        socket.uncork();
+      } else {
+        socket.destroy(new TransportError(`certificat change, empreinte ${got}`));
+      }
+    });
+    return socket;
+  };
+  return { servername, createConnection: pinnedConnection };
+}
+
 /**
  * One HTTPS request with the TLS rules of the extension: pinned leaf (verified before the request is written)
  * or CAs plus name check. No connection reuse, no redirect. Messages never contain headers or body.
  */
 export function httpsRequest(address: string, port: number, r: HttpRequest, t: TlsOptions): Promise<HttpResponse> {
-  const pin = t.tlsFingerprint ? normalizeFingerprint(t.tlsFingerprint) : "";
-  if (t.tlsFingerprint !== undefined && !isFingerprint(pin)) {
-    return Promise.reject(new TransportError("empreinte invalide"));
+  let peerCert: Buffer | undefined;
+  let tlsOpts: https.RequestOptions;
+  try {
+    tlsOpts = connectionOptions(address, port, t, (c) => {
+      peerCert = c;
+    });
+  } catch (e) {
+    return Promise.reject(e);
   }
   const timeoutMs = t.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxBody = r.maxBodyBytes ?? DEFAULT_MAX_BODY;
-  const servername = serverName(address);
 
   return new Promise<HttpResponse>((resolve, reject) => {
     let settled = false;
     let req: ClientRequest | undefined;
-    let peerCert: Buffer | undefined;
     const fail = (e: unknown) => {
       if (settled) return;
       settled = true;
@@ -61,27 +94,6 @@ export function httpsRequest(address: string, port: number, r: HttpRequest, t: T
       reject(new TransportError(`connexion impossible: ${typeof code === "string" ? code : "erreur"}`));
     };
     const timer = setTimeout(() => fail(new TransportError(`timeout apres ${timeoutMs} ms`)), timeoutMs);
-
-    const pinnedConnection = (): Duplex => {
-      const socket = tls.connect({ host: address, port, servername, rejectUnauthorized: false });
-      // The http layer writes right away: hold every byte until the leaf matches the pin.
-      socket.cork();
-      socket.once("secureConnect", () => {
-        const c = socket.getPeerCertificate();
-        const got = normalizeFingerprint(c.fingerprint256 ?? "");
-        if (got === pin) {
-          peerCert = c.raw;
-          socket.uncork();
-        } else {
-          socket.destroy(new TransportError(`certificat change, empreinte ${got}`));
-        }
-      });
-      return socket;
-    };
-
-    const tlsOpts: https.RequestOptions = pin
-      ? { servername, createConnection: pinnedConnection }
-      : { servername, ca: caList(t.ca, t.extraCa), rejectUnauthorized: true, agent: false };
 
     req = https.request(
       { host: address, port, method: r.method, path: r.path, headers: r.headers, ...tlsOpts },
