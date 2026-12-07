@@ -44,7 +44,8 @@ export function searchEntries(
   }
   found.sort((a, b) => {
     if (a.start !== b.start) return a.start ? -1 : 1;
-    if (a.norm !== b.norm) return a.norm < b.norm ? -1 : 1;
+    const byName = a.entry.name.localeCompare(b.entry.name);
+    if (byName !== 0) return byName;
     return a.entry.hostId < b.entry.hostId ? -1 : a.entry.hostId > b.entry.hostId ? 1 : 0;
   });
   return { hits: found.slice(0, Math.max(0, limit)).map((f) => f.entry), total: found.length };

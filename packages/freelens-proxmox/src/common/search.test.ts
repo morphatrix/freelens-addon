@@ -23,6 +23,12 @@ describe("searchEntries", () => {
     const r = searchEntries([e("srv-web"), e("web-b"), e("web-a")], "web", 50);
     expect(r.hits.map((h) => h.name)).toEqual(["web-a", "web-b", "srv-web"]);
   });
+  it("trie par localeCompare sur le nom puis par hostId", () => {
+    expect("web_a".localeCompare("web-a")).toBeLessThan(0);
+    expect(searchEntries([e("web-a"), e("web_a")], "web", 50).hits.map((h) => h.name)).toEqual(["web_a", "web-a"]);
+    const r = searchEntries([e("web", "h2"), e("web", "h1")], "web", 50);
+    expect(r.hits.map((h) => h.hostId)).toEqual(["h1", "h2"]);
+  });
   it("tronque a limit et donne le total", () => {
     const r = searchEntries([e("web1"), e("web2"), e("web3")], "web", 2);
     expect(r.hits).toHaveLength(2);
@@ -45,7 +51,7 @@ describe("entriesFromResources", () => {
       { id: "lxc/101", type: "lxc", node: "pve2", name: "ct", status: "stopped", vmid: 101, template: true },
       { id: "node/pve1", type: "node", node: "pve1", name: "pve1", status: "online" },
     ] as PveResource[];
-    expect(entriesFromResources("h1", list)).toEqual([
+    expect(entriesFromResources("h1", list)).toStrictEqual([
       { hostId: "h1", id: "qemu/100", name: "web", kind: "qemu", node: "pve1", vmid: 100, status: "running" },
       {
         hostId: "h1",
