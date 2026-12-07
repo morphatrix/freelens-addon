@@ -8,13 +8,35 @@ const TASK = `<X><returnval type="Task">task-9</returnval></X>`;
 
 /** Inventory of the lab: dc-1 holds vm-1 (host-9, datastore-13) and vm-2 (template); dc-2 holds host-50 and datastore-60. */
 const INV: Record<string, Record<string, Val>> = {
-  "vm-1": { parent: "group-v4", "config.template": "false", "runtime.host": "host-9", datastore: ["datastore-13"] },
+  "vm-1": {
+    parent: "group-v4",
+    "config.template": "false",
+    "runtime.host": "host-9",
+    resourcePool: "resgroup-30",
+    datastore: ["datastore-13"],
+  },
+  "vm-4": {
+    parent: "group-v4",
+    "config.template": "false",
+    "runtime.host": "host-9",
+    resourcePool: "resgroup-v7",
+    datastore: ["datastore-13"],
+  },
+  "vm-5": {
+    parent: "group-v4",
+    "config.template": "false",
+    "runtime.host": "host-9",
+    resourcePool: "resgroup-30",
+    datastore: ["datastore-13", "datastore-14"],
+  },
   "vm-2": { parent: "group-v4", "config.template": "true", "runtime.host": "host-9", datastore: ["datastore-13"] },
   "vm-3": { parent: "resgroup-v7", "config.template": "false", "runtime.host": "host-9", datastore: ["datastore-13"] },
   "group-v4": { parent: "datacenter-2" },
   "datacenter-2": {},
   "host-9": { parent: "domain-c8", datastore: ["datastore-13", "datastore-14"] },
   "host-10": { parent: "domain-c8", datastore: ["datastore-13"] },
+  "host-20": { parent: "domain-c20", datastore: ["datastore-13"] },
+  "domain-c20": { parent: "group-h5", resourcePool: "resgroup-21" },
   "host-50": { parent: "group-h51", datastore: ["datastore-60"] },
   "domain-c8": { parent: "group-h5", resourcePool: "resgroup-11" },
   "group-h5": { parent: "datacenter-2" },
@@ -85,9 +107,18 @@ describe("clone", () => {
     ).toBe("task-9");
     expect(t.actions()).toEqual([
       `<CloneVM_Task>${vmThis("vm-1")}<folder type="Folder">group-v4</folder><name>c&lt;1</name><spec><location>` +
-        `<datastore type="Datastore">datastore-13</datastore><pool type="ResourcePool">resgroup-11</pool><host type="HostSystem">host-10</host>` +
+        `<datastore type="Datastore">datastore-13</datastore><pool type="ResourcePool">resgroup-30</pool><host type="HostSystem">host-10</host>` +
         `</location><template>false</template><powerOn>true</powerOn></spec></CloneVM_Task>`,
     ]);
+  });
+
+  it("sends the root pool when the clone goes to another compute resource, and trims the name", async () => {
+    const t = setup();
+    await t.call(IPC.vmClone, "h1", "vm-1", { ...base, name: "  c ", hostRef: "host-20" });
+    expect(t.actions()[0]).toContain(`<name>c</name>`);
+    expect(t.actions()[0]).toContain(
+      `<pool type="ResourcePool">resgroup-21</pool><host type="HostSystem">host-20</host>`,
+    );
   });
 
   it("keeps the source placement without choice and can target a template", async () => {
@@ -127,13 +158,32 @@ describe("clone", () => {
 });
 
 describe("migrate", () => {
-  it("relocates to another host with its root pool", async () => {
+  it("keeps the pool inside the same cluster: no pool sent", async () => {
     const t = setup();
     await t.call(IPC.vmMigrate, "h1", "vm-1", { hostRef: "host-10" });
     expect(t.actions()).toEqual([
-      `<RelocateVM_Task>${vmThis("vm-1")}<spec><pool type="ResourcePool">resgroup-11</pool><host type="HostSystem">host-10</host></spec>` +
+      `<RelocateVM_Task>${vmThis("vm-1")}<spec><host type="HostSystem">host-10</host></spec>` +
         `<priority>defaultPriority</priority></RelocateVM_Task>`,
     ]);
+  });
+
+  it("sends the root pool of another compute resource", async () => {
+    const t = setup();
+    await t.call(IPC.vmMigrate, "h1", "vm-1", { hostRef: "host-20" });
+    expect(t.actions()[0]).toContain(
+      `<spec><pool type="ResourcePool">resgroup-21</pool><host type="HostSystem">host-20</host></spec>`,
+    );
+  });
+
+  it("refuses when a datastore of the VM is invisible to the target host, or the VM is in a vApp", async () => {
+    const t = setup();
+    await expect(t.call(IPC.vmMigrate, "h1", "vm-5", { hostRef: "host-10" })).rejects.toThrow(/pas visible/);
+    await expect(t.call(IPC.vmClone, "h1", "vm-5", { ...base, name: "c", hostRef: "host-10" })).rejects.toThrow(
+      /pas visible/,
+    );
+    await expect(t.call(IPC.vmMigrate, "h1", "vm-4", { hostRef: "host-10" })).rejects.toThrow(/vApp/);
+    await expect(t.call(IPC.vmClone, "h1", "vm-4", { ...base, name: "c" })).rejects.toThrow(/vApp/);
+    expect(t.actions()).toEqual([]);
   });
 
   it("relocates the storage only", async () => {

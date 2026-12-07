@@ -126,7 +126,7 @@ function parseCloneRequest(v: unknown): VmCloneRequest {
     throw new Error("options de clonage invalides");
   if (v.powerOn && v.asTemplate) throw new Error("un modele ne peut pas etre allume");
   return {
-    name: vmNameOf(v.name),
+    name: vmNameOf(v.name).trim(),
     hostRef: optRef(v.hostRef, "HostSystem", "hote"),
     datastoreRef: optRef(v.datastoreRef, "Datastore", "datastore"),
     powerOn: v.powerOn,
@@ -191,7 +191,7 @@ function parseCreateRequest(v: unknown): VmCreateRequest {
   }
   if (v.iso !== undefined && !isIsoPath(v.iso)) throw new Error("chemin ISO invalide, attendu [datastore] chemin.iso");
   return {
-    name: vmNameOf(v.name),
+    name: vmNameOf(v.name).trim(),
     guestId: v.guestId,
     hostRef,
     datastoreRef,
@@ -204,29 +204,83 @@ function parseCreateRequest(v: unknown): VmCreateRequest {
   };
 }
 
+/** Placement of the source VM of a clone or migration, read in vCenter. */
+interface VmSource {
+  host?: string;
+  pool?: string;
+  datastores: string[];
+  template: boolean;
+  parent?: string;
+}
+
+async function readSource(s: VimCaller, vmId: string): Promise<VmSource> {
+  const p = await fetchPropNodes(s, "VirtualMachine", vmId, [
+    "parent",
+    "config.template",
+    "runtime.host",
+    "resourcePool",
+    "datastore",
+  ]);
+  const t = (k: string): string | undefined => p.get(k)?.text.trim();
+  const ref = (k: string, type: string): string | undefined => {
+    const v = t(k);
+    return v !== undefined && isMoRef(v) && moRefType(v) === type ? v : undefined;
+  };
+  const poolRaw = t("resourcePool");
+  if (poolRaw !== undefined && isMoRef(poolRaw) && moRefType(poolRaw) === "VirtualApp") {
+    throw new Error("la VM est dans une vApp, operation non prise en charge");
+  }
+  const ds = p.get("datastore");
+  return {
+    host: ref("runtime.host", "HostSystem"),
+    pool: ref("resourcePool", "ResourcePool"),
+    datastores: ds ? children(ds, "ManagedObjectReference").map((n) => n.text.trim()) : [],
+    template: t("config.template") === "true",
+    parent: ref("parent", "Folder"),
+  };
+}
+
+const computeResourceOf = async (s: VimCaller, host: string): Promise<string | undefined> =>
+  (await fetchProps(s, "HostSystem", host, ["parent"])).get("parent");
+
 /**
  * Target of a clone or migration, checked in vCenter: the host and the datastore are in the datacenter of the VM and
- * the datastore is visible to the host that will run the VM. The pool is the root pool of the target host.
+ * every datastore that stays in use is visible to the target host. The pool is returned only when it must be sent:
+ * the root pool of the target compute resource when it differs from the current one, otherwise (clone) the pool of
+ * the source, so that the VM keeps its resource pool.
  */
 async function checkTarget(
   s: VimCaller,
   vmId: string,
   req: { hostRef?: string; datastoreRef?: string },
-  currentHost: string | undefined,
+  src: VmSource,
+  keepPool: boolean,
 ): Promise<{ pool?: string }> {
   if (req.hostRef === undefined && req.datastoreRef === undefined) return {};
   const dc = await datacenterOf(s, vmId);
   if (req.hostRef !== undefined && (await datacenterOf(s, req.hostRef)) !== dc) {
     throw new Error("l hote n est pas dans le datacenter de la VM");
   }
+  if (req.datastoreRef !== undefined && (await datacenterOf(s, req.datastoreRef)) !== dc) {
+    throw new Error("le datastore n est pas dans le datacenter de la VM");
+  }
+  const host = req.hostRef ?? src.host;
   if (req.datastoreRef !== undefined) {
-    if ((await datacenterOf(s, req.datastoreRef)) !== dc)
-      throw new Error("le datastore n est pas dans le datacenter de la VM");
-    const host = req.hostRef ?? currentHost;
     if (host === undefined) throw new Error("hote de la VM introuvable pour verifier le datastore");
     await requireDatastoreOnHost(s, host, req.datastoreRef);
+  } else if (req.hostRef !== undefined && req.hostRef !== src.host) {
+    for (const d of src.datastores) await requireDatastoreOnHost(s, req.hostRef, d);
   }
-  return req.hostRef === undefined ? {} : { pool: await rootPoolOf(s, req.hostRef) };
+  if (req.hostRef === undefined) return {};
+  const sameCr =
+    src.host !== undefined && (await computeResourceOf(s, req.hostRef)) === (await computeResourceOf(s, src.host));
+  if (sameCr)
+    return keepPool && src.pool !== undefined
+      ? { pool: src.pool }
+      : keepPool
+        ? { pool: await rootPoolOf(s, req.hostRef) }
+        : {};
+  return { pool: await rootPoolOf(s, req.hostRef) };
 }
 
 /** VirtualMachineRelocateSpec body, children in WSDL order: datastore, pool, host. */
@@ -324,14 +378,12 @@ export function registerVmHandlers(deps: VmDeps): void {
     vmRefOf(vmId);
     const req = parseCloneRequest(request);
     const s = await sessions.get(hostId);
-    const src = await fetchProps(s, "VirtualMachine", vmId, ["parent", "config.template", "runtime.host"]);
-    const folder = src.get("parent");
-    if (!isMoRef(folder) || moRefType(folder) !== "Folder") throw new Error("dossier de la VM introuvable");
-    const runtimeHost = src.get("runtime.host");
-    const currentHost = isMoRef(runtimeHost) && moRefType(runtimeHost) === "HostSystem" ? runtimeHost : undefined;
-    let { pool } = await checkTarget(s, vmId, req, currentHost);
+    const src = await readSource(s, vmId);
+    const folder = src.parent;
+    if (folder === undefined) throw new Error("dossier de la VM introuvable");
+    let { pool } = await checkTarget(s, vmId, req, src, true);
     let host = req.hostRef;
-    if (src.get("config.template") === "true" && host === undefined) {
+    if (src.template && host === undefined) {
       // A template is cloned with an explicit pool: its own host and the root pool of that host.
       ({ host, pool } = await placementOf(s, vmId));
     }
@@ -395,15 +447,13 @@ export function registerVmHandlers(deps: VmDeps): void {
     vmRefOf(vmId);
     const req = parseMigrateRequest(request);
     const s = await sessions.get(hostId);
-    const vm = await fetchPropNodes(s, "VirtualMachine", vmId, ["runtime.host", "datastore"]);
-    const cur = vm.get("runtime.host")?.text.trim();
-    const currentHost = cur !== undefined && isMoRef(cur) && moRefType(cur) === "HostSystem" ? cur : undefined;
-    const ds = vm.get("datastore");
-    const currentDs = ds ? children(ds, "ManagedObjectReference").map((n) => n.text.trim()) : [];
+    const src = await readSource(s, vmId);
+    const currentHost = src.host;
+    const currentDs = src.datastores;
     const hostChanges = req.hostRef !== undefined && req.hostRef !== currentHost;
     const dsChanges = req.datastoreRef !== undefined && !(currentDs.length === 1 && currentDs[0] === req.datastoreRef);
     if (!hostChanges && !dsChanges) throw new Error("la cible est identique a l emplacement actuel");
-    const { pool } = await checkTarget(s, vmId, req, currentHost);
+    const { pool } = await checkTarget(s, vmId, req, src, false);
     const resp = await s.call(
       `<RelocateVM_Task>${vmThis(vmId)}<spec>${relocateBody(req.datastoreRef, pool, req.hostRef)}</spec>` +
         `<priority>defaultPriority</priority></RelocateVM_Task>`,
