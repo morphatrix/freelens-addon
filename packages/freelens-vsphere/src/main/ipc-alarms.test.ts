@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { IPC } from "../common/types";
 import { parseXml } from "../common/xml";
 import { registerAdminHandlers } from "./ipc-admin";
-import { parseEvaluationHours, parseLicenses } from "./vim/admin";
+import { parseEvaluationExpiry, parseEvaluationHours, parseLicenses } from "./vim/admin";
 
 const state = (key: string, alarm: string, entity: string, type: string, status: string, time: string, ack = false) =>
   `<AlarmState><key>${key}</key><entity type="${type}">${entity}</entity><alarm type="Alarm">${alarm}</alarm><overallStatus>${status}</overallStatus><time>${time}</time><acknowledged>${ack}</acknowledged></AlarmState>`;
@@ -123,6 +123,25 @@ describe("licenses and health handlers", () => {
 
   it("reads the overall status of the root folder", async () => {
     expect(await setup().call(IPC.healthRoot, "h1")).toBe("yellow");
+  });
+
+  it("masks key-shaped strings in licence names and editions", () => {
+    const v = parseXml(
+      `<val><LicenseManagerLicenseInfo><licenseKey>x</licenseKey><editionKey>AAAAA-BBBBB-CCCCC-DDDDD-EEFGH</editionKey><name>Key AAAAA-BBBBB-CCCCC-DDDDD-EEFGH</name><total>1</total></LicenseManagerLicenseInfo></val>`,
+    );
+    const json = JSON.stringify(parseLicenses(v));
+    expect(json).toContain("…EEFGH");
+    expect(json).not.toMatch(/AAAAA|BBBBB|DDDDD/);
+  });
+
+  it("takes the evaluation expiry from expirationDate, else now plus the hours", () => {
+    const d = parseXml(
+      `<val><properties><key>expirationHours</key><value>1419</value></properties><properties><key>expirationDate</key><value>2027-02-04T00:00:00Z</value></properties></val>`,
+    );
+    expect(parseEvaluationExpiry(d, 0)).toBe("2027-02-04T00:00:00Z");
+    const h = parseXml(`<val><properties><key>expirationHours</key><value>2</value></properties></val>`);
+    expect(parseEvaluationExpiry(h, 0)).toBe("1970-01-01T02:00:00.000Z");
+    expect(parseEvaluationExpiry(undefined, 0)).toBeUndefined();
   });
 
   it("parses evaluation minutes when hours are absent, and absent data", () => {

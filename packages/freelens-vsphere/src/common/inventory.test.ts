@@ -241,6 +241,15 @@ describe("parseEvents", () => {
       `<returnval xsi:type="${type}"><key>${key}</key><createdTime>2026-12-06T10:00:0${key}Z</createdTime><fullFormattedMessage>m</fullFormattedMessage>${extra}</returnval>`,
     );
 
+  it("masks licence keys in the message, keeping the last 5 characters", () => {
+    const n = parseXml(
+      `<returnval xsi:type="LicenseAssignedEvent"><key>1</key><createdTime>2026-12-06T10:00:01Z</createdTime><fullFormattedMessage>License aaaaa-BBBBB-CCCCC-DDDDD-EEFGH assigned to vc, again 11111-22222-33333-44444-55555.</fullFormattedMessage></returnval>`,
+    );
+    const m = parseEvents([n])[0]?.message ?? "";
+    expect(m).toBe("License …EEFGH assigned to vc, again …55555.");
+    expect(m).not.toMatch(/AAAAA|BBBBB|DDDDD|11111/i);
+  });
+
   it("classifies by type name and severity", () => {
     const kinds = parseEvents([
       ev("VmPoweredOnEvent", "", 1),

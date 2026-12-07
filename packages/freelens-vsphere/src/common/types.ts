@@ -189,6 +189,10 @@ export interface VsLicense {
   expires?: string;
 }
 
+/** An evaluation licence: editionKey eval, or no count at all and an evaluation name. */
+export const isEvalLicense = (l: Pick<VsLicense, "edition" | "name" | "total">): boolean =>
+  l.edition.toLowerCase() === "eval" || (l.total === 0 && /eval/i.test(l.name));
+
 export interface VsLicenses {
   licenses: VsLicense[];
   /** Hours left of the evaluation period, when the vCenter is in evaluation. */

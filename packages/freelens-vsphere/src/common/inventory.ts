@@ -357,6 +357,11 @@ const eventKind = (type: string, severity: string | undefined): VsEvent["kind"] 
 };
 
 /** Events from the `returnval` elements of QueryEvents, the 100 most recent first. */
+const LICENSE_KEY = /[A-Z0-9]{5}(-[A-Z0-9]{5}){4}/gi;
+
+/** Licence keys inside a text, cut to their last 5 characters (…XXXXX): a full key never leaves main. */
+export const maskLicenseKeys = (t: string): string => t.replace(LICENSE_KEY, (k) => `…${k.slice(-5)}`);
+
 export function parseEvents(nodes: XmlNode[]): VsEvent[] {
   const out: VsEvent[] = [];
   for (const n of nodes) {
@@ -376,7 +381,7 @@ export function parseEvents(nodes: XmlNode[]): VsEvent[] {
       key,
       created,
       user: text(n, "userName") || undefined,
-      message: text(n, "fullFormattedMessage") ?? "",
+      message: maskLicenseKeys(text(n, "fullFormattedMessage") ?? ""),
       entityId,
       kind: eventKind(n.attrs.xsiType ?? "", text(n, "severity")),
     });

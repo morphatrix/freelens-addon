@@ -1,7 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
 import { useEffect, useState } from "react";
-import { IPC } from "../../../common/types";
+import { IPC, isEvalLicense } from "../../../common/types";
 import { formatDate, uiError } from "../../format";
 
 import type { VsLicenses } from "../../../common/types";
@@ -56,7 +56,7 @@ export const LicensesSection = observer(({ ipc, hostId }: { store: VsphereStore;
         <strong>Licences ({data.licenses.length})</strong>
         <Button label="Actualiser" onClick={() => setTick((n) => n + 1)} />
       </div>
-      {data.evaluationHours !== undefined && (
+      {data.evaluationHours !== undefined && data.licenses.some(isEvalLicense) && (
         <div
           data-testid="evaluation"
           style={{ marginBottom: 8, color: data.evaluationHours <= 24 * 7 ? "var(--colorWarning)" : undefined }}
@@ -82,7 +82,7 @@ export const LicensesSection = observer(({ ipc, hostId }: { store: VsphereStore;
               <td style={cell}>{l.edition}</td>
               <td style={cell}>{maskedKey(l.keyTail)}</td>
               <td style={cell}>
-                {l.used ?? "-"} / {l.total === 0 ? "illimité" : l.total}
+                {isEvalLicense(l) ? "évaluation" : `${l.used ?? "-"} / ${l.total === 0 ? "-" : l.total}`}
               </td>
               <td style={cell}>{l.costUnit ?? "-"}</td>
               <td style={cell}>{l.expires ? formatDate(l.expires) : "-"}</td>

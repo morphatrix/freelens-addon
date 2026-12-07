@@ -145,6 +145,17 @@ describe("licenses", () => {
     expect(formatEvaluation(0)).toBe("expirée");
   });
 
+  it("shows the evaluation banner only when an evaluation licence is present", async () => {
+    const invoke = vi.fn(async () => ({
+      licenses: [{ name: "vCenter Server", edition: "vc.standard", keyTail: "EFGH1", total: 0 }],
+      evaluationHours: 0,
+    }));
+    render(<LicensesSection store={store as never} ipc={{ invoke, listen: () => () => undefined }} hostId="h" />);
+    await screen.findByText("vCenter Server");
+    expect(screen.queryByTestId("evaluation")).toBeNull();
+    expect(screen.queryByText(/illimité/)).toBeNull();
+  });
+
   it("shows licenses read only", async () => {
     const invoke = vi.fn(async () => ({
       licenses: [
@@ -158,6 +169,8 @@ describe("licenses", () => {
     expect(screen.getByText("•••••-EFGH1")).toBeTruthy();
     expect(screen.getByTestId("evaluation").textContent).toContain("59 j 3 h");
     expect(screen.getByText("2 / 4")).toBeTruthy();
+    expect(screen.getByText("évaluation")).toBeTruthy();
+    expect(screen.queryByText(/illimité/)).toBeNull();
     expect(screen.queryByRole("button", { name: /modifier|supprimer|ajouter/i })).toBeNull();
   });
 });

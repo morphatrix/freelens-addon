@@ -1,5 +1,5 @@
-import { moRefType } from "../../common/inventory";
-import { ALWAYS_PRIVILEGES } from "../../common/types";
+import { maskLicenseKeys, moRefType } from "../../common/inventory";
+import { ALWAYS_PRIVILEGES, isEvalLicense } from "../../common/types";
 import { child, children, text, xmlEscape } from "../../common/xml";
 import { propSet, retrieveAll } from "./inventory";
 import { fetchPropNodes } from "./props";
@@ -322,8 +322,8 @@ export function parseLicenses(val: XmlNode | undefined): VsLicense[] {
     const costUnit = text(l, "costUnit")?.trim();
     const expires = kvValue(children(l, "properties"), "expirationDate");
     out.push({
-      name: text(l, "name")?.trim() ?? "",
-      edition: text(l, "editionKey")?.trim() ?? "",
+      name: maskLicenseKeys(text(l, "name")?.trim() ?? ""),
+      edition: maskLicenseKeys(text(l, "editionKey")?.trim() ?? ""),
       keyTail: maskKey(text(l, "licenseKey") ?? ""),
       total: Number.isFinite(total) ? total : 0,
       ...(text(l, "used")?.trim() && Number.isFinite(used) ? { used } : {}),
@@ -346,13 +346,26 @@ export function parseEvaluationHours(val: XmlNode | undefined): number | undefin
     : undefined;
 }
 
-export async function readLicenses(s: VimCaller): Promise<VsLicenses> {
+/** Expiration of the evaluation: expirationDate when present, else now plus the hours left. */
+export function parseEvaluationExpiry(val: XmlNode | undefined, now: number): string | undefined {
+  if (!val) return undefined;
+  const date = kvValue(children(val, "properties"), "expirationDate");
+  if (date && Number.isFinite(Date.parse(date))) return date;
+  const hours = parseEvaluationHours(val);
+  return hours === undefined ? undefined : new Date(now + hours * 3_600_000).toISOString();
+}
+
+export async function readLicenses(s: VimCaller, now: number = Date.now()): Promise<VsLicenses> {
   const lm = (await s.serviceContent()).licenseManager;
   if (!lm) throw new Error("gestionnaire de licences indisponible");
   const got = await fetchPropNodes(s, "LicenseManager", lm, ["licenses", "evaluation"]);
   const evaluationHours = parseEvaluationHours(got.get("evaluation"));
+  const expiry = parseEvaluationExpiry(got.get("evaluation"), now);
+  const licenses = parseLicenses(got.get("licenses")).map((l) =>
+    isEvalLicense(l) && !l.expires && expiry ? { ...l, expires: expiry } : l,
+  );
   return {
-    licenses: parseLicenses(got.get("licenses")),
+    licenses,
     ...(evaluationHours !== undefined ? { evaluationHours } : {}),
   };
 }
