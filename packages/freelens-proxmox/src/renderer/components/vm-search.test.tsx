@@ -72,26 +72,79 @@ describe("VmSearch", () => {
     expect(screen.getByRole("option").textContent).toContain("web-new");
   });
 
-  it("Enter opens the active hit, arrows move, Escape clears", async () => {
-    const hits = [entry("a", "web1", 1), entry("b", "web2", 2)];
-    const { store, openSearchHit } = fakeStore(async () => result(hits));
+  const twoHits = [entry("a", "web1", 1), entry("b", "web2", 2)];
+
+  it("Enter opens the first hit", async () => {
+    const { store, openSearchHit } = fakeStore(async () => result(twoHits));
+    render(<VmSearch store={store} />);
+    type("web");
+    await tick(150);
+    fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Enter" });
+    expect(openSearchHit).toHaveBeenLastCalledWith(twoHits[0]);
+  });
+
+  it("arrows move the active hit", async () => {
+    const { store, openSearchHit } = fakeStore(async () => result(twoHits));
     render(<VmSearch store={store} />);
     const input = screen.getByRole("searchbox");
     type("web");
     await tick(150);
-    fireEvent.keyDown(input, { key: "Enter" });
-    expect(openSearchHit).toHaveBeenLastCalledWith(hits[0]);
-    type("web");
-    await tick(150);
     fireEvent.keyDown(input, { key: "ArrowDown" });
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(openSearchHit).toHaveBeenLastCalledWith(hits[1]);
+    expect(openSearchHit).toHaveBeenLastCalledWith(twoHits[1]);
+  });
+
+  it("Escape clears the field and the list", async () => {
+    const { store } = fakeStore(async () => result(twoHits));
+    render(<VmSearch store={store} />);
+    const input = screen.getByRole("searchbox");
     type("web");
     await tick(150);
     expect(screen.getAllByRole("option")).toHaveLength(2);
     fireEvent.keyDown(input, { key: "Escape" });
     expect((input as HTMLInputElement).value).toBe("");
     expect(screen.queryAllByRole("option")).toHaveLength(0);
+  });
+
+  it("a click on a row opens it and empties the field", async () => {
+    const { store, openSearchHit } = fakeStore(async () => result(twoHits));
+    render(<VmSearch store={store} />);
+    type("web");
+    await tick(150);
+    fireEvent.mouseDown(screen.getAllByRole("option")[1]);
+    expect(openSearchHit).toHaveBeenCalledWith(twoHits[1]);
+    expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("");
+  });
+
+  it("an outside click closes the list and focus reopens it", async () => {
+    const { store } = fakeStore(async () => result(twoHits));
+    render(<VmSearch store={store} />);
+    type("web");
+    await tick(150);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    fireEvent.focus(screen.getByRole("searchbox"));
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+  });
+
+  it("shows Recherche indisponible when the search fails", async () => {
+    const { store } = fakeStore(async () => {
+      throw new Error("boom");
+    });
+    render(<VmSearch store={store} />);
+    type("web");
+    await tick(150);
+    expect(screen.getByText("Recherche indisponible")).toBeTruthy();
+  });
+
+  it("ignores Enter while the displayed results are for an older query", async () => {
+    const { store, openSearchHit } = fakeStore(async () => result(twoHits));
+    render(<VmSearch store={store} />);
+    type("web");
+    await tick(150);
+    type("web2");
+    fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Enter" });
+    expect(openSearchHit).not.toHaveBeenCalled();
   });
 
   it("shows the footer, unindexed hosts and stale rows", async () => {

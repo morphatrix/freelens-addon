@@ -30,14 +30,34 @@ function Highlighted({ name, query }: { name: string; query: string }) {
 /** Search field over the VMs and containers of every host, fed by the index kept by main. */
 export const VmSearch = observer(({ store }: { store: ProxmoxStore }) => {
   const [query, setQuery] = useState("");
-  const [result, setResult] = useState<SearchResult | null>(null);
+  const [answer, setAnswer] = useState<{ query: string; result: SearchResult } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [shown, setShown] = useState(true);
   const [active, setActive] = useState(0);
   const seq = useRef(0);
+  const box = useRef<HTMLDivElement>(null);
+  const activeRow = useRef<HTMLDivElement>(null);
+  const result = answer?.result ?? null;
+  // Results of an older query stay on screen during the debounce window but cannot be opened.
+  const fresh = answer !== null && answer.query === query;
+
+  useEffect(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      if (box.current && !box.current.contains(e.target as Node)) setShown(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, []);
+
+  useEffect(() => {
+    activeRow.current?.scrollIntoView?.({ block: "nearest" });
+  }, [active, answer]);
 
   useEffect(() => {
     const id = ++seq.current;
     if (query.trim().length < MIN_QUERY) {
-      setResult(null);
+      setAnswer(null);
+      setFailed(false);
       return;
     }
     const timer = setTimeout(() => {
@@ -45,10 +65,15 @@ export const VmSearch = observer(({ store }: { store: ProxmoxStore }) => {
         .searchVms(query)
         .then((r) => {
           if (seq.current !== id) return;
-          setResult(r);
+          setAnswer({ query, result: r });
+          setFailed(false);
           setActive(0);
         })
-        .catch(() => undefined);
+        .catch(() => {
+          if (seq.current !== id) return;
+          setAnswer(null);
+          setFailed(true);
+        });
     }, DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [query, store]);
@@ -61,21 +86,21 @@ export const VmSearch = observer(({ store }: { store: ProxmoxStore }) => {
   const open = (hit: SearchEntry) => {
     store.openSearchHit(hit);
     setQuery("");
-    setResult(null);
+    setAnswer(null);
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Escape") {
       e.preventDefault();
       setQuery("");
-      setResult(null);
+      setAnswer(null);
     } else if (e.key === "ArrowDown" && hits.length > 0) {
       e.preventDefault();
       setActive((i) => Math.min(i + 1, hits.length - 1));
     } else if (e.key === "ArrowUp" && hits.length > 0) {
       e.preventDefault();
       setActive((i) => Math.max(i - 1, 0));
-    } else if (e.key === "Enter" && hits[active]) {
+    } else if (e.key === "Enter" && fresh && hits[active]) {
       e.preventDefault();
       open(hits[active]);
     }
@@ -84,7 +109,7 @@ export const VmSearch = observer(({ store }: { store: ProxmoxStore }) => {
   const unindexed = (result?.hosts ?? []).filter((h) => h.indexedAt === null).map((h) => hostName(h.hostId));
 
   return (
-    <div className={styles.searchBox} onKeyDownCapture={onKeyDown}>
+    <div ref={box} className={styles.searchBox} onKeyDownCapture={onKeyDown} onFocus={() => setShown(true)}>
       <input
         className={styles.searchInput}
         type="search"
@@ -93,7 +118,12 @@ export const VmSearch = observer(({ store }: { store: ProxmoxStore }) => {
         aria-label="Chercher une VM ou un CT"
         onChange={(e) => setQuery(e.target.value)}
       />
-      {result !== null && (
+      {shown && failed && query.trim().length >= MIN_QUERY && (
+        <div className={styles.searchList}>
+          <div className={styles.searchEmpty}>Recherche indisponible</div>
+        </div>
+      )}
+      {shown && result !== null && (
         <div className={styles.searchList}>
           {hits.length === 0 && <div className={styles.searchEmpty}>Aucun résultat</div>}
           {hits.map((hit, i) => {
@@ -103,6 +133,7 @@ export const VmSearch = observer(({ store }: { store: ProxmoxStore }) => {
             return (
               <div
                 key={`${hit.hostId}/${hit.id}`}
+                ref={i === active ? activeRow : undefined}
                 role="option"
                 aria-selected={i === active}
                 className={[
@@ -113,10 +144,13 @@ export const VmSearch = observer(({ store }: { store: ProxmoxStore }) => {
                   .filter(Boolean)
                   .join(" ")}
                 onMouseEnter={() => setActive(i)}
-                onClick={() => open(hit)}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  if (fresh) open(hit);
+                }}
               >
                 <span className={styles.searchName}>
-                  <Highlighted name={hit.name} query={query} />
+                  <Highlighted name={hit.name} query={answer?.query ?? ""} />
                 </span>
                 <span className={styles.searchMeta}>{`${hostName(hit.hostId)} · ${hit.node}${readAt}`}</span>
                 <StatusPill label={hit.status} color={hit.status === "running" ? "var(--colorSuccess)" : undefined} />
