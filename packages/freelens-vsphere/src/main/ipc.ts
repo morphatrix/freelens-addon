@@ -5,6 +5,7 @@ import {
   CONSOLE_DETACHED,
   CONSOLE_HOST_CHANGED,
   CONSOLE_PRIVILEGE,
+  DS_PRIVILEGE,
   IPC,
   SNAPSHOT_PRIVILEGE,
   VM_PRIVILEGE,
@@ -21,6 +22,7 @@ import {
 } from "../common/validate";
 import { child, xmlEscape } from "../common/xml";
 import { registerSnapshotHandlers } from "./ipc-snapshots";
+import { registerStorageHandlers } from "./ipc-storage";
 import { registerVmHandlers } from "./ipc-vm";
 import { fetchEvents, fetchPrivileges, fetchTask } from "./vim/inventory";
 import { VimSession } from "./vim/session";
@@ -104,6 +106,7 @@ const PRIV_IDS = [
     CONSOLE_PRIVILEGE,
     ...Object.values(SNAPSHOT_PRIVILEGE),
     ...Object.values(VM_PRIVILEGE),
+    ...Object.values(DS_PRIVILEGE),
   ]),
 ];
 const MAX_VM_NAME = 255;
@@ -579,6 +582,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
 
   registerSnapshotHandlers({ on, knownHost, sessions, refresh, taskRefOf });
   registerVmHandlers({ on, knownHost, sessions, refresh, taskRefOf });
+  registerStorageHandlers({ on, knownHost, sessions });
 
   on(IPC.hostAction, async (hostId: string, hostRef: string, action: string): Promise<string> => {
     knownHost(hostId);

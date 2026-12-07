@@ -133,6 +133,12 @@ export const SNAPSHOT_PRIVILEGE = {
   remove: "VirtualMachine.State.RemoveSnapshot",
 } as const;
 
+/** vCenter privileges checked on the datastore before offering browsing and file actions. */
+export const DS_PRIVILEGE = {
+  browse: "Datastore.Browse",
+  fileManagement: "Datastore.FileManagement",
+} as const;
+
 /** vCenter privileges checked on the VM before offering the lifecycle actions. */
 export const VM_PRIVILEGE = {
   delete: "VirtualMachine.Inventory.Delete",
@@ -269,6 +275,23 @@ export type VmChange =
   | { kind: "cdIso"; key: number; iso: string }
   | { kind: "cdEject"; key: number };
 
+export type DsEntryKind = "folder" | "file" | "iso" | "vmdk" | "vmx" | "other";
+
+/** One entry of a datastore folder; path is relative to the datastore root, without the [name] prefix. */
+export interface DsEntry {
+  name: string;
+  path: string;
+  kind: DsEntryKind;
+  size?: number;
+  modified?: string;
+}
+
+/** One level of a datastore folder, at most 2000 entries; truncated when vCenter returned more. */
+export interface DsListing {
+  entries: DsEntry[];
+  truncated: boolean;
+}
+
 /** A snapshot of a VM; id is the snapshot MoRef (snapshot-N). */
 export interface VsSnapshot {
   id: string;
@@ -350,6 +373,9 @@ export const IPC = {
   vmClone: "vm:clone",
   vmMigrate: "vm:migrate",
   vmCreate: "vm:create",
+  dsBrowse: "ds:browse",
+  dsMkdir: "ds:mkdir",
+  dsDelete: "ds:delete",
   hostVisible: "host:visible",
   privileges: "privileges:get",
   taskInfo: "task:info",

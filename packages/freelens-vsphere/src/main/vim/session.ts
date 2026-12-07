@@ -13,6 +13,7 @@ export interface ServiceContent {
   taskManager: string;
   eventManager: string;
   authorizationManager: string;
+  fileManager: string;
 }
 
 export type Credentials = () => Promise<{ username: string; password: string }>;
@@ -59,6 +60,7 @@ function parseServiceContent(resp: XmlNode): ServiceContent {
     taskManager: ref("taskManager"),
     eventManager: ref("eventManager"),
     authorizationManager: ref("authorizationManager"),
+    fileManager: ref("fileManager"),
   };
 }
 
