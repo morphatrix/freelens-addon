@@ -93,4 +93,35 @@ describe("learnFallbacks", () => {
     const t = fake({ "/cluster/status": status(["pve1", "10.0.0.1", 1, 1], ["../x", "10.0.0.2", 1]) });
     expect((await learnFallbacks(t, []))?.fallbacks).toEqual([]);
   });
+
+  it("dedupes node names, first entry wins", async () => {
+    const t = fake({
+      "/cluster/status": status(["pve1", "10.0.0.1", 1, 1], ["pve2", "10.0.0.2", 1], ["pve2", "10.0.0.99", 1]),
+      "/nodes/pve2/certificates/info": [cert("pve-ssl.pem", "AA")],
+    });
+    expect((await learnFallbacks(t, []))?.fallbacks).toEqual([
+      { node: "pve2", address: "10.0.0.2", fingerprint: fp("AA") },
+    ]);
+  });
+
+  it("reads at most 64 certificates from a huge node list", async () => {
+    const routes: Routes = {
+      "/cluster/status": status(
+        ["pve1", "10.0.0.1", 1, 1],
+        ...Array.from({ length: 100 }, (_, i): [string, string, 0 | 1] => [`n${i}`, `10.1.0.${i}`, 1]),
+      ),
+    };
+    let reads = 0;
+    for (let i = 0; i < 100; i++) routes[`/nodes/n${i}/certificates/info`] = [cert("pve-ssl.pem", "AA")];
+    const base = fake(routes);
+    const t = {
+      request: (m: string, path: string) => {
+        if (path.endsWith("/certificates/info")) reads++;
+        return (base.request as (m: string, p: string) => Promise<unknown>)(m, path);
+      },
+    } as unknown as PveTransport;
+    const learned = await learnFallbacks(t, []);
+    expect(reads).toBe(64);
+    expect(learned?.fallbacks).toHaveLength(64);
+  });
 });

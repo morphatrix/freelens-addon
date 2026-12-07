@@ -21,7 +21,7 @@ function parseHost(raw: unknown): HostConfig | undefined {
   return pick({ ...h } as unknown as HostConfig);
 }
 
-const MAX_FALLBACKS = 64;
+export const MAX_FALLBACKS = 64;
 
 /** Keeps the valid entries of a raw fallback list; an invalid one is dropped. */
 function cleanFallbacks(raw: unknown): HostFallback[] {

@@ -1,5 +1,5 @@
 import { isNodeName } from "../../common/validate";
-import { FINGERPRINT } from "../hosts/registry";
+import { FINGERPRINT, MAX_FALLBACKS } from "../hosts/registry";
 import { normalizeFingerprint } from "./tls";
 
 import type { HostFallback } from "../../common/types";
@@ -44,9 +44,14 @@ export async function learnFallbacks(t: PveTransport, previous: HostFallback[]):
     return undefined;
   }
   if (!Array.isArray(status)) return undefined;
-  const nodes = status.filter((e): e is ClusterEntry & { name: string } => e?.type === "node" && isNodeName(e.name));
+  const seen = new Set<string>();
+  const nodes = status.filter((e): e is ClusterEntry & { name: string } => {
+    if (e?.type !== "node" || !isNodeName(e.name) || seen.has(e.name)) return false;
+    seen.add(e.name);
+    return true;
+  });
   const primaryNode = nodes.find((n) => n.local)?.name;
-  const others = nodes.filter((n) => !n.local);
+  const others = nodes.filter((n) => !n.local).slice(0, MAX_FALLBACKS);
   const old = new Map(previous.map((f) => [f.node, f]));
 
   const resolved = await Promise.all(
