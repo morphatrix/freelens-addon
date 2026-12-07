@@ -2,7 +2,7 @@
 
 Extension Freelens (API v2, Freelens 2.1.0) pour VMware vCenter.
 
-## Fonctionnalités 0.4.0
+## Fonctionnalités 0.5.0
 
 - Un ou plusieurs vCenter, avec arbre d'inventaire (datacenters, clusters, hôtes ESXi, VM) et tableau.
 - Métriques : CPU, mémoire, état, rafraîchis toutes les 5 s pour le vCenter sélectionné uniquement. Les autres vCenter ne sont interrogés que toutes les 30 s, pour leur seul état de connexion (`CurrentTime`), sans métriques.
@@ -16,6 +16,10 @@ Extension Freelens (API v2, Freelens 2.1.0) pour VMware vCenter.
 - Matériel : CPU et cœurs par socket, mémoire, disques (agrandir, ajouter en allocation dynamique, retirer avec ou sans suppression du fichier), cartes réseau vmxnet3 (ajouter, changer de réseau standard ou distribué, retirer), ISO d'un datastore (monter, éjecter). VM allumée : CPU et mémoire seulement si l'ajout à chaud est actif, jamais de réduction ni de changement des cœurs par socket (0 s'affiche « auto » et n'est envoyé que si on le modifie). Si la VM pose une question (par exemple lecteur CD verrouillé par l'invité), elle s'affiche dans la section Matériel avec ses choix ; la réponse se donne dans le vSphere Client (pas de réponse depuis l'extension en 0.4).
 - Cloner une VM, déployer un modèle, migrer (hôte et/ou datastore, VM éteinte ou allumée).
 - Assistant « Nouvelle VM » : nom et système invité (liste fermée), hôte, datastore visible de cet hôte, CPU, mémoire, disque, carte réseau et ISO optionnels, résumé. Dossier des VM du datacenter, pool racine de l'hôte, contrôleur SCSI et carte réseau suivant la recommandation du vCenter pour l'invité (PVSCSI et vmxnet3, LSI Logic SAS et E1000e pour Windows 10 et Server 2019, LSI Logic et E1000e pour « Autre système » ; table de repli si le descripteur manque), firmware par défaut du vCenter, disque thin, lecteur CD SATA. Windows 11 n'est pas proposé (il exige EFI, démarrage sécurisé et vTPM, hors périmètre de la 0.4). La VM n'est pas allumée à la création.
+- Navigateur de datastore : parcourir les dossiers, téléverser et télécharger des fichiers (progression et annulation, liste des transferts conservée), créer un dossier, supprimer. La suppression est refusée pour tout fichier appartenant à une VM enregistrée. Les datastore clusters sont gérés.
+- Sélecteur d'ISO depuis la ligne CD d'une VM (voir Navigateur de datastore).
+- Section « Réseau » d'un hôte ESXi : vSwitches standard, groupes de ports (ajouter, modifier, supprimer), cartes physiques, interfaces VMkernel. Changer le VLAN d'un groupe de ports utilisé par une interface VMkernel ou des VM demande une confirmation explicite ; les groupes de ports uplink sont exclus (heuristique sur le nom).
+- Fiches de détail Network et groupe de ports distribué (DV portgroup).
 
 ## Prérequis
 
@@ -56,12 +60,25 @@ Inventaire, métriques, tâches et événements : rôle en lecture seule (`Syste
 | Migrer une VM allumée                                             | `Resource.HotMigrate`                        |
 | Migrer une VM éteinte                                             | `Resource.ColdMigrate`                       |
 | Créer une VM (vérifié sur le dossier des VM du datacenter)        | `VirtualMachine.Inventory.Create`            |
+| Parcourir un datastore, téléverser, télécharger                   | `Datastore.Browse`                           |
+| Créer un dossier, supprimer des fichiers d'un datastore           | `Datastore.FileManagement`                   |
+| Gérer vSwitches, groupes de ports, VMkernel d'un hôte             | `Host.Config.Network`                        |
 
 Un compte en lecture seule fonctionne : les actions sont simplement grisées.
 
-Les privilèges de la 0.4 s'ajoutent aux précédents. Au-delà de ce que l'extension vérifie, le vCenter exige aussi des droits sur les objets cibles (datastore : `Datastore.AllocateSpace`, réseau : `Network.Assign`, pool de ressources : `Resource.AssignVMToPool`) ; un refus apparaît dans la tâche.
+Les privilèges de la 0.4 et de la 0.5 s'ajoutent aux précédents. Au-delà de ce que l'extension vérifie, le vCenter exige aussi des droits sur les objets cibles (datastore : `Datastore.AllocateSpace`, réseau : `Network.Assign`, pool de ressources : `Resource.AssignVMToPool`) ; un refus apparaît dans la tâche.
 
 Limite : les fonctions de la 0.4 (cycle de vie, matériel, clonage, migration, création) n'ont pas été testées sur un vrai vCenter, uniquement par les tests unitaires et les mesures de lecture du laboratoire.
+
+## Navigateur de datastore
+
+- Parcourir, créer un dossier, supprimer (confirmation ; refusé pour tout fichier d'une VM enregistrée), téléverser, télécharger avec progression et annulation. La liste des transferts est conservée.
+- Écraser un fichier existant au téléversement demande une confirmation liée au fichier choisi (jeton à usage unique).
+- Les transferts passent par le cookie de session vim25 en HTTPS, avec la même vérification TLS que le reste ; le cookie n'est jamais exposé à l'interface. Les fichiers `.part` sont créés en exclusif, mode 0600. Les transferts sont annulés à la désactivation de l'extension ou au changement d'hôte.
+- Un téléversement interrompu peut laisser un fichier partiel sur le datastore.
+- Sélecteur d'ISO : depuis la ligne CD d'une VM, choisir un ISO dans les datastores au lieu de saisir son chemin.
+
+Limite : la lecture des DVS et les écritures sur les groupes de ports n'ont pas encore été testées sur un vrai vCenter.
 
 ## Console
 
@@ -120,4 +137,4 @@ pnpm build
 pnpm pack
 ```
 
-Produit `freelens-vsphere-0.4.0.tgz`. Dans Freelens, ouvrir Extensions, installer le tgz depuis son chemin, puis cliquer sur Enable (tarball local, sans checksum).
+Produit `freelens-vsphere-0.5.0.tgz`. Dans Freelens, ouvrir Extensions, installer le tgz depuis son chemin, puis cliquer sur Enable (tarball local, sans checksum).
