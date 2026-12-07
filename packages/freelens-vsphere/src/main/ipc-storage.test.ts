@@ -225,6 +225,47 @@ describe("transfer handlers", () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 
+  it("upload refuses a registered VM file (first send and confirm) and VM reserved names", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ds-up-"));
+    const mk = (n: string) => {
+      const f = path.join(tmp, n);
+      fs.writeFileSync(f, "x");
+      return f;
+    };
+    let f = mk("disk.vmdk");
+    const started: any[] = [];
+    const dialogs = { open: async () => f, save: async () => undefined };
+    const t = setup(["[Datastore] test/test.vmx"], { started, dialogs: dialogs as never });
+    // Registered VM file: disk.vmdk in test/ via the layout, here uploaded at the root of folder test.
+    await expect(t.call(IPC.dsUpload, "h1", "datastore-13", "test")).rejects.toThrow("une VM enregistree");
+    expect(started).toHaveLength(0);
+    for (const n of [
+      "a-flat.vmdk",
+      "a-DELTA.vmdk",
+      "a-sesparse.vmdk",
+      "a-ctk.vmdk",
+      "a-rdm.vmdk",
+      "a-rdmp.vmdk",
+      "x.vmx",
+      "x.VMSD",
+      "x.vmxf",
+      "x.nvram",
+    ]) {
+      f = mk(n);
+      await expect(t.call(IPC.dsUpload, "h1", "datastore-13", "iso")).rejects.toThrow("reserve aux VM");
+    }
+    expect(started).toHaveLength(0);
+    // Confirm path: token issued for a clean name, then the VM registers that file meanwhile.
+    f = mk("test");
+    const vms: string[] = [];
+    const t2 = setup(vms, { started, dialogs: dialogs as never });
+    expect(await t2.call(IPC.dsUpload, "h1", "datastore-13", "")).toEqual({ exists: "test", token: "tid" });
+    vms.push("[Datastore] test");
+    await expect(t2.call(IPC.dsUploadConfirm, "tid")).rejects.toThrow("une VM enregistree");
+    expect(started).toHaveLength(0);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
   it("upload returns null when the dialog is cancelled", async () => {
     const dialogs = { open: async () => undefined, save: async () => undefined };
     const t = setup([], { started: [], dialogs: dialogs as never });

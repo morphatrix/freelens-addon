@@ -204,6 +204,9 @@ const UI_ERRORS: Record<string, string> = {
   "identifiant de datastore invalide": "Identifiant de datastore invalide.",
   "suppression refusee: une VM enregistree utilise ce fichier ou ce dossier":
     "Suppression refusée : une VM enregistrée utilise ce fichier ou ce dossier.",
+  "televersement refuse: une VM enregistree utilise ce fichier":
+    "Téléversement refusé : une VM enregistrée utilise ce fichier.",
+  "nom de fichier reserve aux VM": "Nom de fichier réservé aux VM.",
   "fichier introuvable": "Fichier introuvable.",
   "un dossier ne se telecharge pas": "Un dossier ne se télécharge pas.",
   "dossier trop volumineux pour verifier l existence du fichier":

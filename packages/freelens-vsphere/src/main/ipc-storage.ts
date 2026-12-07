@@ -21,6 +21,8 @@ import type { TransferEndpoint, TransferManager, TransferOwner } from "./vim/tra
 const PENDING_TTL_MS = 2 * 60_000;
 const MAX_PENDING = 8;
 const CHANGED = "hote modifie pendant l operation";
+/** Extents and sidecars of a VM: the listing hides the extents, so an overwrite would never be confirmed. */
+const VM_RESERVED_NAME = /(-(flat|delta|sesparse|ctk|rdmp?)\.vmdk|\.(vmx|vmsd|vmxf|nvram))$/i;
 
 /** File dialogs, in main: the renderer never gives a local path. Each returns undefined when the user cancels. */
 export interface TransferDialogs {
@@ -135,6 +137,10 @@ export function registerStorageHandlers(deps: StorageDeps): void {
     const rel = relPathOf(dir === "" ? name : `${dir}/${name}`, { allowRoot: false });
     const st = statSync(local, { throwIfNoEntry: false });
     if (!st?.isFile()) throw new Error("le fichier local n est pas un fichier");
+    if (VM_RESERVED_NAME.test(name)) throw new Error("nom de fichier reserve aux VM");
+    if (holdsRegisteredVm(await registeredVmFiles(s, dsId), ds.name, rel)) {
+      throw new Error("televersement refuse: une VM enregistree utilise ce fichier");
+    }
     if (checkName) {
       const listing = await browseDatastore(s, ds, dir);
       if (listing.entries.some((e) => e.name === name)) {
