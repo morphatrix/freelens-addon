@@ -82,7 +82,6 @@ export const HostList = observer(({ store, onAdd, onEdit }: HostListProps) => {
         flexShrink: 0,
         height: "100%",
         overflow: "auto",
-        borderRight: "1px solid var(--borderFaintColor)",
       }}
     >
       <div style={{ display: "flex", alignItems: "center", padding: "var(--padding) calc(var(--padding) * 2)" }}>

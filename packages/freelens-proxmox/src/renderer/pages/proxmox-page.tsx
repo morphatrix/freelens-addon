@@ -214,7 +214,16 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
 
   return (
     <div style={root}>
-      <div style={{ width: 240, flexShrink: 0, height: "100%", display: "flex", flexDirection: "column" }}>
+      <div
+        style={{
+          width: 240,
+          flexShrink: 0,
+          height: "100%",
+          display: "flex",
+          flexDirection: "column",
+          borderRight: "1px solid var(--borderFaintColor)",
+        }}
+      >
         <VmSearch store={store} />
         <div style={{ flex: 1, minHeight: 0 }}>
           <HostList store={store} onAdd={() => openHostForm()} onEdit={(h) => openHostForm(h)} />
