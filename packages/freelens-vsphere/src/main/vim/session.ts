@@ -13,7 +13,8 @@ export interface ServiceContent {
   taskManager: string;
   eventManager: string;
   authorizationManager: string;
-  fileManager: string;
+  /** Absent on a server that does not publish it: the file actions then fail, nothing else. */
+  fileManager?: string;
 }
 
 export type Credentials = () => Promise<{ username: string; password: string }>;
@@ -49,6 +50,11 @@ function parseServiceContent(resp: XmlNode): ServiceContent {
     if (!MOREF.test(v)) throw new Error("reponse ServiceContent invalide");
     return v;
   };
+  const optionalRef = (name: string): string | undefined => {
+    const v = (rv ? text(rv, name) : undefined)?.trim();
+    return v && MOREF.test(v) ? v : undefined;
+  };
+  const fileManager = optionalRef("fileManager");
   const about = rv && child(rv, "about");
   const a = (name: string): string => (about ? (text(about, name) ?? "").trim() : "");
   return {
@@ -60,7 +66,7 @@ function parseServiceContent(resp: XmlNode): ServiceContent {
     taskManager: ref("taskManager"),
     eventManager: ref("eventManager"),
     authorizationManager: ref("authorizationManager"),
-    fileManager: ref("fileManager"),
+    ...(fileManager ? { fileManager } : {}),
   };
 }
 

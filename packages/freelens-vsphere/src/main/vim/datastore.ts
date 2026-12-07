@@ -12,6 +12,10 @@ export const MAX_DS_ENTRIES = 2000;
 const MAX_SEGMENT = 255;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 const MAX_PARENT_HOPS = 16;
+const STORAGE_POD = /^group-p\d+$/;
+
+/** No lone surrogate (String.prototype.isWellFormed needs Node 20+, Node 24 here). */
+const isWellFormed = (v: string): boolean => v.isWellFormed();
 const POLL_INTERVAL_MS = 300;
 const POLL_TIMEOUT_MS = 60_000;
 
@@ -31,7 +35,10 @@ export function relPathOf(v: unknown, { allowRoot }: { allowRoot: boolean }): st
       seg === "." ||
       seg === ".." ||
       seg.includes("\\") ||
-      CONTROL.test(seg)
+      seg !== seg.trim() ||
+      CONTROL.test(seg) ||
+      !isWellFormed(seg) ||
+      /[\uFFFE\uFFFF]/.test(seg)
     ) {
       throw new Error("chemin de datastore invalide");
     }
@@ -46,25 +53,36 @@ export interface DatastoreInfo {
   /** Name read from vCenter, never from the renderer. */
   name: string;
   browser: string;
+  /** First parent: a Folder, a StoragePod or the Datacenter. */
+  parent: string | undefined;
+}
+
+export interface DatastoreInDc extends DatastoreInfo {
   datacenter: string;
 }
 
-/** Name, browser and datacenter of a datastore, all read from vCenter. */
+/** Name and browser of a datastore, read from vCenter: all that browsing needs. */
 export async function fetchDatastore(s: VimCaller, dsId: unknown): Promise<DatastoreInfo> {
   if (!isMoRef(dsId) || moRefType(dsId) !== "Datastore") throw new Error("identifiant de datastore invalide");
   const props = await fetchProps(s, "Datastore", dsId, ["name", "browser", "parent"]);
   const name = props.get("name");
   const browser = props.get("browser");
-  let parent = props.get("parent");
   if (!name || name.includes("]") || CONTROL.test(name)) throw new Error("datastore introuvable");
   if (!browser || !/^[A-Za-z0-9_.:-]{1,80}$/.test(browser)) {
     throw new Error("navigateur de datastore introuvable");
   }
+  return { name, browser, parent: props.get("parent") };
+}
+
+/** Datacenter above the datastore, through folders and datastore clusters (StoragePod); needed by the file actions only. */
+export async function withDatacenter(s: VimCaller, ds: DatastoreInfo): Promise<DatastoreInDc> {
+  let parent = ds.parent;
   for (let hop = 0; parent && hop < MAX_PARENT_HOPS; hop++) {
-    const type = isMoRef(parent) ? moRefType(parent) : undefined;
-    if (type === "Datacenter") return { name, browser, datacenter: parent };
-    if (type !== "Folder") break;
-    parent = (await fetchProps(s, "Folder", parent, ["parent"])).get("parent");
+    if (!isMoRef(parent)) break;
+    if (moRefType(parent) === "Datacenter") return { ...ds, datacenter: parent };
+    const type = STORAGE_POD.test(parent) ? "StoragePod" : moRefType(parent) === "Folder" ? "Folder" : undefined;
+    if (!type) break;
+    parent = (await fetchProps(s, type, parent, ["parent"])).get("parent");
   }
   throw new Error("datacenter du datastore introuvable");
 }
@@ -146,8 +164,8 @@ export async function browseDatastore(
   const resp = await s.call(
     `<SearchDatastore_Task><_this type="HostDatastoreBrowser">${xmlEscape(ds.browser)}</_this>` +
       `<datastorePath>${xmlEscape(dsPathOf(ds.name, rel))}</datastorePath>` +
-      `<searchSpec><details><fileType>true</fileType><fileSize>true</fileSize><fileOwner>false</fileOwner>` +
-      `<modification>true</modification></details><sortFoldersFirst>true</sortFoldersFirst></searchSpec>` +
+      `<searchSpec><details><fileType>true</fileType><fileSize>true</fileSize><modification>true</modification>` +
+      `<fileOwner>false</fileOwner></details><sortFoldersFirst>true</sortFoldersFirst></searchSpec>` +
       `</SearchDatastore_Task>`,
   );
   const ref = child(resp, "returnval")?.text?.trim();
@@ -155,41 +173,75 @@ export async function browseDatastore(
   return parseSearchResults(await waitTaskResult(s, ref, opt), rel);
 }
 
-/** Paths ([ds] folder/x.vmx) of the registered VMs that have files on this datastore. */
-export async function registeredVmxPaths(s: VimCaller, dsId: string): Promise<string[]> {
+/**
+ * Every file of the registered VMs of this datastore: the .vmx (config.files.vmPathName) and the layoutEx files
+ * (disk descriptors and extents, nvram, logs...), names as [ds] path. Fails closed: a VM that does not answer both
+ * properties (orphaned, inaccessible) makes the whole read fail.
+ */
+export async function registeredVmFiles(s: VimCaller, dsId: string): Promise<string[]> {
   const vms = (await fetchPropNodes(s, "Datastore", dsId, ["vm"])).get("vm");
   const refs = vms ? children(vms, "ManagedObjectReference").map((n) => n.text.trim()) : [];
   const ids = refs.filter((r) => isMoRef(r) && moRefType(r) === "VirtualMachine");
+  if (ids.length !== refs.length) throw new Error("liste des VM du datastore invalide");
   if (ids.length === 0) return [];
   const specSet =
-    `<specSet>${propSet("VirtualMachine", ["config.files.vmPathName"])}` +
+    `<specSet>${propSet("VirtualMachine", ["config.files.vmPathName", "layoutEx.file"])}` +
     ids
       .map((id) => `<objectSet><obj type="VirtualMachine">${xmlEscape(id)}</obj><skip>false</skip></objectSet>`)
       .join("") +
     `</specSet>`;
   const out: string[] = [];
+  const seen = new Set<string>();
   for (const o of await retrieveAll(s, specSet)) {
+    const id = child(o, "obj")?.text.trim() ?? "";
+    let vmx = false;
+    let layout = 0;
     for (const ps of children(o, "propSet")) {
-      const v = child(ps, "val")?.text.trim();
-      if (text(ps, "name") === "config.files.vmPathName" && v) out.push(v);
+      const val = child(ps, "val");
+      if (!val) continue;
+      const name = text(ps, "name");
+      if (name === "config.files.vmPathName" && val.text.trim()) {
+        out.push(val.text.trim());
+        vmx = true;
+      } else if (name === "layoutEx.file") {
+        for (const f of val.children) {
+          const n = text(f, "name")?.trim();
+          if (n) {
+            out.push(n);
+            layout++;
+          }
+        }
+      }
     }
+    if (!vmx || layout === 0) throw new Error("suppression refusee: fichiers d une VM du datastore illisibles");
+    seen.add(id);
   }
+  if (ids.some((id) => !seen.has(id)))
+    throw new Error("suppression refusee: fichiers d une VM du datastore illisibles");
   return out;
 }
 
-/** True when a registered VM keeps its .vmx at the target (the file) or below it (a folder). */
-export const holdsRegisteredVm = (vmx: string[], dsName: string, rel: string): boolean => {
-  const target = dsPathOf(dsName, rel);
-  return vmx.some((p) => p === target || p.startsWith(`${target}/`));
+const norm = (v: string): string => v.normalize("NFC").toLowerCase();
+
+/** True when the target is, or is an ancestor folder of, a file of a registered VM (case and Unicode form ignored). */
+export const holdsRegisteredVm = (files: string[], dsName: string, rel: string): boolean => {
+  const target = norm(dsPathOf(dsName, rel));
+  return files.some((p) => {
+    const f = norm(p);
+    return f === target || f.startsWith(`${target}/`);
+  });
 };
 
-const fileManager = async (s: VimCaller): Promise<string> =>
-  `<_this type="FileManager">${xmlEscape((await s.serviceContent()).fileManager)}</_this>`;
+const fileManager = async (s: VimCaller): Promise<string> => {
+  const fm = (await s.serviceContent()).fileManager;
+  if (!fm) throw new Error("gestionnaire de fichiers indisponible sur ce serveur");
+  return `<_this type="FileManager">${xmlEscape(fm)}</_this>`;
+};
 
-const datacenterOf = (ds: DatastoreInfo): string =>
+const datacenterOf = (ds: DatastoreInDc): string =>
   `<datacenter type="Datacenter">${xmlEscape(ds.datacenter)}</datacenter>`;
 
-export async function makeDirectory(s: VimCaller, ds: DatastoreInfo, rel: string): Promise<void> {
+export async function makeDirectory(s: VimCaller, ds: DatastoreInDc, rel: string): Promise<void> {
   await s.call(
     `<MakeDirectory>${await fileManager(s)}<name>${xmlEscape(dsPathOf(ds.name, rel))}</name>${datacenterOf(ds)}` +
       `<createParentDirectories>false</createParentDirectories></MakeDirectory>`,
@@ -197,7 +249,7 @@ export async function makeDirectory(s: VimCaller, ds: DatastoreInfo, rel: string
 }
 
 /** Returns the task reference; the caller has already refused the folders of registered VMs. */
-export async function deleteDatastoreFile(s: VimCaller, ds: DatastoreInfo, rel: string): Promise<string> {
+export async function deleteDatastoreFile(s: VimCaller, ds: DatastoreInDc, rel: string): Promise<string> {
   const resp = await s.call(
     `<DeleteDatastoreFile_Task>${await fileManager(s)}<name>${xmlEscape(dsPathOf(ds.name, rel))}</name>${datacenterOf(ds)}` +
       `</DeleteDatastoreFile_Task>`,

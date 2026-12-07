@@ -8,8 +8,9 @@ import {
   fetchDatastore,
   holdsRegisteredVm,
   makeDirectory,
-  registeredVmxPaths,
+  registeredVmFiles,
   relPathOf,
+  withDatacenter,
 } from "./vim/datastore";
 import { datacenterPath, EXPIRED, transferPath } from "./vim/transfer";
 
@@ -58,16 +59,16 @@ export function registerStorageHandlers(deps: StorageDeps): void {
     knownHost(hostId);
     const rel = relPathOf(path, { allowRoot: false });
     const s = await sessions.get(hostId);
-    await makeDirectory(s, await fetchDatastore(s, dsId), rel);
+    await makeDirectory(s, await withDatacenter(s, await fetchDatastore(s, dsId)), rel);
   });
 
   on(IPC.dsDelete, async (hostId: string, dsId: string, path: string): Promise<string> => {
     knownHost(hostId);
     const rel = relPathOf(path, { allowRoot: false });
     const s = await sessions.get(hostId);
-    const ds = await fetchDatastore(s, dsId);
-    if (holdsRegisteredVm(await registeredVmxPaths(s, dsId), ds.name, rel)) {
-      throw new Error("suppression refusee: une VM enregistree utilise ce dossier");
+    const ds = await withDatacenter(s, await fetchDatastore(s, dsId));
+    if (holdsRegisteredVm(await registeredVmFiles(s, dsId), ds.name, rel)) {
+      throw new Error("suppression refusee: une VM enregistree utilise ce fichier ou ce dossier");
     }
     return deleteDatastoreFile(s, ds, rel);
   });
@@ -80,7 +81,7 @@ export function registerStorageHandlers(deps: StorageDeps): void {
   };
   const prepare = async (hostId: string, dsId: string) => {
     const s = await sessions.get(hostId);
-    const ds = await fetchDatastore(s, dsId);
+    const ds = await withDatacenter(s, await fetchDatastore(s, dsId));
     const dcPath = await datacenterPath(s, ds.datacenter);
     return { s, ds, dcPath };
   };

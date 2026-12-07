@@ -57,7 +57,9 @@ function setup(vmx: string[] = [], tr?: Partial<StorageTransfers> & { started?: 
       vmx
         .map(
           (p, i) =>
-            `<objects><obj type="VirtualMachine">vm-${i + 1}</obj><propSet><name>config.files.vmPathName</name><val>${p}</val></propSet></objects>`,
+            `<objects><obj type="VirtualMachine">vm-${i + 1}</obj><propSet><name>config.files.vmPathName</name><val>${p}</val></propSet>` +
+            `<propSet><name>layoutEx.file</name><val><VirtualMachineFileLayoutExFileInfo><name>${p}</name></VirtualMachineFileLayoutExFileInfo>` +
+            `<VirtualMachineFileLayoutExFileInfo><name>${p.replace(/[^/]*$/, "disk.vmdk")}</name></VirtualMachineFileLayoutExFileInfo></val></propSet></objects>`,
         )
         .join(""),
     );
@@ -107,6 +109,9 @@ describe("storage handlers", () => {
     expect(t.bodies.find((b) => b.startsWith("<SearchDatastore_Task>"))).toContain(
       "<datastorePath>[Datastore]</datastorePath>",
     );
+    expect(t.bodies.some((b) => b.includes("<type>Folder</type>") || b.includes("<type>Datacenter</type>"))).toBe(
+      false,
+    );
     await expect(t.call(IPC.dsBrowse, "nope", "datastore-13", "")).rejects.toThrow("hote inconnu");
   });
 
@@ -137,6 +142,8 @@ describe("storage handlers", () => {
     await expect(t.call(IPC.dsDelete, "h1", "datastore-13", "test")).rejects.toThrow("une VM enregistree");
     await expect(t.call(IPC.dsDelete, "h1", "datastore-13", "test/")).rejects.toThrow("une VM enregistree");
     expect(t.bodies.some((b) => b.startsWith("<DeleteDatastoreFile_Task>"))).toBe(false);
+    await expect(t.call(IPC.dsDelete, "h1", "datastore-13", "test/disk.vmdk")).rejects.toThrow("une VM enregistree");
+    await expect(t.call(IPC.dsDelete, "h1", "datastore-13", "TEST")).rejects.toThrow("une VM enregistree");
     expect(await t.call(IPC.dsDelete, "h1", "datastore-13", "iso/old.iso")).toBe("task-7");
     expect(t.bodies.at(-1)).toContain("<name>[Datastore] iso/old.iso</name>");
   });

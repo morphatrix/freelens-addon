@@ -33,8 +33,7 @@ export interface TransferOwner {
 /** Path and query of a datastore file: every segment encoded, datacenter path and datastore name as query. */
 export function transferPath(rel: string, dcPath: string, dsName: string): string {
   const path = rel.split("/").map(encodeURIComponent).join("/");
-  const q = new URLSearchParams({ dcPath, dsName });
-  return `/folder/${path}?${q.toString()}`;
+  return `/folder/${path}?dcPath=${encodeURIComponent(dcPath)}&dsName=${encodeURIComponent(dsName)}`;
 }
 
 /** Inventory path of a datacenter: the names of its folders below the root folder, then its own. */

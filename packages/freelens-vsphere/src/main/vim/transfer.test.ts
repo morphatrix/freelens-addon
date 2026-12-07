@@ -81,7 +81,7 @@ const waitFor = async (cond: () => boolean) => {
 describe("transferPath", () => {
   it("encodes each segment and puts the datacenter and datastore in the query", () => {
     expect(transferPath("dir/a b/é#?.iso", "Folder/Datacenter", "Data store")).toBe(
-      "/folder/dir/a%20b/%C3%A9%23%3F.iso?dcPath=Folder%2FDatacenter&dsName=Data+store",
+      "/folder/dir/a%20b/%C3%A9%23%3F.iso?dcPath=Folder%2FDatacenter&dsName=Data%20store",
     );
   });
 });
@@ -101,7 +101,7 @@ describe("download", () => {
     expect(fs.readFileSync(dest).equals(data)).toBe(true);
     expect(fs.existsSync(`${dest}.part`)).toBe(false);
     expect(seen[0].method).toBe("GET");
-    expect(seen[0].url).toBe("/folder/dir/a%20b.iso?dcPath=Folder%2FDatacenter&dsName=Data+store");
+    expect(seen[0].url).toBe("/folder/dir/a%20b.iso?dcPath=Folder%2FDatacenter&dsName=Data%20store");
     expect(seen[0].headers.cookie).toBe(COOKIE);
   });
 

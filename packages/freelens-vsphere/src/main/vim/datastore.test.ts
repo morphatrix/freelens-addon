@@ -8,9 +8,10 @@ import {
   holdsRegisteredVm,
   makeDirectory,
   parseSearchResults,
-  registeredVmxPaths,
+  registeredVmFiles,
   relPathOf,
   waitTaskResult,
+  withDatacenter,
 } from "./datastore";
 
 import type { VimCaller } from "./inventory";
@@ -122,31 +123,55 @@ describe("fetchDatastore", () => {
     `<RetrievePropertiesExResponse><returnval><objects><obj type="Folder">group-s6</obj>` +
     `<propSet><name>parent</name><val type="${type}" xsi:type="ManagedObjectReference">${parent}</val></propSet></objects></returnval></RetrievePropertiesExResponse>`;
 
-  it("reads name, browser and walks up to the datacenter", async () => {
-    const { s, bodies } = fake((b) =>
-      b.includes("<type>Datastore</type>") ? props("Datastore", "group-s6") : folder("datacenter-3", "Datacenter"),
-    );
+  it("reads name, browser and parent, without walking up", async () => {
+    const { s, bodies } = fake(() => props("Datastore", "group-s6"));
     expect(await fetchDatastore(s, "datastore-13")).toEqual({
       name: "Datastore",
       browser: "datastoreBrowser-datastore-13",
-      datacenter: "datacenter-3",
+      parent: "group-s6",
     });
-    expect(bodies).toHaveLength(2);
+    expect(bodies).toHaveLength(1);
   });
-  it("refuses a bad id without a call, and a folder chain without datacenter", async () => {
+  it("refuses a bad id without a call", async () => {
     const { s, bodies } = fake(() => props("D", "group-s6"));
     await expect(fetchDatastore(s, "vm-1")).rejects.toThrow("identifiant de datastore invalide");
     await expect(fetchDatastore(s, "../x")).rejects.toThrow("identifiant de datastore invalide");
     expect(bodies).toHaveLength(0);
-    const f = fake((b) =>
-      b.includes("<type>Datastore</type>") ? props("D", "group-s6") : folder("host-1", "HostSystem"),
+  });
+  it("walks up folders to the datacenter", async () => {
+    const { s, bodies } = fake(() => folder("datacenter-3", "Datacenter"));
+    const r = await withDatacenter(s, { name: "D", browser: "b", parent: "group-s6" });
+    expect(r.datacenter).toBe("datacenter-3");
+    expect(bodies).toHaveLength(1);
+  });
+  it("goes through a datastore cluster as a StoragePod", async () => {
+    const { s, bodies } = fake((b) =>
+      b.includes("<type>StoragePod</type>") ? folder("group-s6", "Folder") : folder("datacenter-3", "Datacenter"),
     );
-    await expect(fetchDatastore(f.s, "datastore-13")).rejects.toThrow("datacenter du datastore introuvable");
+    const r = await withDatacenter(s, { name: "D", browser: "b", parent: "group-p20" });
+    expect(r.datacenter).toBe("datacenter-3");
+    expect(bodies[0]).toContain("<type>StoragePod</type>");
+    expect(bodies[0]).toContain('<obj type="StoragePod">group-p20</obj>');
+    expect(bodies[1]).toContain("<type>Folder</type>");
+  });
+  it("refuses a chain without datacenter", async () => {
+    const f = fake(() => folder("host-1", "HostSystem"));
+    await expect(withDatacenter(f.s, { name: "D", browser: "b", parent: "group-s6" })).rejects.toThrow(
+      "datacenter du datastore introuvable",
+    );
+    await expect(withDatacenter(f.s, { name: "D", browser: "b", parent: undefined })).rejects.toThrow(
+      "datacenter du datastore introuvable",
+    );
   });
 });
 
 describe("browseDatastore and waitTaskResult", () => {
-  const ds = { name: "Datastore", browser: "datastoreBrowser-datastore-13", datacenter: "datacenter-3" };
+  const ds = {
+    name: "Datastore",
+    browser: "datastoreBrowser-datastore-13",
+    parent: "group-s6",
+    datacenter: "datacenter-3",
+  };
   const quick = { intervalMs: 1, timeoutMs: 50 };
 
   it("sends the search body and polls until success", async () => {
@@ -161,7 +186,7 @@ describe("browseDatastore and waitTaskResult", () => {
     expect(bodies[0]).toBe(
       `<SearchDatastore_Task><_this type="HostDatastoreBrowser">datastoreBrowser-datastore-13</_this>` +
         `<datastorePath>[Datastore] test</datastorePath><searchSpec><details><fileType>true</fileType><fileSize>true</fileSize>` +
-        `<fileOwner>false</fileOwner><modification>true</modification></details><sortFoldersFirst>true</sortFoldersFirst></searchSpec></SearchDatastore_Task>`,
+        `<modification>true</modification><fileOwner>false</fileOwner></details><sortFoldersFirst>true</sortFoldersFirst></searchSpec></SearchDatastore_Task>`,
     );
     expect(polls).toBe(3);
     expect(r.entries[0]).toMatchObject({ name: "test.vmx", kind: "vmx", path: "test/test.vmx" });
@@ -194,7 +219,7 @@ describe("browseDatastore and waitTaskResult", () => {
 });
 
 describe("file manager", () => {
-  const ds = { name: "Datastore", browser: "b", datacenter: "datacenter-3" };
+  const ds = { name: "Datastore", browser: "b", parent: "group-s6", datacenter: "datacenter-3" };
   it("builds MakeDirectory without parents", async () => {
     const { s, bodies } = fake(() => "<R/>");
     await makeDirectory(s, ds, "a/b");
@@ -216,29 +241,70 @@ describe("file manager", () => {
 });
 
 describe("registered VMs", () => {
-  it("lists the vmx paths of the VMs of the datastore", async () => {
-    const { s, bodies } = fake((b) =>
-      b.includes("<type>Datastore</type>")
-        ? `<RetrievePropertiesExResponse><returnval><objects><obj type="Datastore">datastore-13</obj><propSet><name>vm</name>` +
-          `<val xsi:type="ArrayOfManagedObjectReference"><ManagedObjectReference type="VirtualMachine">vm-14</ManagedObjectReference>` +
-          `<ManagedObjectReference type="VirtualMachine">vm-15</ManagedObjectReference></val></propSet></objects></returnval></RetrievePropertiesExResponse>`
-        : `<RetrievePropertiesExResponse><returnval>` +
-          `<objects><obj type="VirtualMachine">vm-14</obj><propSet><name>config.files.vmPathName</name><val xsi:type="xsd:string">[Datastore] test/test.vmx</val></propSet></objects>` +
-          `<objects><obj type="VirtualMachine">vm-15</obj><propSet><name>config.files.vmPathName</name><val xsi:type="xsd:string">[Datastore] other/o.vmx</val></propSet></objects>` +
-          `</returnval></RetrievePropertiesExResponse>`,
+  const dsVm = (n: number) =>
+    `<RetrievePropertiesExResponse><returnval><objects><obj type="Datastore">datastore-13</obj><propSet><name>vm</name>` +
+    `<val xsi:type="ArrayOfManagedObjectReference">` +
+    Array.from(
+      { length: n },
+      (_, i) => `<ManagedObjectReference type="VirtualMachine">vm-${i + 14}</ManagedObjectReference>`,
+    ).join("") +
+    `</val></propSet></objects></returnval></RetrievePropertiesExResponse>`;
+  const vm = (id: string, vmx: string | undefined, files: string[]) =>
+    `<objects><obj type="VirtualMachine">${id}</obj>` +
+    (vmx ? `<propSet><name>config.files.vmPathName</name><val xsi:type="xsd:string">${vmx}</val></propSet>` : "") +
+    (files.length
+      ? `<propSet><name>layoutEx.file</name><val xsi:type="ArrayOfVirtualMachineFileLayoutExFileInfo">` +
+        files
+          .map(
+            (f) =>
+              `<VirtualMachineFileLayoutExFileInfo><key>1</key><name>${f}</name><type>diskDescriptor</type></VirtualMachineFileLayoutExFileInfo>`,
+          )
+          .join("") +
+        `</val></propSet>`
+      : "") +
+    `</objects>`;
+  const answer = (n: number, vms: string) => (b: string) =>
+    b.includes("<type>Datastore</type>")
+      ? dsVm(n)
+      : `<RetrievePropertiesExResponse><returnval>${vms}</returnval></RetrievePropertiesExResponse>`;
+
+  it("lists the vmx and the layoutEx files of the VMs of the datastore in one read", async () => {
+    const { s, bodies } = fake(
+      answer(
+        2,
+        vm("vm-14", "[Datastore] test/test.vmx", [
+          "[Datastore] test/test.vmx",
+          "[Datastore] disks/d.vmdk",
+          "[Datastore] disks/d-flat.vmdk",
+        ]) + vm("vm-15", "[Datastore] other/o.vmx", ["[Datastore] other/o.vmx"]),
+      ),
     );
-    expect(await registeredVmxPaths(s, "datastore-13")).toEqual([
+    expect(await registeredVmFiles(s, "datastore-13")).toEqual([
       "[Datastore] test/test.vmx",
+      "[Datastore] test/test.vmx",
+      "[Datastore] disks/d.vmdk",
+      "[Datastore] disks/d-flat.vmdk",
+      "[Datastore] other/o.vmx",
       "[Datastore] other/o.vmx",
     ]);
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toContain("<pathSet>config.files.vmPathName</pathSet><pathSet>layoutEx.file</pathSet>");
     expect(bodies[1]).toContain('<obj type="VirtualMachine">vm-14</obj>');
+  });
+  it("fails closed on a VM without config or layout, or missing from the answer", async () => {
+    const noCfg = fake(answer(1, vm("vm-14", undefined, ["[Datastore] a/a.vmx"])));
+    await expect(registeredVmFiles(noCfg.s, "datastore-13")).rejects.toThrow("illisibles");
+    const noLayout = fake(answer(1, vm("vm-14", "[Datastore] a/a.vmx", [])));
+    await expect(registeredVmFiles(noLayout.s, "datastore-13")).rejects.toThrow("illisibles");
+    const missing = fake(answer(2, vm("vm-14", "[Datastore] a/a.vmx", ["[Datastore] a/a.vmx"])));
+    await expect(registeredVmFiles(missing.s, "datastore-13")).rejects.toThrow("illisibles");
   });
   it("no VM, no second read", async () => {
     const { s, bodies } = fake(
       () =>
         `<RetrievePropertiesExResponse><returnval><objects><obj type="Datastore">datastore-13</obj></objects></returnval></RetrievePropertiesExResponse>`,
     );
-    expect(await registeredVmxPaths(s, "datastore-13")).toEqual([]);
+    expect(await registeredVmFiles(s, "datastore-13")).toEqual([]);
     expect(bodies).toHaveLength(1);
   });
   it("holdsRegisteredVm matches the folder, its parents and the file, not siblings", () => {
@@ -250,5 +316,21 @@ describe("registered VMs", () => {
     expect(holdsRegisteredVm(vmx, "Datastore", "tes")).toBe(false);
     expect(holdsRegisteredVm(vmx, "Datastore", "iso")).toBe(false);
     expect(holdsRegisteredVm(vmx, "Other", "test")).toBe(false);
+    expect(holdsRegisteredVm(vmx, "datastore", "TEST/Test.VMX")).toBe(true);
+    expect(holdsRegisteredVm(["[Datastore] disks/d.vmdk"], "Datastore", "disks/d.vmdk")).toBe(true);
+    expect(holdsRegisteredVm(["[Datastore] caf\u00e9/x.vmx"], "Datastore", "cafe\u0301")).toBe(true);
+  });
+});
+
+describe("file manager absent", () => {
+  it("fails the file actions only", async () => {
+    const s: VimCaller = {
+      serviceContent: async () => ({ propertyCollector: "pc" }) as never,
+      sessionKey: () => "k",
+      call: async () => parseXml("<R/>"),
+    };
+    const ds = { name: "D", browser: "b", parent: "group-s6", datacenter: "datacenter-3" };
+    await expect(makeDirectory(s, ds, "a")).rejects.toThrow("gestionnaire de fichiers indisponible");
+    await expect(deleteDatastoreFile(s, ds, "a")).rejects.toThrow("gestionnaire de fichiers indisponible");
   });
 });
