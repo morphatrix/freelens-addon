@@ -107,6 +107,7 @@ export async function readVmState(s: VimCaller, vmId: string): Promise<VmState> 
   };
 }
 
+const hasParent = (disk: XmlNode): boolean => child(child(disk, "backing") ?? disk, "parent") !== undefined;
 const labelOf = (d: XmlNode): string => text(child(d, "deviceInfo") ?? d, "label") ?? "";
 
 function nicNetworkOf(d: XmlNode): VmNicNetwork {
@@ -135,6 +136,7 @@ export function hardwareOf(st: VmState): VmHardware {
         fileName: text(child(d, "backing") ?? d, "fileName") ?? "",
         controllerKey: int(d, "controllerKey"),
         unitNumber: int(d, "unitNumber"),
+        hasSnapshots: hasParent(d),
       });
     } else if (NIC_TYPES.has(type)) {
       nics.push({
@@ -428,6 +430,9 @@ export function buildReconfigSpec(st: VmState, change: VmChange, net?: NetworkTa
       return `<memoryMB>${change.memoryMB}</memoryMB>`;
     case "diskGrow": {
       const disk = asDevice(deviceOf(st, change.key, "disk"));
+      if (hasParent(disk)) {
+        throw new Error("disque avec snapshots : agrandissement impossible, supprimer les snapshots d abord");
+      }
       const kb = change.capacityGB * KB_PER_GB;
       if (kb <= int(disk, "capacityInKB")) throw new Error("la nouvelle taille doit depasser la taille actuelle");
       setLeaf(disk, "capacityInKB", String(kb));

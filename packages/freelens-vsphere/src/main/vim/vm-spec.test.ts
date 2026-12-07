@@ -128,6 +128,7 @@ describe("hardwareOf", () => {
         fileName: "[Datastore] test/test.vmdk",
         controllerKey: 1000,
         unitNumber: 0,
+        hasSnapshots: false,
       },
     ]);
     expect(hw.nics).toEqual([
@@ -212,6 +213,20 @@ describe("buildReconfigSpec", () => {
   });
   it("refuses a template", () => {
     expect(() => buildReconfigSpec(state({ template: true }), { kind: "memory", memoryMB: 4096 })).toThrow(/modele/);
+  });
+  it("refuses to grow a disk whose backing has a parent", () => {
+    const snap = dev(
+      "VirtualDisk",
+      `<key>2001</key>${info("Hard disk 2")}<backing xsi:type="VirtualDiskFlatVer2BackingInfo">` +
+        `<fileName>[Datastore] test/test-000001.vmdk</fileName><diskMode>persistent</diskMode>` +
+        `<parent><fileName>[Datastore] test/test.vmdk</fileName><diskMode>persistent</diskMode></parent></backing>` +
+        `<controllerKey>1000</controllerKey><unitNumber>1</unitNumber><capacityInKB>10485760</capacityInKB>`,
+    );
+    const st = state({}, snap);
+    expect(hardwareOf(st).disks.map((d) => d.hasSnapshots)).toEqual([false, true]);
+    expect(() => buildReconfigSpec(st, { kind: "diskGrow", key: 2001, capacityGB: 20 })).toThrow(
+      "disque avec snapshots : agrandissement impossible, supprimer les snapshots d abord",
+    );
   });
   it("grows a disk with the full device, never shrinks", () => {
     const x = buildReconfigSpec(state(), { kind: "diskGrow", key: 2000, capacityGB: 20 });

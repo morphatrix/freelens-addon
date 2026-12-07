@@ -390,8 +390,11 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
             <span>
               {d.label} : {gib(d.capacityKB)} ({d.fileName})
             </span>
-            {btn("Agrandir", VM_PRIVILEGE.diskExtend, () =>
-              open({ k: "grow", key: d.key }, String(Math.floor(d.capacityKB / KB_PER_GB) + 1)),
+            {btn(
+              "Agrandir",
+              VM_PRIVILEGE.diskExtend,
+              () => open({ k: "grow", key: d.key }, String(Math.floor(d.capacityKB / KB_PER_GB) + 1)),
+              d.hasSnapshots ? "disque avec snapshots : supprimer les snapshots d’abord" : undefined,
             )}
             {btn("Retirer", VM_PRIVILEGE.diskRemove, () => removeDisk(d))}
           </div>

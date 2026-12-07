@@ -218,6 +218,8 @@ export interface VmDisk {
   fileName: string;
   controllerKey: number;
   unitNumber: number;
+  /** The backing has a parent: a snapshot chain, vCenter refuses to extend such a disk. */
+  hasSnapshots: boolean;
 }
 export interface VmNic {
   key: number;

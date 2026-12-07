@@ -63,6 +63,7 @@ const hardware = (over: Partial<VmHardware> = {}): VmHardware => ({
       fileName: "[ds] web/web.vmdk",
       controllerKey: 1000,
       unitNumber: 0,
+      hasSnapshots: false,
     },
   ],
   nics: [
@@ -96,6 +97,14 @@ const submit = (label: string) =>
   screen.getAllByText(label).find((b) => (b as HTMLButtonElement).type === "submit") as HTMLButtonElement;
 
 describe("VmHardwareSection", () => {
+  it("disables Agrandir on a disk with snapshots", async () => {
+    const base = hardware();
+    const d0 = base.disks[0]!;
+    setup(hardware({ disks: [{ ...d0, hasSnapshots: true }] }));
+    const b = await screen.findByRole("button", { name: "Agrandir" });
+    expect((b as HTMLButtonElement).disabled).toBe(true);
+    expect(b.getAttribute("title")).toMatch(/snapshots/);
+  });
   it("warns about a pending VM question and the locked CD hint when powered on", async () => {
     setup(
       hardware({
