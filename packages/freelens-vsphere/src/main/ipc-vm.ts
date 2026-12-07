@@ -305,7 +305,7 @@ export function registerVmHandlers(deps: VmDeps): void {
   on(IPC.vmRename, async (hostId: string, vmId: string, name: string): Promise<string> => {
     knownHost(hostId);
     vmRefOf(vmId);
-    const n = vmNameOf(name);
+    const n = vmNameOf(name).trim();
     const s = await sessions.get(hostId);
     const resp = await s.call(`<Rename_Task>${vmThis(vmId)}<newName>${xmlEscape(n)}</newName></Rename_Task>`);
     refresh();

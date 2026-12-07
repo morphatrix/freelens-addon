@@ -52,6 +52,13 @@ function setup(opts: { template?: string; host?: string; parent?: string; pool?:
 }
 
 describe("vm lifecycle handlers", () => {
+  it("trims the name on rename", async () => {
+    const t = setup();
+    await t.call(IPC.vmRename, "h1", "vm-1", "  web  ");
+    expect(t.actions()).toEqual([
+      `<Rename_Task><_this type="VirtualMachine">vm-1</_this><newName>web</newName></Rename_Task>`,
+    ]);
+  });
   it("destroys, renames and sets notes with the exact bodies", async () => {
     const t = setup();
     expect(await t.call(IPC.vmDelete, "h1", "vm-1")).toBe("task-9");

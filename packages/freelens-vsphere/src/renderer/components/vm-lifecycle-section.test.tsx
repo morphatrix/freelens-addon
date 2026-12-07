@@ -268,6 +268,12 @@ describe("clone and migrate", () => {
     expect((screen.getByText("Cloner", { selector: "button[type=submit]" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it("a template cannot be cloned into a template", () => {
+    setup(vm({ template: true }));
+    fireEvent.click(button("Déployer"));
+    expect(screen.queryByLabelText(/créer un modèle/)).toBeNull();
+  });
+
   it("template: Déployer gated by DeployTemplate", () => {
     const t = setup(vm({ template: true }));
     expect(button("Déployer").disabled).toBe(false);

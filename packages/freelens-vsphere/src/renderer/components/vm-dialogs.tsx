@@ -223,9 +223,12 @@ export function CloneVmForm({
         />{" "}
         allumer après le clonage
       </label>
-      <label style={{ display: "block", marginBottom: 8 }}>
-        <input type="checkbox" checked={asTemplate} onChange={(e) => setAsTemplate(e.target.checked)} /> créer un modèle
-      </label>
+      {!template && (
+        <label style={{ display: "block", marginBottom: 8 }}>
+          <input type="checkbox" checked={asTemplate} onChange={(e) => setAsTemplate(e.target.checked)} /> créer un
+          modèle
+        </label>
+      )}
       <div style={{ display: "flex", gap: 8 }}>
         <button type="submit" disabled={!ok || busy}>
           {template ? "Déployer" : "Cloner"}
