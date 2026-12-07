@@ -147,6 +147,33 @@ describe("VmSearch", () => {
     expect(openSearchHit).not.toHaveBeenCalled();
   });
 
+  it("clears the error when the query changes", async () => {
+    let fail = true;
+    const { store } = fakeStore(async () => {
+      if (fail) throw new Error("boom");
+      return result(twoHits);
+    });
+    render(<VmSearch store={store} />);
+    type("web");
+    await tick(150);
+    expect(screen.getByText("Recherche indisponible")).toBeTruthy();
+    fail = false;
+    type("web1");
+    expect(screen.queryByText("Recherche indisponible")).toBeNull();
+  });
+
+  it("typing reopens a closed list", async () => {
+    const { store } = fakeStore(async () => result(twoHits));
+    render(<VmSearch store={store} />);
+    type("web");
+    await tick(150);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryAllByRole("option")).toHaveLength(0);
+    type("web1");
+    await tick(150);
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+  });
+
   it("shows the footer, unindexed hosts and stale rows", async () => {
     const at = new Date(2026, 11, 7, 9, 5).getTime();
     const hits = [entry("a", "web1", 1)];

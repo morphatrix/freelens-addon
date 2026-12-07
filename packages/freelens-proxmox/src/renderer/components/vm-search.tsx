@@ -60,6 +60,7 @@ export const VmSearch = observer(({ store }: { store: ProxmoxStore }) => {
       setFailed(false);
       return;
     }
+    setFailed(false);
     const timer = setTimeout(() => {
       store
         .searchVms(query)
@@ -116,7 +117,10 @@ export const VmSearch = observer(({ store }: { store: ProxmoxStore }) => {
         value={query}
         placeholder="Chercher une VM ou un CT"
         aria-label="Chercher une VM ou un CT"
-        onChange={(e) => setQuery(e.target.value)}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setShown(true);
+        }}
       />
       {shown && failed && query.trim().length >= MIN_QUERY && (
         <div className={styles.searchList}>
