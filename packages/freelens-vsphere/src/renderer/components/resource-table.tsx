@@ -54,8 +54,8 @@ export const ResourceTable = observer(({ objects, selectedId, locationOf, onOpen
     <TableHead>
       <TableCell>Type</TableCell>
       <TableCell style={{ flex: 2 }}>Nom</TableCell>
-      <TableCell>Emplacement</TableCell>
       <TableCell style={STATE_CELL}>État</TableCell>
+      <TableCell>Emplacement</TableCell>
       <TableCell>CPU</TableCell>
       <TableCell>Mémoire</TableCell>
       <TableCell>Stockage</TableCell>
@@ -81,10 +81,10 @@ export const ResourceTable = observer(({ objects, selectedId, locationOf, onOpen
             {o.name}
             {o.template && <span style={badge}>modèle</span>}
           </TableCell>
-          <TableCell>{locationOf(o.id) || "-"}</TableCell>
           <TableCell style={STATE_CELL}>
             <StatusPill label={state.label} color={state.color} />
           </TableCell>
+          <TableCell>{locationOf(o.id) || "-"}</TableCell>
           <TableCell>{cpuText(o)}</TableCell>
           <TableCell>{memText(o)}</TableCell>
           <TableCell>{storageText(o)}</TableCell>
