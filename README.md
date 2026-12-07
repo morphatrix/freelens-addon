@@ -25,35 +25,39 @@ pnpm pack
 
 `pnpm pack` produit `freelens-proxmox-<version>.tgz` dans le dossier du paquet. Même procédure pour `freelens-vsphere` et `freelens-docker`.
 
-À chaque nouvelle version, copier le `.tgz` dans `releases/` (en retirant l'ancien du même paquet), régénérer les empreintes avec `cd releases && shasum -a 256 *.tgz > SHA256SUMS` et mettre à jour le tableau ci-dessous.
+À chaque nouvelle version, publier une release : `pnpm pack` dans le paquet, puis `shasum -a 256 <paquet>-<version>.tgz > SHA256SUMS` et `gh release create <paquet>-v<version> <paquet>-<version>.tgz SHA256SUMS`, et mettre à jour le tableau ci-dessous.
 
 Autres commandes utiles : `pnpm type:check`, `pnpm biome:check`, `pnpm knip`, `pnpm dev` (build en mode watch).
 
 ## Installer dans Freelens
 
-Les paquets prêts à installer (`.tgz`) sont versionnés dans le dossier [`releases/`](releases), avec leurs empreintes dans [`releases/SHA256SUMS`](releases/SHA256SUMS) :
+Les paquets prêts à installer (`.tgz`) sont publiés dans les [Releases GitHub](https://github.com/morphatrix/freelens-addon/releases) : une release par paquet et par version, tag `<paquet>-v<version>`, avec le `.tgz` et son fichier `SHA256SUMS`.
 
-| Paquet | Dernière version |
-|---|---|
-| Proxmox | [`freelens-proxmox-0.9.0.tgz`](https://github.com/morphatrix/freelens-addon/raw/main/releases/freelens-proxmox-0.9.0.tgz) |
-| vSphere | [`freelens-vsphere-0.8.0.tgz`](https://github.com/morphatrix/freelens-addon/raw/main/releases/freelens-vsphere-0.8.0.tgz) |
-| Docker | [`freelens-docker-0.1.8.tgz`](https://github.com/morphatrix/freelens-addon/raw/main/releases/freelens-docker-0.1.8.tgz) |
+| Paquet | Dernière version | Release |
+|---|---|---|
+| Proxmox | [`freelens-proxmox-0.9.0.tgz`](https://github.com/morphatrix/freelens-addon/releases/download/freelens-proxmox-v0.9.0/freelens-proxmox-0.9.0.tgz) | [`freelens-proxmox-v0.9.0`](https://github.com/morphatrix/freelens-addon/releases/tag/freelens-proxmox-v0.9.0) |
+| vSphere | [`freelens-vsphere-0.8.0.tgz`](https://github.com/morphatrix/freelens-addon/releases/download/freelens-vsphere-v0.8.0/freelens-vsphere-0.8.0.tgz) | [`freelens-vsphere-v0.8.0`](https://github.com/morphatrix/freelens-addon/releases/tag/freelens-vsphere-v0.8.0) |
+| Docker | [`freelens-docker-0.1.8.tgz`](https://github.com/morphatrix/freelens-addon/releases/download/freelens-docker-v0.1.8/freelens-docker-0.1.8.tgz) | [`freelens-docker-v0.1.8`](https://github.com/morphatrix/freelens-addon/releases/tag/freelens-docker-v0.1.8) |
 
 Prérequis : Freelens 2.x (API d'extension v2).
 
-1. Télécharger le `.tgz`, par exemple :
+1. Télécharger le `.tgz` et ses empreintes, par exemple pour Proxmox :
 
    ```bash
-   curl -fLO https://github.com/morphatrix/freelens-addon/raw/main/releases/freelens-proxmox-0.9.0.tgz
-   curl -fLO https://github.com/morphatrix/freelens-addon/raw/main/releases/SHA256SUMS
+   curl -fLO https://github.com/morphatrix/freelens-addon/releases/download/freelens-proxmox-v0.9.0/freelens-proxmox-0.9.0.tgz
+   curl -fLO https://github.com/morphatrix/freelens-addon/releases/download/freelens-proxmox-v0.9.0/SHA256SUMS
    ```
 
-   ou récupérer tout le dépôt : `git clone https://github.com/morphatrix/freelens-addon.git`, les paquets sont dans `releases/`.
+   ou avec la CLI GitHub :
+
+   ```bash
+   gh release download freelens-proxmox-v0.9.0 -R morphatrix/freelens-addon
+   ```
 
 2. Vérifier l'empreinte :
 
    ```bash
-   shasum -a 256 -c SHA256SUMS --ignore-missing
+   shasum -a 256 -c SHA256SUMS
    ```
 
 3. Dans Freelens, ouvrir **Extensions**, puis glisser le `.tgz` sur la page, ou coller son chemin absolu dans le champ d'installation et cliquer sur **Install**.
