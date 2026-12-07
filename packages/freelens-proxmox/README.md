@@ -45,9 +45,22 @@ Extension Freelens (API v2, Freelens 2.1.0) pour hotes Proxmox VE.
 
 ## Installation
 
-1. `pnpm install && pnpm build && pnpm pack` produit `freelens-proxmox-0.7.1.tgz`.
-2. Dans Freelens, ouvrir Extensions, installer le tgz depuis le chemin `freelens-proxmox-0.7.1.tgz`.
+1. `pnpm install && pnpm build && pnpm pack` produit `freelens-proxmox-0.9.0.tgz`.
+2. Dans Freelens, ouvrir Extensions, installer le tgz depuis le chemin `freelens-proxmox-0.9.0.tgz`.
 3. Cliquer sur Enable (tarball local, sans checksum).
+
+## Bascule entre noeuds
+
+Un hote pointe sur un noeud d un cluster. Si ce noeud tombe, l extension bascule seule sur un autre noeud du cluster.
+
+- Apprentissage : depuis le noeud saisi uniquement, au premier sondage reussi puis toutes les 5 min (`/cluster/status`, puis `GET /nodes/{node}/certificates/info` pour l empreinte SHA-256 de `pveproxy-ssl.pem` si present, sinon `pve-ssl.pem`). Les noeuds de secours sont epingles sur cette empreinte, sans confiance au premier usage. Le noeud saisi garde son mode TLS (CA systeme ou empreinte saisie).
+- Droit requis : le jeton doit avoir le droit de lecture des certificats du noeud (voir la visionneuse d API PVE, `GET /nodes/{node}/certificates/info`). Sans lui, aucun noeud de secours n est appris et il n y a pas de bascule. Le role Administrator du jeton ci-dessus suffit.
+- Declencheurs : connexion refusee, hote ou reseau injoignable, delai de connexion depasse, connexion reinitialisee. Jamais sur une reponse HTTP (4xx, 5xx), une empreinte differente ou un certificat non approuve. Sur un delai de reponse, un `GET /version` de 3 s sur le noeud actif decide : la bascule n a lieu que s il echoue aussi.
+- Un noeud marque hors service n est pas reessaye pendant 60 s. Un seul balayage a la fois par hote ; les requetes concurrentes l attendent. Tous les noeuds hors service : echec immediat jusqu a la fin du delai du noeud saisi.
+- Rejeu : un GET est rejoue une fois sur le nouveau noeud ; un POST, PUT ou DELETE seulement si la connexion n a pas pu s etablir.
+- Consoles et envois (ISO, etc.) : coupes lors d une bascule, jamais rejoues.
+- Pendant une bascule, la liste des hotes et l en-tete affichent `· via <noeud>`. Le noeud saisi est retente toutes les 5 min et reprend la main quand il repond.
+- Un noeud de secours dont l empreinte a change est ignore, et l erreur l indique (`pve3 : certificat change`).
 
 ## Creer le jeton
 

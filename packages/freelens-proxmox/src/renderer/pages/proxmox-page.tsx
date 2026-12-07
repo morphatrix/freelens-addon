@@ -7,7 +7,7 @@ import { ConsolePanel } from "../components/console-panel";
 import { CreateCtWizard } from "../components/create-ct-wizard";
 import { CreateVmWizard } from "../components/create-vm-wizard";
 import { HostForm } from "../components/host-form";
-import { HostList } from "../components/host-list";
+import { HostList, ViaNode } from "../components/host-list";
 import { JobsPanel } from "../components/jobs-panel";
 import { ResourceDetails } from "../components/resource-details";
 import { ResourceTable } from "../components/resource-table";
@@ -251,6 +251,12 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
               }}
             >
               {host?.name ?? ""}
+              {state?.via && (
+                <>
+                  {" "}
+                  <ViaNode via={state.via} />
+                </>
+              )}
             </h2>
             {TYPE_FILTERS.map(([t, label]) => (
               <Button key={t} primary={store.typeFilter === t} label={label} onClick={() => store.setTypeFilter(t)} />
