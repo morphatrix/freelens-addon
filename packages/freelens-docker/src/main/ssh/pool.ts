@@ -50,6 +50,8 @@ function sshError(err: Error): Error {
   return (err as { level?: string }).level === "client-authentication" ? new Error(AUTH_REFUSED) : err;
 }
 
+const AUTH_SUSPENDED = `${AUTH_REFUSED} : tentatives suspendues, réenregistrez l'hôte`;
+
 const SUDO_REFUSED = "sudo refusé : autorisez la commande Docker sans mot de passe (sudoers)";
 
 /** What `sudo -n` writes to stderr when no sudoers rule lets the command run without a password. */
@@ -130,6 +132,8 @@ export class SshPool {
   private readonly maxChannels: number;
   private readonly hosts = new Map<HostId, Connection[]>();
   private readonly generations = new Map<HostId, number>();
+  /** Hosts whose credential was refused: no connection until closeHost, so that no account gets locked out. */
+  private readonly refused = new Set<HostId>();
   private disposed = false;
 
   constructor(opts: SshPoolOptions) {
@@ -163,6 +167,7 @@ export class SshPool {
   }
 
   async openChannel(host: HostConfig, auth: SshAuth): Promise<Duplex> {
+    if (this.refused.has(host.id)) throw new Error(AUTH_SUSPENDED);
     const conn = this.reserve(host, auth);
     try {
       await conn.ready;
@@ -189,6 +194,7 @@ export class SshPool {
 
   closeHost(hostId: HostId): void {
     this.generations.set(hostId, this.generation(hostId) + 1);
+    this.refused.delete(hostId);
     const conns = this.hosts.get(hostId) ?? [];
     this.hosts.delete(hostId);
     for (const conn of conns) this.drop(conn);
@@ -217,6 +223,7 @@ export class SshPool {
 
   private open(host: HostConfig, auth: SshAuth): Connection {
     const client = this.connectClient(host, auth);
+    const generation = this.generation(host.id);
     let presented: string | undefined;
     const hostVerifier = (key: Buffer): boolean => {
       presented = fingerprintOf(key);
@@ -232,7 +239,9 @@ export class SshPool {
       client.on("ready", () => resolve());
       client.on("error", (err: Error) => {
         this.forget(host.id, conn);
-        reject(mismatch() ?? sshError(err));
+        const error = mismatch() ?? sshError(err);
+        if (error.message === AUTH_REFUSED && this.generation(host.id) === generation) this.refused.add(host.id);
+        reject(error);
       });
       client.on("close", () => {
         this.forget(host.id, conn);

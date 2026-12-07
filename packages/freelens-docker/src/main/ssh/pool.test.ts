@@ -287,6 +287,49 @@ describe("SshPool", () => {
   });
 });
 
+describe("SshPool after a refused authentication", () => {
+  const SUSPENDED = "authentification refusée : tentatives suspendues, réenregistrez l'hôte";
+
+  it("makes no further connection attempt, so the account is not locked out", async () => {
+    const { pool, clients } = setup(SERVER_KEY, false, { refuseAuth: true });
+    await expect(pool.openChannel(host, KEY)).rejects.toThrow("authentification refusée");
+    await expect(pool.openChannel(host, KEY)).rejects.toThrow(SUSPENDED);
+    await expect(pool.openChannel(host, KEY)).rejects.toThrow(SUSPENDED);
+    expect(clients).toHaveLength(1);
+  });
+
+  it("tries again once closeHost was called, as saving the host does", async () => {
+    const { pool, clients } = setup(SERVER_KEY, false, { refuseAuth: true });
+    await pool.openChannel(host, KEY).catch(() => undefined);
+    pool.closeHost(host.id);
+    await pool.openChannel(host, KEY).catch(() => undefined);
+    expect(clients).toHaveLength(2);
+  });
+
+  it("does not suspend another host", async () => {
+    const { pool, clients } = setup(SERVER_KEY, false, { refuseAuth: true });
+    await pool.openChannel(host, KEY).catch(() => undefined);
+    await pool.openChannel({ ...host, id: "h2" }, KEY).catch(() => undefined);
+    expect(clients).toHaveLength(2);
+  });
+
+  it("ignores a refusal that arrives after closeHost", async () => {
+    const { pool, clients } = setup(SERVER_KEY, false, { refuseAuth: true });
+    const stale = pool.openChannel(host, KEY).catch(() => undefined);
+    pool.closeHost(host.id);
+    await stale;
+    await pool.openChannel(host, KEY).catch(() => undefined);
+    expect(clients).toHaveLength(2);
+  });
+
+  it("keeps retrying after an error that is not an authentication refusal", async () => {
+    const { pool, clients } = setup(Buffer.from("attacker-key"));
+    await pool.openChannel(host, KEY).catch(() => undefined);
+    await pool.openChannel(host, KEY).catch(() => undefined);
+    expect(clients).toHaveLength(2);
+  });
+});
+
 describe("scanHostKey", () => {
   const target = { address: "10.0.0.5", port: 2222, username: "admin" };
 
