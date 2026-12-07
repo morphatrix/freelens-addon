@@ -2,7 +2,7 @@ import { entriesFromResources } from "../common/search";
 import { IPC } from "../common/types";
 import { isUpid, parseResources } from "../common/validate";
 
-import type { HostConfig, HostState, PveTask } from "../common/types";
+import type { HostConfig, HostState, PveResource, PveTask } from "../common/types";
 import type { PveTransport } from "./pve/client";
 import type { SearchIndex } from "./search-index";
 
@@ -29,6 +29,8 @@ interface Runtime {
   inflight: boolean;
   rerun: boolean;
   forceIndex: boolean;
+  /** Bumped at each force request, to tell a request made during a read from the one that read serves. */
+  forceSeq: number;
   indexTriedAt?: number;
   timer?: unknown;
 }
@@ -111,7 +113,7 @@ export class HostWatcher {
   /** Takes the host list into account (added, changed, deleted hosts) and polls everything now. */
   async refresh(): Promise<void> {
     this.sync();
-    for (const rt of this.runtimes.values()) rt.forceIndex = true;
+    for (const rt of this.runtimes.values()) this.forceIndex(rt);
     await Promise.all(
       [...this.runtimes.values()].map((rt) => {
         if (rt.inflight) {
@@ -155,6 +157,7 @@ export class HostWatcher {
           inflight: false,
           rerun: false,
           forceIndex: true,
+          forceSeq: 0,
         };
         this.runtimes.set(host.id, created);
         this.schedule(created);
@@ -163,7 +166,7 @@ export class HostWatcher {
         rt.host = host;
         rt.key = key;
         rt.gen++;
-        rt.forceIndex = true;
+        this.forceIndex(rt);
         this.deps.index?.drop(host.id);
         rt.state = { hostId: host.id, status: "connecting" };
         this.schedule(rt);
@@ -216,12 +219,10 @@ export class HostWatcher {
       const t = await this.deps.transport(id);
       let version = rt.state.version;
       if (this.selected === id) {
+        const seq = rt.forceSeq;
         const resources = parseResources(await t.request("GET", "/cluster/resources"));
         if (!this.current(rt, gen) || this.selected !== id) return;
-        if (this.deps.index) {
-          this.deps.index.set(id, entriesFromResources(id, resources), this.now());
-          rt.forceIndex = false;
-        }
+        this.storeIndex(rt, id, resources, seq);
         this.safeEmit(IPC.evResources, id, resources);
         const tasks = parseTasks(await t.request("GET", "/cluster/tasks"));
         if (!this.current(rt, gen) || this.selected !== id) return;
@@ -234,10 +235,10 @@ export class HostWatcher {
         if (index && this.indexDue(rt, index)) {
           rt.indexTriedAt = this.now();
           rt.forceIndex = false;
+          const seq = rt.forceSeq;
           const resources = parseResources(await t.request("GET", "/cluster/resources"));
           if (!this.current(rt, gen)) return;
-          index.set(id, entriesFromResources(id, resources), this.now());
-          rt.forceIndex = false;
+          this.storeIndex(rt, id, resources, seq);
         }
         version = await this.readVersion(t, true);
       }
@@ -251,6 +252,19 @@ export class HostWatcher {
         if (this.running && this.runtimes.get(id) === rt) void this.poll(rt);
       }
     }
+  }
+
+  private forceIndex(rt: Runtime): void {
+    rt.forceIndex = true;
+    rt.forceSeq++;
+  }
+
+  /** Stores a read; the force flag is cleared only if no refresh set it again while the read was in flight. */
+  private storeIndex(rt: Runtime, id: string, resources: PveResource[], seq: number): void {
+    const index = this.deps.index;
+    if (!index) return;
+    index.set(id, entriesFromResources(id, resources), this.now());
+    if (rt.forceSeq === seq) rt.forceIndex = false;
   }
 
   private indexDue(rt: Runtime, index: Pick<SearchIndex, "indexedAt">): boolean {

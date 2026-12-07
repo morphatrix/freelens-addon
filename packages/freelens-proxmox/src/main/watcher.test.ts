@@ -433,4 +433,22 @@ describe("HostWatcher search index", () => {
     expect(b.seen.filter((p) => p === "/cluster/resources")).toHaveLength(1);
     w.stop();
   });
+
+  it("a refresh during a background read is not lost", async () => {
+    const a = table(selectedAnswers);
+    const b = manual();
+    const { w } = indexSetup([host("a"), host("b")], { a: a.t, b: b.t });
+    w.start();
+    w.select("a");
+    await flush();
+    expect(b.calls.map((c) => c.path)).toEqual(["/cluster/resources"]);
+    void w.refresh();
+    b.calls[0]!.resolve(VM_RAW);
+    await flush();
+    b.calls[1]!.resolve({ version: "8.1" });
+    await flush();
+    const reads = b.calls.filter((c) => c.path === "/cluster/resources");
+    expect(reads).toHaveLength(2);
+    w.stop();
+  });
 });
