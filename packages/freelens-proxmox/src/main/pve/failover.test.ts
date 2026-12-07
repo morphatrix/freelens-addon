@@ -1,0 +1,302 @@
+import { describe, expect, it } from "vitest";
+import { failureKind, PveError } from "./client";
+import { createFailoverTransport, DOWN_COOLDOWN_MS, PROBE_TIMEOUT_MS } from "./failover";
+
+import type WebSocket from "ws";
+
+import type { FailureKind, HttpsTransportOptions, PveTransport } from "./client";
+import type { NodeEndpoint } from "./failover";
+
+interface Call {
+  address: string;
+  probe: boolean;
+  op: "request" | "upload" | "ws";
+  method?: string;
+  path: string;
+}
+
+type Behaviour = (call: Call) => unknown;
+
+const fail = (kind: FailureKind, message = `${kind} failure`) => {
+  throw new PveError(message, kind === "http" ? 500 : undefined, kind);
+};
+
+/** Fake cluster: one scripted behaviour per address, every call logged. */
+function cluster() {
+  const calls: Call[] = [];
+  const created: HttpsTransportOptions[] = [];
+  const behaviour = new Map<string, Behaviour>();
+  let clock = 1_000_000;
+  const run = async (call: Call) => {
+    calls.push(call);
+    const b = behaviour.get(call.address);
+    if (!b) throw new Error(`no behaviour for ${call.address}`);
+    return b(call);
+  };
+  const create = (opts: HttpsTransportOptions): PveTransport => {
+    created.push(opts);
+    const probe = opts.timeoutMs === PROBE_TIMEOUT_MS;
+    const base = { address: opts.address, probe };
+    return {
+      async request<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string) {
+        return (await run({ ...base, op: "request", method, path })) as T;
+      },
+      async requestRaw<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string) {
+        return { data: (await run({ ...base, op: "request", method, path })) as T, extra: {} };
+      },
+      async upload(path: string) {
+        return run({ ...base, op: "upload", method: "POST", path });
+      },
+      async openWebSocket(path: string) {
+        return (await run({ ...base, op: "ws", path })) as WebSocket;
+      },
+    };
+  };
+  return {
+    calls,
+    created,
+    behaviour,
+    create,
+    now: () => clock,
+    advance: (ms: number) => {
+      clock += ms;
+    },
+    /** Calls made to an address, without probes unless asked. */
+    on: (address: string, probe = false) => calls.filter((c) => c.address === address && c.probe === probe),
+  };
+}
+
+const ok = (call: Call) => `${call.address}${call.path}`;
+
+const fallbacks: NodeEndpoint[] = [
+  { node: "pve2", address: "10.0.0.2", tlsFingerprint: "AA:02" },
+  { node: "pve3", address: "10.0.0.3", tlsFingerprint: "AA:03" },
+];
+
+function setup(list: NodeEndpoint[] = fallbacks) {
+  const c = cluster();
+  for (const a of ["10.0.0.1", "10.0.0.2", "10.0.0.3"]) c.behaviour.set(a, ok);
+  const t = createFailoverTransport({
+    primary: { node: "pve1", address: "10.0.0.1" },
+    fallbacks: list,
+    port: 8006,
+    tokenId: "root@pam!app",
+    secret: "s3cret",
+    create: c.create,
+    now: c.now,
+  });
+  return { c, t };
+}
+
+/** Primary fails every non-probe call with the kind; its probe fails with connect too. */
+const primaryDown = (kind: FailureKind) => (call: Call) => (call.probe ? fail("connect") : fail(kind));
+
+describe("createFailoverTransport", () => {
+  it("uses the entered node while it answers", async () => {
+    const { c, t } = setup();
+    await expect(t.request("GET", "/nodes")).resolves.toBe("10.0.0.1/nodes");
+    await expect(t.requestRaw("GET", "/cluster/resources")).resolves.toEqual({
+      data: "10.0.0.1/cluster/resources",
+      extra: {},
+    });
+    expect(c.calls.every((x) => x.address === "10.0.0.1" && !x.probe)).toBe(true);
+    expect(t.active()).toEqual({ node: "pve1", address: "10.0.0.1", primary: true });
+    // Lazily built: nothing created for the fallbacks.
+    expect(c.created.map((o) => o.address)).toEqual(["10.0.0.1"]);
+    expect(c.created[0]).toMatchObject({ port: 8006, tokenId: "root@pam!app", secret: "s3cret" });
+    expect(c.created[0].tlsFingerprint).toBeUndefined();
+  });
+
+  it("fails over on connect and replays a GET", async () => {
+    const { c, t } = setup();
+    c.behaviour.set("10.0.0.1", primaryDown("connect"));
+    await expect(t.request("GET", "/nodes")).resolves.toBe("10.0.0.2/nodes");
+    expect(t.active()).toEqual({ node: "pve2", address: "10.0.0.2", primary: false });
+    expect(c.on("10.0.0.2", true)).toEqual([expect.objectContaining({ method: "GET", path: "/version" })]);
+    // The failed node is not probed by the scan.
+    expect(c.on("10.0.0.1", true)).toHaveLength(0);
+    const pve2 = c.created.filter((o) => o.address === "10.0.0.2");
+    expect(pve2.map((o) => o.tlsFingerprint)).toEqual(["AA:02", "AA:02"]);
+    expect(pve2.map((o) => o.timeoutMs).sort()).toEqual([PROBE_TIMEOUT_MS, undefined].sort());
+  });
+
+  it("replays a POST only when the failure is connect", async () => {
+    const { c, t } = setup();
+    c.behaviour.set("10.0.0.1", primaryDown("connect"));
+    await expect(t.request("POST", "/nodes/pve1/qemu/100/status/start")).resolves.toBe(
+      "10.0.0.2/nodes/pve1/qemu/100/status/start",
+    );
+    expect(c.on("10.0.0.2").filter((x) => x.method === "POST")).toHaveLength(1);
+  });
+
+  it("does not replay a mutation after a reset", async () => {
+    const { c, t } = setup();
+    c.behaviour.set("10.0.0.1", primaryDown("reset"));
+    const err = await t.request("POST", "/nodes/pve1/qemu/100/status/start").catch((e: unknown) => e);
+    expect(failureKind(err)).toBe("reset");
+    expect(c.on("10.0.0.2").filter((x) => x.method === "POST")).toHaveLength(0);
+    expect(t.active().node).toBe("pve2");
+    await expect(t.request("GET", "/nodes")).resolves.toBe("10.0.0.2/nodes");
+  });
+
+  it("does not fail over on a timeout when the probe answers", async () => {
+    const { c, t } = setup();
+    c.behaviour.set("10.0.0.1", (call) => (call.probe ? "8.3" : fail("timeout")));
+    const err = await t.request("GET", "/cluster/resources").catch((e: unknown) => e);
+    expect(failureKind(err)).toBe("timeout");
+    expect(c.on("10.0.0.1", true)).toEqual([expect.objectContaining({ path: "/version" })]);
+    expect(t.active().primary).toBe(true);
+    expect(c.calls.filter((x) => x.address !== "10.0.0.1")).toHaveLength(0);
+  });
+
+  it("fails over on a timeout when the probe fails", async () => {
+    const { c, t } = setup();
+    c.behaviour.set("10.0.0.1", (call) => (call.probe ? fail("timeout") : fail("timeout")));
+    await expect(t.request("GET", "/cluster/resources")).resolves.toBe("10.0.0.2/cluster/resources");
+    expect(t.active().node).toBe("pve2");
+    // A timed-out POST is never replayed.
+    const s = setup();
+    s.c.behaviour.set("10.0.0.1", () => fail("timeout"));
+    const err = await s.t.request("POST", "/x").catch((e: unknown) => e);
+    expect(failureKind(err)).toBe("timeout");
+    expect(s.c.on("10.0.0.2")).toHaveLength(0);
+    expect(s.t.active().node).toBe("pve2");
+  });
+
+  it("never fails over on http or tls failures", async () => {
+    for (const kind of ["http", "tls"] as const) {
+      const { c, t } = setup();
+      c.behaviour.set("10.0.0.1", () => fail(kind));
+      const err = await t.request("GET", "/nodes").catch((e: unknown) => e);
+      expect(failureKind(err)).toBe(kind);
+      expect(c.calls.filter((x) => x.probe || x.address !== "10.0.0.1")).toHaveLength(0);
+      expect(t.active().primary).toBe(true);
+    }
+    // Untagged errors (local upload problems) are rethrown as is.
+    const { c, t } = setup();
+    c.behaviour.set("10.0.0.1", () => {
+      throw new PveError("envoi annule");
+    });
+    const ac = new AbortController();
+    await expect(t.upload("/up", {}, { path: "/f", name: "f", size: 1 }, () => {}, ac.signal)).rejects.toThrow(
+      "envoi annule",
+    );
+    expect(c.calls).toHaveLength(1);
+  });
+
+  it("skips a candidate whose pin changed and reports it", async () => {
+    const { c, t } = setup();
+    c.behaviour.set("10.0.0.1", primaryDown("connect"));
+    c.behaviour.set("10.0.0.2", () => fail("tls", "certificat change, empreinte BB"));
+    await expect(t.request("GET", "/nodes")).resolves.toBe("10.0.0.3/nodes");
+    expect(t.active().node).toBe("pve3");
+
+    const s = setup();
+    s.c.behaviour.set("10.0.0.1", () => fail("connect", "connect ECONNREFUSED 10.0.0.1:8006"));
+    s.c.behaviour.set("10.0.0.2", () => fail("tls", "certificat change, empreinte BB"));
+    s.c.behaviour.set("10.0.0.3", () => fail("connect"));
+    const err = await s.t.request("GET", "/nodes").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PveError);
+    expect(failureKind(err)).toBe("connect");
+    expect((err as Error).message).toBe("connect ECONNREFUSED 10.0.0.1:8006 ; pve2 : certificat change");
+  });
+
+  it("shares one scan between concurrent requests", async () => {
+    const { c, t } = setup();
+    c.behaviour.set("10.0.0.1", primaryDown("connect"));
+    const results = await Promise.all([t.request("GET", "/a"), t.request("GET", "/b"), t.request("GET", "/c")]);
+    expect(results).toEqual(["10.0.0.2/a", "10.0.0.2/b", "10.0.0.2/c"]);
+    expect(c.calls.filter((x) => x.probe)).toHaveLength(1);
+    expect(c.on("10.0.0.3", true)).toHaveLength(0);
+    expect(c.on("10.0.0.1")).toHaveLength(3);
+  });
+
+  it("fails fast while every node is in cooldown", async () => {
+    const { c, t } = setup();
+    for (const a of ["10.0.0.1", "10.0.0.2", "10.0.0.3"]) c.behaviour.set(a, () => fail("connect"));
+    const first = await t.request("GET", "/nodes").catch((e: unknown) => e);
+    expect(failureKind(first)).toBe("connect");
+    const before = c.calls.length;
+
+    c.advance(DOWN_COOLDOWN_MS - 1);
+    const second = await t.request("GET", "/nodes").catch((e: unknown) => e);
+    expect(failureKind(second)).toBe("connect");
+    await expect(t.openWebSocket("/vnc")).rejects.toBeInstanceOf(PveError);
+    expect(c.calls.length).toBe(before);
+
+    // After the cooldown, one full scan: every node probed once, the entered node first.
+    c.advance(1);
+    await t.request("GET", "/nodes").catch(() => {});
+    const scan = c.calls.slice(before);
+    expect(scan.filter((x) => x.probe).map((x) => x.address)).toEqual(["10.0.0.1", "10.0.0.2", "10.0.0.3"]);
+    expect(scan.filter((x) => !x.probe)).toHaveLength(0);
+
+    // When the entered node is back, the next scan picks it and the request goes through.
+    c.advance(DOWN_COOLDOWN_MS);
+    c.behaviour.set("10.0.0.1", ok);
+    await expect(t.request("GET", "/nodes")).resolves.toBe("10.0.0.1/nodes");
+    expect(t.active().primary).toBe(true);
+  });
+
+  it("never replays websockets but switches for the next one", async () => {
+    const { c, t } = setup();
+    c.behaviour.set("10.0.0.1", primaryDown("connect"));
+    const err = await t.openWebSocket("/nodes/pve1/qemu/100/vncwebsocket").catch((e: unknown) => e);
+    expect(failureKind(err)).toBe("connect");
+    expect(c.on("10.0.0.2").filter((x) => x.op === "ws")).toHaveLength(0);
+    await expect(t.openWebSocket("/nodes/pve1/qemu/100/vncwebsocket")).resolves.toBe(
+      "10.0.0.2/nodes/pve1/qemu/100/vncwebsocket",
+    );
+
+    // Uploads: never replayed either.
+    const s = setup();
+    s.c.behaviour.set("10.0.0.1", primaryDown("reset"));
+    const ac = new AbortController();
+    const up = await s.t
+      .upload("/nodes/pve1/storage/local/upload", {}, { path: "/f", name: "f", size: 1 }, () => {}, ac.signal)
+      .catch((e: unknown) => e);
+    expect(failureKind(up)).toBe("reset");
+    expect(s.c.on("10.0.0.2").filter((x) => x.op === "upload")).toHaveLength(0);
+    expect(s.t.active().node).toBe("pve2");
+  });
+
+  it("tryPrimary comes back to the entered node", async () => {
+    const { c, t } = setup();
+    c.behaviour.set("10.0.0.1", primaryDown("connect"));
+    await t.request("GET", "/nodes");
+    expect(t.active().node).toBe("pve2");
+
+    // Still down: stays on the fallback. Probed even inside its cooldown.
+    await expect(t.tryPrimary()).resolves.toBe(false);
+    expect(t.active().node).toBe("pve2");
+    expect(c.on("10.0.0.1", true)).toHaveLength(1);
+
+    c.behaviour.set("10.0.0.1", ok);
+    await expect(t.tryPrimary()).resolves.toBe(true);
+    expect(t.active()).toEqual({ node: "pve1", address: "10.0.0.1", primary: true });
+    await expect(t.request("GET", "/nodes")).resolves.toBe("10.0.0.1/nodes");
+  });
+
+  it("setFallbacks keeps or resets the active node", async () => {
+    const { c, t } = setup();
+    c.behaviour.set("10.0.0.1", primaryDown("connect"));
+    await t.request("GET", "/nodes");
+    expect(t.active().node).toBe("pve2");
+
+    t.setFallbacks([{ node: "pve2", address: "10.0.0.2", tlsFingerprint: "AA:02" }]);
+    expect(t.active().node).toBe("pve2");
+
+    t.setFallbacks([{ node: "pve3", address: "10.0.0.3", tlsFingerprint: "AA:03" }]);
+    expect(t.active()).toEqual({ node: "pve1", address: "10.0.0.1", primary: true });
+
+    // A fallback without a pin is ignored; a changed pin rebuilds its clients.
+    const s = setup([{ node: "pve2", address: "10.0.0.2" }, ...fallbacks.slice(1)]);
+    s.c.behaviour.set("10.0.0.1", primaryDown("connect"));
+    await expect(s.t.request("GET", "/nodes")).resolves.toBe("10.0.0.3/nodes");
+    expect(s.c.created.some((o) => o.address === "10.0.0.2")).toBe(false);
+    s.t.setFallbacks([{ node: "pve3", address: "10.0.0.3", tlsFingerprint: "CC:03" }]);
+    expect(s.t.active().node).toBe("pve3");
+    await s.t.request("GET", "/nodes");
+    expect(s.c.created.filter((o) => o.address === "10.0.0.3").map((o) => o.tlsFingerprint)).toContain("CC:03");
+  });
+});
