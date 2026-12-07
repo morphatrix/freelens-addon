@@ -5,3 +5,4 @@ spike-docker/
 .superpowers/
 .DS_Store
 docs/
+!releases/*.tgz

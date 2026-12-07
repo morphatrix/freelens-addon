@@ -4,7 +4,7 @@ Freelens extension (API v2, Freelens 2.1.0) that lists Docker hosts reached over
 
 ## Install
 
-1. Build the package: `pnpm install && pnpm build && pnpm pack` produces `freelens-docker-0.1.8.tgz`.
+1. Download `freelens-docker-0.1.8.tgz` from the repository [`releases/`](../../releases) folder, or build it: `pnpm install && pnpm build && pnpm pack`.
 2. In Freelens, open the Extensions page, then drag the `.tgz` file onto it, or paste its absolute path in the install field and click Install.
 3. Updating: install a `.tgz` of a higher version the same way.
 

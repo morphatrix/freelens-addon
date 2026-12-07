@@ -154,4 +154,4 @@ pnpm build
 pnpm pack
 ```
 
-Produit `freelens-vsphere-0.7.2.tgz`. Dans Freelens, ouvrir Extensions, installer le tgz depuis son chemin, puis cliquer sur Enable (tarball local, sans checksum).
+Produit `freelens-vsphere-0.8.0.tgz`, aussi disponible dans le dossier [`releases/`](../../releases) du dépôt (procédure complète : [README racine](../../README.md#installer-dans-freelens)). Dans Freelens, ouvrir Extensions, installer le tgz depuis son chemin, puis cliquer sur Enable (tarball local, sans checksum).

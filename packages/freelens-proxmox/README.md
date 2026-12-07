@@ -45,9 +45,11 @@ Extension Freelens (API v2, Freelens 2.1.0) pour hotes Proxmox VE.
 
 ## Installation
 
-1. `pnpm install && pnpm build && pnpm pack` produit `freelens-proxmox-0.9.0.tgz`.
-2. Dans Freelens, ouvrir Extensions, installer le tgz depuis le chemin `freelens-proxmox-0.9.0.tgz`.
+1. Télécharger `freelens-proxmox-0.9.0.tgz` depuis le dossier [`releases/`](../../releases) du dépôt, ou le construire : `pnpm install && pnpm build && pnpm pack`.
+2. Dans Freelens, ouvrir Extensions, glisser le tgz sur la page ou coller son chemin absolu, puis Install.
 3. Cliquer sur Enable (tarball local, sans checksum).
+
+Procédure complète (vérification SHA256, mise à jour) : [README racine](../../README.md#installer-dans-freelens).
 
 ## Bascule entre noeuds
 
