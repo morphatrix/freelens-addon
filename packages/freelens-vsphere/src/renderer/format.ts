@@ -236,6 +236,11 @@ const UI_ERRORS: Record<string, string> = {
   "privilege invalide": "Privilège invalide.",
   "retrait refuse : role utilise par des permissions":
     "Retrait refusé : le rôle est utilisé par des permissions. Retirez-les d’abord.",
+  "utilisateur ou groupe invalide, 1 a 256 caracteres": "Utilisateur ou groupe invalide, 1 à 256 caractères.",
+  "identifiant d objet invalide": "Identifiant d’objet invalide.",
+  "parametre invalide": "Paramètre invalide.",
+  "perte d acces possible : confirmation requise":
+    "Vous risquez de perdre l’accès à ce vCenter : confirmation requise.",
   "session expiree ou droit manquant": "Session expirée ou droit manquant.",
 };
 
@@ -249,6 +254,8 @@ const UI_PATTERNS: [RegExp, (m: RegExpMatchArray) => string][] = [
   [/^connexion impossible: (.+)$/, (m) => `Connexion impossible : ${m[1]}`],
   [/^ESXi muet \((.+)\)$/, () => "L’ESXi ne répond pas sur la console"],
   [/^un fichier nomme (.+) existe deja$/, (m) => `Un fichier nommé ${m[1]} existe déjà.`],
+  [/^faute vCenter (\S+): (.+)$/, (m) => `Refus du vCenter (${m[1]}) : ${m[2]}`],
+  [/^faute vCenter (\S+)$/, (m) => `Refus du vCenter (${m[1]})`],
   [/^privilege inconnu : (.+)$/, (m) => `Privilège inconnu : ${m[1]}`],
   [/^timeout apres (\d+) ms$/, (m) => `Délai dépassé (${m[1]} ms)`],
 ];

@@ -8,6 +8,7 @@ import {
   DS_PRIVILEGE,
   IPC,
   NET_PRIVILEGE,
+  PERMISSION_PRIVILEGE,
   ROLE_PRIVILEGE,
   SNAPSHOT_PRIVILEGE,
   VM_PRIVILEGE,
@@ -118,6 +119,7 @@ const PRIV_IDS = [
     ...Object.values(DS_PRIVILEGE),
     NET_PRIVILEGE,
     ROLE_PRIVILEGE,
+    PERMISSION_PRIVILEGE,
   ]),
 ];
 const MAX_VM_NAME = 255;
@@ -595,7 +597,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
   registerSnapshotHandlers({ on, knownHost, sessions, refresh, taskRefOf });
   registerVmHandlers({ on, knownHost, sessions, refresh, taskRefOf });
   registerNetworkHandlers({ on, knownHost, sessions, refresh });
-  registerAdminHandlers({ on, knownHost, sessions });
+  registerAdminHandlers({ on, knownHost, sessions, hostUsername: (id) => registry.get(id)?.username });
   registerStorageHandlers({
     on,
     knownHost,

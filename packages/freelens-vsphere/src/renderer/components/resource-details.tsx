@@ -4,6 +4,7 @@ import { useState } from "react";
 import { CONFIRM_ACTIONS, IPC } from "../../common/types";
 import { hostActionsFor, vmActionsFor } from "../../common/validate";
 import { actionLabel, formatMhz, KIND_LABEL, objectState, uiError } from "../format";
+import { PermissionsSection } from "./admin/permissions";
 import { confirmAction, maintenanceWarning } from "./confirm";
 import { DatastoreBrowser } from "./datastore-browser";
 import { HostNetworkSection, NetworkInfoSection } from "./host-network";
@@ -224,6 +225,18 @@ export const ResourceDetails = observer(({ store, ipc, onTask, onClose }: Resour
                 hostId={hostId}
                 vm={o}
                 onTask={onTask}
+              />
+            </>
+          )}
+          {hostId !== null && (
+            <>
+              <DrawerTitle>Permissions</DrawerTitle>
+              <PermissionsSection
+                key={`${hostId}/${o.id}`}
+                store={store}
+                ipc={ipc}
+                hostId={hostId}
+                entity={{ id: o.id, name: o.name }}
               />
             </>
           )}

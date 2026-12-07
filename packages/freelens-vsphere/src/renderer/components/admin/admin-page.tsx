@@ -1,5 +1,6 @@
 import { observer } from "mobx-react";
 import { useState } from "react";
+import { PermissionsSection } from "./permissions";
 import { RolesSection } from "./roles";
 
 import type { ReactNode } from "react";
@@ -15,6 +16,7 @@ export interface AdminTabProps {
 /** Sub-tabs of the « Administration » tab; later sections (permissions, alarms, licenses, health) are added here. */
 export const ADMIN_TABS: { id: string; label: string; render: (p: AdminTabProps) => ReactNode }[] = [
   { id: "roles", label: "Rôles", render: (p) => <RolesSection {...p} /> },
+  { id: "permissions", label: "Permissions", render: (p) => <PermissionsSection {...p} /> },
 ];
 
 /** Administration of the selected vCenter: one sub-tab at a time, mounted only when shown. */

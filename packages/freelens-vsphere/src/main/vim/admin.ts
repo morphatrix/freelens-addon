@@ -1,8 +1,10 @@
+import { moRefType } from "../../common/inventory";
 import { ALWAYS_PRIVILEGES } from "../../common/types";
 import { child, children, text, xmlEscape } from "../../common/xml";
+import { propSet, retrieveAll } from "./inventory";
 import { fetchPropNodes } from "./props";
 
-import type { VsPrivilege, VsRole } from "../../common/types";
+import type { VsPermission, VsPrivilege, VsRole } from "../../common/types";
 import type { XmlNode } from "../../common/xml";
 import type { VimCaller } from "./inventory";
 
@@ -87,3 +89,130 @@ export const updateRoleBody = (am: string, roleId: number, name: string, ids: st
 
 export const removeRoleBody = (am: string, roleId: number): string =>
   `<RemoveAuthorizationRole><_this type="AuthorizationManager">${xmlEscape(am)}</_this><roleId>${roleId}</roleId><failIfUsed>true</failIfUsed></RemoveAuthorizationRole>`;
+
+const MAX_PRINCIPAL = 256;
+const NAME_BATCH = 200;
+
+/** Principal as typed (DOMAIN\\name or name@domain), kept as is: vCenter resolves it. */
+export function checkPrincipal(p: unknown): string {
+  if (typeof p !== "string" || p.trim() === "" || p.length > MAX_PRINCIPAL || CONTROL.test(p)) {
+    throw new Error("utilisateur ou groupe invalide, 1 a 256 caracteres");
+  }
+  return p;
+}
+
+/** Object the permission applies to: a MoRef of a known type. */
+export function checkEntity(id: unknown): { id: string; type: string } {
+  const type = typeof id === "string" ? moRefType(id) : undefined;
+  if (typeof id !== "string" || type === undefined) throw new Error("identifiant d objet invalide");
+  return { id, type };
+}
+
+/** Permission elements of a response; entityName is filled later. A permission without a numeric role is skipped. */
+export function parsePermissions(nodes: XmlNode[]): VsPermission[] {
+  const out: VsPermission[] = [];
+  for (const n of nodes) {
+    const ent = child(n, "entity");
+    const principal = text(n, "principal")?.trim();
+    const roleId = Number(text(n, "roleId")?.trim());
+    if (!ent || !ent.text.trim() || !principal || !Number.isInteger(roleId)) continue;
+    const id = ent.text.trim();
+    out.push({
+      entity: id,
+      entityName: id,
+      principal,
+      group: text(n, "group")?.trim() === "true",
+      roleId,
+      propagate: text(n, "propagate")?.trim() === "true",
+    });
+  }
+  return out;
+}
+
+/** Names of the objects, read by batches; an object that cannot be read keeps its id as name. */
+export async function readNames(s: VimCaller, ids: readonly string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const typed = [...new Set(ids)].flatMap((id) => {
+    const type = moRefType(id);
+    return type === undefined ? [] : [{ id, type }];
+  });
+  for (let i = 0; i < typed.length; i += NAME_BATCH) {
+    const batch = typed.slice(i, i + NAME_BATCH);
+    const types = [...new Set(batch.map((b) => b.type))];
+    const spec =
+      `<specSet>${types.map((t) => propSet(t, ["name"])).join("")}` +
+      batch
+        .map(
+          (b) => `<objectSet><obj type="${xmlEscape(b.type)}">${xmlEscape(b.id)}</obj><skip>false</skip></objectSet>`,
+        )
+        .join("") +
+      `</specSet>`;
+    try {
+      for (const o of await retrieveAll(s, spec)) {
+        const id = child(o, "obj")?.text.trim();
+        const name = children(o, "propSet")
+          .map((ps) => (text(ps, "name") === "name" ? child(ps, "val")?.text : undefined))
+          .find((v) => v !== undefined);
+        if (id && name) out.set(id, name);
+      }
+    } catch {
+      // A name that cannot be read is shown as its id.
+    }
+  }
+  return out;
+}
+
+async function withNames(s: VimCaller, perms: VsPermission[]): Promise<VsPermission[]> {
+  const names = await readNames(
+    s,
+    perms.map((p) => p.entity),
+  );
+  return perms.map((p) => ({ ...p, entityName: names.get(p.entity) ?? p.entity }));
+}
+
+export async function readAllPermissions(s: VimCaller): Promise<VsPermission[]> {
+  const am = (await s.serviceContent()).authorizationManager;
+  const resp = await s.call(
+    `<RetrieveAllPermissions><_this type="AuthorizationManager">${xmlEscape(am)}</_this></RetrieveAllPermissions>`,
+  );
+  return withNames(s, parsePermissions(children(resp, "returnval")));
+}
+
+/** Permissions on the object; with inherited, those of its parents too, flagged `inherited`. */
+export async function readEntityPermissions(
+  s: VimCaller,
+  entity: { id: string; type: string },
+  inherited: boolean,
+): Promise<VsPermission[]> {
+  const am = (await s.serviceContent()).authorizationManager;
+  const resp = await s.call(
+    `<RetrieveEntityPermissions><_this type="AuthorizationManager">${xmlEscape(am)}</_this>` +
+      `<entity type="${xmlEscape(entity.type)}">${xmlEscape(entity.id)}</entity><inherited>${inherited}</inherited></RetrieveEntityPermissions>`,
+  );
+  const perms = parsePermissions(children(resp, "returnval")).map((p) =>
+    p.entity === entity.id ? p : { ...p, inherited: true },
+  );
+  return withNames(s, perms);
+}
+
+export const setPermissionBody = (
+  am: string,
+  entity: { id: string; type: string },
+  principal: string,
+  group: boolean,
+  roleId: number,
+  propagate: boolean,
+): string =>
+  `<SetEntityPermissions><_this type="AuthorizationManager">${xmlEscape(am)}</_this>` +
+  `<entity type="${xmlEscape(entity.type)}">${xmlEscape(entity.id)}</entity>` +
+  `<permission><principal>${xmlEscape(principal)}</principal><group>${group}</group><roleId>${roleId}</roleId><propagate>${propagate}</propagate></permission></SetEntityPermissions>`;
+
+export const removePermissionBody = (
+  am: string,
+  entity: { id: string; type: string },
+  principal: string,
+  group: boolean,
+): string =>
+  `<RemoveEntityPermission><_this type="AuthorizationManager">${xmlEscape(am)}</_this>` +
+  `<entity type="${xmlEscape(entity.type)}">${xmlEscape(entity.id)}</entity>` +
+  `<user>${xmlEscape(principal)}</user><isGroup>${group}</isGroup></RemoveEntityPermission>`;

@@ -1,22 +1,31 @@
+import { losesOwnAccess, sameAccount } from "../common/permissions";
 import { IPC } from "../common/types";
 import { child } from "../common/xml";
 import {
   addRoleBody,
+  checkEntity,
+  checkPrincipal,
   checkPrivIds,
   checkRoleName,
+  readAllPermissions,
+  readEntityPermissions,
   readPrivilegeCatalog,
   readRoles,
+  removePermissionBody,
   removeRoleBody,
+  setPermissionBody,
   updateRoleBody,
 } from "./vim/admin";
 import { VimFault } from "./vim/soap";
 
-import type { VsPrivilege, VsRole } from "../common/types";
+import type { VsPermission, VsPrivilege, VsRole } from "../common/types";
 import type { VimCaller } from "./vim/inventory";
 
 export interface AdminDeps {
   on: (ch: string, fn: (...a: any[]) => unknown) => void;
   knownHost: (id: unknown) => string;
+  /** Username configured for the host (the connected user); never the password. */
+  hostUsername?: (hostId: string) => string | undefined;
   sessions: { get(hostId: string): Promise<Pick<VimCaller, "call" | "serviceContent" | "sessionKey">> };
 }
 
@@ -25,12 +34,15 @@ const roleIdOf = (id: unknown): number => {
   return id;
 };
 
+/** Refusal of a change that takes the connected user their right to change permissions, unless confirmed. */
+const LOCKOUT = "perte d acces possible : confirmation requise";
+
 /** vCenter refuses with these faults a role that permissions still use. */
 const IN_USE = new Set(["RemoveFailed", "AuthMinimumAdminPermission"]);
 
 /** Roles and privilege catalog of a vCenter; the role is read again before each change. */
 export function registerAdminHandlers(deps: AdminDeps): void {
-  const { on, knownHost, sessions } = deps;
+  const { on, knownHost, sessions, hostUsername } = deps;
 
   on(IPC.adminRoot, async (hostId: string): Promise<string> => {
     knownHost(hostId);
@@ -94,4 +106,78 @@ export function registerAdminHandlers(deps: AdminDeps): void {
       throw e;
     }
   });
+
+  on(IPC.permissionsAll, async (hostId: string): Promise<VsPermission[]> => {
+    knownHost(hostId);
+    return readAllPermissions(await sessions.get(hostId));
+  });
+
+  on(IPC.permissionsOf, async (hostId: string, entity: unknown): Promise<VsPermission[]> => {
+    knownHost(hostId);
+    return readEntityPermissions(await sessions.get(hostId), checkEntity(entity), true);
+  });
+
+  // Lockout guard: the connected user is the host's configured username. Only the direct principal is compared;
+  // membership in a group cannot be known here, so a change on a group holding the user is not detected.
+  const guardSelf = async (
+    s: VimCaller,
+    hostId: string,
+    entity: { id: string; type: string },
+    principal: string,
+    group: boolean,
+    next: VsRole | undefined,
+    confirmSelf: unknown,
+  ): Promise<void> => {
+    const self = hostUsername?.(hostId);
+    if (self === undefined || confirmSelf === true) return;
+    const direct = (await readEntityPermissions(s, entity, false)).find(
+      (p) => p.entity === entity.id && p.group === group && sameAccount(p.principal, principal),
+    );
+    if (!direct) return;
+    const current = (await readRoles(s)).find((r) => r.id === direct.roleId);
+    if (losesOwnAccess(self, principal, group, current, next)) throw new Error(LOCKOUT);
+  };
+
+  on(
+    IPC.permissionSet,
+    async (
+      hostId: string,
+      entity: unknown,
+      principal: unknown,
+      group: unknown,
+      roleId: unknown,
+      propagate: unknown,
+      confirmSelf?: unknown,
+    ): Promise<void> => {
+      knownHost(hostId);
+      const ent = checkEntity(entity);
+      const who = checkPrincipal(principal);
+      if (typeof group !== "boolean" || typeof propagate !== "boolean") throw new Error("parametre invalide");
+      const rid = roleIdOf(roleId);
+      const s = await sessions.get(hostId);
+      const role = (await readRoles(s)).find((r) => r.id === rid);
+      if (!role) throw new Error("role introuvable");
+      await guardSelf(s, hostId, ent, who, group, role, confirmSelf);
+      await s.call(setPermissionBody((await s.serviceContent()).authorizationManager, ent, who, group, rid, propagate));
+    },
+  );
+
+  on(
+    IPC.permissionRemove,
+    async (
+      hostId: string,
+      entity: unknown,
+      principal: unknown,
+      group: unknown,
+      confirmSelf?: unknown,
+    ): Promise<void> => {
+      knownHost(hostId);
+      const ent = checkEntity(entity);
+      const who = checkPrincipal(principal);
+      if (typeof group !== "boolean") throw new Error("parametre invalide");
+      const s = await sessions.get(hostId);
+      await guardSelf(s, hostId, ent, who, group, undefined, confirmSelf);
+      await s.call(removePermissionBody((await s.serviceContent()).authorizationManager, ent, who, group));
+    },
+  );
 }

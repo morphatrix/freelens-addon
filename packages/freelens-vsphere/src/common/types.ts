@@ -142,6 +142,21 @@ export const DS_PRIVILEGE = {
 /** vCenter privilege checked on the root folder before offering the role actions. */
 export const ROLE_PRIVILEGE = "Authorization.ModifyRoles";
 
+/** vCenter privilege checked on an object before offering to add, change or remove its permissions. */
+export const PERMISSION_PRIVILEGE = "Authorization.ModifyPermissions";
+
+/** A permission: who (principal, user or group) holds which role on an object, and whether it flows down to the children. */
+export interface VsPermission {
+  entity: string;
+  entityName: string;
+  principal: string;
+  group: boolean;
+  roleId: number;
+  propagate: boolean;
+  /** Set by permissionsOf: the permission comes from a parent of the requested object. */
+  inherited?: boolean;
+}
+
 /** Privileges that vCenter adds to every role. */
 export const ALWAYS_PRIVILEGES = ["System.Anonymous", "System.Read", "System.View"] as const;
 
@@ -464,6 +479,10 @@ export const IPC = {
   roleCreate: "admin:role-create",
   roleUpdate: "admin:role-update",
   roleRemove: "admin:role-remove",
+  permissionsAll: "admin:permissions-all",
+  permissionsOf: "admin:permissions-of",
+  permissionSet: "admin:permission-set",
+  permissionRemove: "admin:permission-remove",
   hostVisible: "host:visible",
   privileges: "privileges:get",
   taskInfo: "task:info",
