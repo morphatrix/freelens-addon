@@ -77,9 +77,9 @@ Limite : les fonctions de la 0.4 (cycle de vie, matériel, clonage, migration, c
 
 ## Administration
 
-- Rôles et permissions : les rôles système (identifiant négatif) sont en lecture seule ; un rôle utilisé par des permissions ne peut pas être supprimé ; un changement qui retirerait au compte connecté le droit de modifier les permissions demande une confirmation.
+- Rôles et permissions : les rôles système (identifiant négatif) sont en lecture seule ; un rôle utilisé par des permissions ne peut pas être supprimé ; un changement qui retirerait au compte connecté le droit de modifier les permissions demande une confirmation, de même que retirer à un rôle personnalisé le droit de modifier les permissions ou les rôles.
 - Alarmes : celles déclenchées sur le vCenter et ses descendants, triées rouge, jaune, inconnu puis par date décroissante, filtrables, actualisées à la demande (pas de rafraîchissement automatique). « Remettre au vert » demande une confirmation.
-- Licences : lecture seule. Les clés sont masquées avant de quitter le processus principal : seuls les 5 derniers caractères sont affichés, la clé complète n'est ni transmise ni journalisée. Une licence d'évaluation affiche les heures restantes.
+- Licences : lecture seule. Les clés sont masquées avant de quitter le processus principal : seuls les 5 derniers caractères sont affichés, la clé complète n'est ni transmise ni journalisée. Une licence d'évaluation est affichée « évaluation » avec sa date d'expiration.
 - Santé : état global du vCenter (dossier racine), hôtes et datastores comptés par couleur, avec la liste des rouges et des jaunes.
 - Hors périmètre : services de l'appliance (VAMI), sauvegarde, certificats.
 - Limite : les écritures de l'administration (rôles, permissions, alarmes) n'ont pas été testées sur un vrai vCenter, uniquement par les tests unitaires et les mesures de lecture du laboratoire.
