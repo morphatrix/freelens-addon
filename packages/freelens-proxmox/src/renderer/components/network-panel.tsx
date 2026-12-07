@@ -6,6 +6,7 @@ import { relatedTaskKey } from "../related-tasks";
 import { applyRisk, ifaceRisk } from "../storage-view";
 import { confirmNetApply, confirmNetDelete, confirmNetRevert } from "./confirm";
 import { NetIfaceDialog } from "./net-iface-dialog";
+import { ItemRow, ItemTable } from "./ui";
 
 import type { NetListResult } from "../../common/ipc-storage";
 import type { NetIface } from "../../common/network";
@@ -28,7 +29,6 @@ type Load = { status: "loading" } | { status: "error"; message: string } | ({ st
 const NET_TASK_TYPES = ["srvreload"] as const;
 const EDITABLE = ["bridge", "vlan", "bond", "eth"];
 const REMOVABLE = ["bridge", "vlan", "bond"];
-const cell = { padding: "4px 8px", textAlign: "left", verticalAlign: "top" } as const;
 const errorStyle = { color: "var(--colorError)" } as const;
 
 function detail(i: NetIface): string {
@@ -150,45 +150,43 @@ export function NetworkPanel({ ipc, hostId, resource: r, tasks, onTask }: Networ
               <pre style={{ maxHeight: 200, overflow: "auto", margin: "4px 0" }}>{changes}</pre>
               <div style={{ display: "flex", gap: 8 }}>
                 <Button accent label="Appliquer" disabled={busy || loading} onClick={() => void apply()} />
-                <Button outlined label="Annuler les changements" disabled={busy} onClick={revert} />
+                <Button label="Annuler les changements" disabled={busy} onClick={revert} />
               </div>
             </div>
           )}
-          <div style={{ marginBottom: 8 }}>
-            <Button outlined label="Créer" disabled={busy} onClick={() => setDialog({})} />
-          </div>
-          <table style={{ width: "100%", borderCollapse: "collapse" }}>
-            <thead>
-              <tr>
-                <th style={cell}>Nom</th>
-                <th style={cell}>Type</th>
-                <th style={cell}>Adresse</th>
-                <th style={cell}>Détails</th>
-                <th style={cell} />
-              </tr>
-            </thead>
-            <tbody>
-              {ifaces.map((i) => (
-                <tr key={`net-iface:${hostId}/${node}/${i.iface}`}>
-                  <td style={cell}>{i.iface}</td>
-                  <td style={cell}>{i.type}</td>
-                  <td style={cell}>{[i.cidr, i.cidr6].filter(Boolean).join(", ") || "-"}</td>
-                  <td style={cell}>{detail(i)}</td>
-                  <td style={{ ...cell, whiteSpace: "nowrap" }}>
+          <ItemTable>
+            {ifaces.map((i) => (
+              <ItemRow
+                key={`net-iface:${hostId}/${node}/${i.iface}`}
+                title={`${i.iface} (${i.type})`}
+                main={
+                  <>
+                    <b>{i.iface}</b>
+                    <span style={{ color: "var(--textColorSecondary)" }}>
+                      {i.type} · {[i.cidr, i.cidr6].filter(Boolean).join(", ") || "-"}
+                    </span>
+                  </>
+                }
+                actions={
+                  <>
                     {EDITABLE.includes(i.type) && (
-                      <Button outlined label="Modifier" disabled={busy} onClick={() => setDialog({ existing: i })} />
+                      <Button label="Modifier" disabled={busy} onClick={() => setDialog({ existing: i })} />
                     )}
                     {REMOVABLE.includes(i.type) && (
-                      <>
-                        {" "}
-                        <Button accent label="Supprimer" disabled={busy} onClick={() => remove(i)} />
-                      </>
+                      <Button accent label="Supprimer" disabled={busy} onClick={() => remove(i)} />
                     )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                  </>
+                }
+              >
+                {detail(i) !== "" && (
+                  <div style={{ color: "var(--textColorSecondary)", overflowWrap: "anywhere" }}>{detail(i)}</div>
+                )}
+              </ItemRow>
+            ))}
+          </ItemTable>
+          <div style={{ marginBottom: 8 }}>
+            <Button label="+ Créer une interface" disabled={busy} onClick={() => setDialog({})} />
+          </div>
         </>
       )}
       {opError !== null && <div style={errorStyle}>{opError}</div>}

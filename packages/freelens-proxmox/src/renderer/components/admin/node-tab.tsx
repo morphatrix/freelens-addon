@@ -125,7 +125,7 @@ function Services({ p, node }: { p: AdminTabProps; node: string }) {
                 <td style={{ ...cell, whiteSpace: "nowrap" }}>
                   {SERVICE_ACTIONS.map((a) => (
                     <span key={`node-service-action:${s.name}:${a}`}>
-                      <Button outlined label={ACTION_LABELS[a] ?? a} onClick={() => act(s, a)} />{" "}
+                      <Button label={ACTION_LABELS[a] ?? a} onClick={() => act(s, a)} />{" "}
                     </span>
                   ))}
                 </td>
@@ -179,7 +179,7 @@ function Updates({ p, node }: { p: AdminTabProps; node: string }) {
               <span>
                 {sum.count} mise(s) à jour, dont {sum.security} de sécurité
               </span>
-              <Button outlined label="Actualiser" onClick={refresh} />
+              <Button label="Actualiser" onClick={refresh} />
             </div>
             <table style={{ width: "100%", borderCollapse: "collapse" }}>
               <tbody>
@@ -191,7 +191,7 @@ function Updates({ p, node }: { p: AdminTabProps; node: string }) {
                     </td>
                     <td style={cell}>{u.origin ?? ""}</td>
                     <td style={cell}>
-                      <Button outlined label="Changelog" onClick={() => void showChangelog(u)} />
+                      <Button label="Changelog" onClick={() => void showChangelog(u)} />
                     </td>
                   </tr>
                 ))}
@@ -200,8 +200,7 @@ function Updates({ p, node }: { p: AdminTabProps; node: string }) {
             {changelog !== null && (
               <div style={{ marginTop: 8 }}>
                 <div>
-                  <strong>{changelog.name}</strong>{" "}
-                  <Button outlined label="Fermer" onClick={() => setChangelog(null)} />
+                  <strong>{changelog.name}</strong> <Button label="Fermer" onClick={() => setChangelog(null)} />
                 </div>
                 {"error" in changelog ? (
                   <div style={errorStyle}>{changelog.error}</div>
@@ -439,13 +438,7 @@ export function NodeTab(p: AdminTabProps) {
       </Field>
       <div style={{ display: "flex", gap: 8, margin: "12px 0", flexWrap: "wrap" }}>
         {sections.map(([k, label]) => (
-          <Button
-            key={`node-section:${k}`}
-            primary={k === current}
-            outlined={!(k === current)}
-            label={label}
-            onClick={() => setSection(k)}
-          />
+          <Button key={`node-section:${k}`} primary={k === current} label={label} onClick={() => setSection(k)} />
         ))}
       </div>
       <div key={`node-view:${p.hostId}:${node}:${current}`}>

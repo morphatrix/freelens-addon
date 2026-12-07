@@ -4,6 +4,7 @@ import { IPC } from "../../common/types";
 import { uiError } from "../format";
 import { ctDraftErrors, defaultCtDraft, parseIntField } from "../guest-forms";
 import { CreateGate, column, Errors, Field, stringOptions } from "./guest-fields";
+import { UiScope } from "./ui";
 
 import type { CtDraft, NodeCaps } from "../../common/types";
 import type { CreateWizardProps } from "./create-vm-wizard";
@@ -114,106 +115,108 @@ function CtForm({ ipc, hostId, node, caps, vmid, onClose, onTask }: CtFormProps)
 
   return (
     <Dialog isOpen close={onClose} modal>
-      <div style={{ width: 520, maxWidth: "90vw" }}>
-        <Wizard header={<h5 style={{ margin: 0 }}>Créer un CT sur {node}</h5>} done={onClose}>
-          <WizardStep title="Général" prevLabel="Annuler">
-            <div style={column}>
-              {text("Identifiant", "vmid")}
-              {text("Nom d’hôte", "hostname")}
-              <Field label="Mot de passe root (optionnel)">
-                <Input type="password" value={password} onChange={setPassword} />
-              </Field>
-              <Field label="Clés SSH publiques (une par ligne, optionnel)">
-                <Input multiLine rows={3} value={f.sshKeys} onChange={(v) => set("sshKeys", v)} />
-              </Field>
-            </div>
-          </WizardStep>
-          <WizardStep title="Modèle">
-            <div style={column}>
-              <Field label="Template">
-                <Select
-                  value={f.template}
-                  options={stringOptions(caps.templates)}
-                  onChange={(o) => o && set("template", o.value)}
-                />
-              </Field>
-              {caps.templates.length === 0 && (
-                <div style={{ color: "var(--colorError)" }}>
-                  Aucun template de conteneur sur ce nœud (téléchargement en 0.5).
-                </div>
-              )}
-            </div>
-          </WizardStep>
-          <WizardStep title="Disque">
-            <div style={column}>
-              <Field label="Stockage">
-                <Select
-                  value={f.storage}
-                  options={stringOptions(rootdir)}
-                  onChange={(o) => o && set("storage", o.value)}
-                />
-              </Field>
-              {rootdir.length === 0 && (
-                <div style={{ color: "var(--colorError)" }}>Aucun stockage pour les conteneurs sur ce nœud.</div>
-              )}
-              {text("Taille (Gio)", "gib")}
-            </div>
-          </WizardStep>
-          <WizardStep title="CPU">
-            <div style={column}>{text("Cœurs", "cores")}</div>
-          </WizardStep>
-          <WizardStep title="Mémoire">
-            <div style={column}>
-              {text("Mémoire (Mio)", "memory")}
-              {text("Swap (Mio)", "swap")}
-            </div>
-          </WizardStep>
-          <WizardStep title="Réseau">
-            <div style={column}>
-              <Field label="Pont">
-                <Select
-                  value={f.bridge}
-                  options={stringOptions(caps.bridges)}
-                  onChange={(o) => o && set("bridge", o.value)}
-                />
-              </Field>
-              {text("VLAN (optionnel)", "vlan")}
-              <Checkbox label="DHCP" value={f.dhcp} onChange={(v) => set("dhcp", v)} />
-              {!f.dhcp && text("Adresse IPv4 avec préfixe (10.0.0.5/24)", "ip")}
-              {!f.dhcp && text("Passerelle (optionnel)", "gw")}
-            </div>
-          </WizardStep>
-          <WizardStep
-            title="Confirmation"
-            nextLabel="Créer"
-            disabledNext={errors.length > 0 || running}
-            waiting={running}
-            next={() => {
-              void submit();
-              // The dialog closes itself once the task is started.
-              return false;
-            }}
-          >
-            <div style={column}>
-              <div>
-                CT {f.vmid} ({f.hostname || "sans nom"}) sur {node} : {f.template}, {f.cores} cœur(s), {f.memory} Mio,
-                swap {f.swap} Mio, disque {f.gib} Gio sur {f.storage}, pont {f.bridge}
-                {f.vlan !== "" ? ` (VLAN ${f.vlan})` : ""}, {f.dhcp ? "DHCP" : f.ip}.
+      <UiScope>
+        <div style={{ width: 520, maxWidth: "90vw" }}>
+          <Wizard header={<h5 style={{ margin: 0 }}>Créer un CT sur {node}</h5>} done={onClose}>
+            <WizardStep title="Général" prevLabel="Annuler">
+              <div style={column}>
+                {text("Identifiant", "vmid")}
+                {text("Nom d’hôte", "hostname")}
+                <Field label="Mot de passe root (optionnel)">
+                  <Input type="password" value={password} onChange={setPassword} />
+                </Field>
+                <Field label="Clés SSH publiques (une par ligne, optionnel)">
+                  <Input multiLine rows={3} value={f.sshKeys} onChange={(v) => set("sshKeys", v)} />
+                </Field>
               </div>
-              <Checkbox label="Non privilégié" value={f.unprivileged} onChange={(v) => set("unprivileged", v)} />
-              <Checkbox label="Nesting" value={f.nesting} onChange={(v) => set("nesting", v)} />
-              <Checkbox label="Démarrer après création" value={f.start} onChange={(v) => set("start", v)} />
-              {password === "" && f.sshKeys.trim() === "" && (
-                <div style={{ color: "var(--colorWarning)" }}>
-                  Aucun mot de passe ni clé SSH : connexion root impossible sauf par la console
+            </WizardStep>
+            <WizardStep title="Modèle">
+              <div style={column}>
+                <Field label="Template">
+                  <Select
+                    value={f.template}
+                    options={stringOptions(caps.templates)}
+                    onChange={(o) => o && set("template", o.value)}
+                  />
+                </Field>
+                {caps.templates.length === 0 && (
+                  <div style={{ color: "var(--colorError)" }}>
+                    Aucun template de conteneur sur ce nœud (téléchargement en 0.5).
+                  </div>
+                )}
+              </div>
+            </WizardStep>
+            <WizardStep title="Disque">
+              <div style={column}>
+                <Field label="Stockage">
+                  <Select
+                    value={f.storage}
+                    options={stringOptions(rootdir)}
+                    onChange={(o) => o && set("storage", o.value)}
+                  />
+                </Field>
+                {rootdir.length === 0 && (
+                  <div style={{ color: "var(--colorError)" }}>Aucun stockage pour les conteneurs sur ce nœud.</div>
+                )}
+                {text("Taille (Gio)", "gib")}
+              </div>
+            </WizardStep>
+            <WizardStep title="CPU">
+              <div style={column}>{text("Cœurs", "cores")}</div>
+            </WizardStep>
+            <WizardStep title="Mémoire">
+              <div style={column}>
+                {text("Mémoire (Mio)", "memory")}
+                {text("Swap (Mio)", "swap")}
+              </div>
+            </WizardStep>
+            <WizardStep title="Réseau">
+              <div style={column}>
+                <Field label="Pont">
+                  <Select
+                    value={f.bridge}
+                    options={stringOptions(caps.bridges)}
+                    onChange={(o) => o && set("bridge", o.value)}
+                  />
+                </Field>
+                {text("VLAN (optionnel)", "vlan")}
+                <Checkbox label="DHCP" value={f.dhcp} onChange={(v) => set("dhcp", v)} />
+                {!f.dhcp && text("Adresse IPv4 avec préfixe (10.0.0.5/24)", "ip")}
+                {!f.dhcp && text("Passerelle (optionnel)", "gw")}
+              </div>
+            </WizardStep>
+            <WizardStep
+              title="Confirmation"
+              nextLabel="Créer"
+              disabledNext={errors.length > 0 || running}
+              waiting={running}
+              next={() => {
+                void submit();
+                // The dialog closes itself once the task is started.
+                return false;
+              }}
+            >
+              <div style={column}>
+                <div>
+                  CT {f.vmid} ({f.hostname || "sans nom"}) sur {node} : {f.template}, {f.cores} cœur(s), {f.memory} Mio,
+                  swap {f.swap} Mio, disque {f.gib} Gio sur {f.storage}, pont {f.bridge}
+                  {f.vlan !== "" ? ` (VLAN ${f.vlan})` : ""}, {f.dhcp ? "DHCP" : f.ip}.
                 </div>
-              )}
-              <Errors list={errors} />
-              {error !== null && <div style={{ color: "var(--colorError)" }}>{error}</div>}
-            </div>
-          </WizardStep>
-        </Wizard>
-      </div>
+                <Checkbox label="Non privilégié" value={f.unprivileged} onChange={(v) => set("unprivileged", v)} />
+                <Checkbox label="Nesting" value={f.nesting} onChange={(v) => set("nesting", v)} />
+                <Checkbox label="Démarrer après création" value={f.start} onChange={(v) => set("start", v)} />
+                {password === "" && f.sshKeys.trim() === "" && (
+                  <div style={{ color: "var(--colorWarning)" }}>
+                    Aucun mot de passe ni clé SSH : connexion root impossible sauf par la console
+                  </div>
+                )}
+                <Errors list={errors} />
+                {error !== null && <div style={{ color: "var(--colorError)" }}>{error}</div>}
+              </div>
+            </WizardStep>
+          </Wizard>
+        </div>
+      </UiScope>
     </Dialog>
   );
 }

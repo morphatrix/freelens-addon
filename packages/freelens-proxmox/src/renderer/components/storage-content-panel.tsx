@@ -7,6 +7,7 @@ import { deleteBlocker, groupContent } from "../storage-view";
 import { confirmVolumeDelete } from "./confirm";
 import { IsoUploadDialog } from "./iso-upload-dialog";
 import { TemplatesDialog } from "./templates-dialog";
+import { ItemRow, ItemTable } from "./ui";
 import { UrlDownloadDialog } from "./url-download-dialog";
 
 import type { StorageItem } from "../../common/storage-content";
@@ -30,7 +31,6 @@ type Load = { status: "loading" } | { status: "error"; message: string } | { sta
 type Dialog = "iso" | "url" | "apl" | null;
 
 const CONTENT_TASK_TYPES = ["imgdel", "download", "imgcopy", "vzdump"] as const;
-const cell = { padding: "4px 8px", textAlign: "left", verticalAlign: "top" } as const;
 const errorStyle = { color: "var(--colorError)" } as const;
 const formatTime = (s: number | undefined) => (s === undefined ? "-" : new Date(s * 1000).toLocaleString("fr-FR"));
 
@@ -91,11 +91,11 @@ export function StorageContentPanel({ ipc, hostId, resource: r, resources, tasks
   return (
     <div style={{ marginTop: 16 }}>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
-        {kinds.includes("iso") && <Button outlined label="Téléverser une ISO" onClick={() => setDialog("iso")} />}
+        {kinds.includes("iso") && <Button label="+ Téléverser une ISO" onClick={() => setDialog("iso")} />}
         {(kinds.includes("iso") || kinds.includes("vztmpl")) && (
-          <Button outlined label="Télécharger depuis une URL" onClick={() => setDialog("url")} />
+          <Button label="+ Télécharger depuis une URL" onClick={() => setDialog("url")} />
         )}
-        {kinds.includes("vztmpl") && <Button outlined label="Templates" onClick={() => setDialog("apl")} />}
+        {kinds.includes("vztmpl") && <Button label="+ Templates" onClick={() => setDialog("apl")} />}
       </div>
       {load.status === "loading" && (
         <div>
@@ -110,31 +110,34 @@ export function StorageContentPanel({ ipc, hostId, resource: r, resources, tasks
           groupContent(load.items).map((g) => (
             <div key={`content-group:${hostId}/${r.id}/${g.content}`} style={{ marginBottom: 8 }}>
               <strong>{g.label}</strong>
-              <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                <tbody>
-                  {g.items.map((it) => (
-                    <tr key={`content-item:${hostId}/${r.id}/${it.volid}`}>
-                      <td style={{ ...cell, wordBreak: "break-all" }}>{it.volid}</td>
-                      <td style={cell}>{formatBytes(it.size)}</td>
-                      <td style={cell}>{formatTime(it.ctime)}</td>
-                      <td style={{ ...cell, whiteSpace: "nowrap" }}>
-                        {(() => {
-                          const blocker = deleteBlocker(it, vmids);
-                          return (
-                            <Button
-                              accent
-                              label="Supprimer"
-                              disabled={busy !== null || blocker !== null}
-                              tooltip={blocker ?? undefined}
-                              onClick={() => remove(it)}
-                            />
-                          );
-                        })()}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <ItemTable>
+                {g.items.map((it) => {
+                  const blocker = deleteBlocker(it, vmids);
+                  return (
+                    <ItemRow
+                      key={`content-item:${hostId}/${r.id}/${it.volid}`}
+                      title={it.volid}
+                      main={
+                        <>
+                          {it.volid}
+                          <span style={{ color: "var(--textColorSecondary)" }}>
+                            {formatBytes(it.size)} · {formatTime(it.ctime)}
+                          </span>
+                        </>
+                      }
+                      actions={
+                        <Button
+                          accent
+                          label="Supprimer"
+                          disabled={busy !== null || blocker !== null}
+                          tooltip={blocker ?? undefined}
+                          onClick={() => remove(it)}
+                        />
+                      }
+                    />
+                  );
+                })}
+              </ItemTable>
             </div>
           ))
         ))}

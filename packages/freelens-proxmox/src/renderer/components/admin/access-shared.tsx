@@ -1,6 +1,7 @@
 import { Renderer } from "@freelensapp/extensions";
 import { useCallback, useEffect, useState } from "react";
 import { uiError } from "../../format";
+import { UiScope } from "../ui";
 
 import type { ReactNode } from "react";
 
@@ -77,38 +78,40 @@ export function FormShell({ title, problem = null, onSubmit, onClose, confirm, c
   const canRun = problem === null && !running && !confirming;
   return (
     <Dialog isOpen close={onClose} modal>
-      <div style={{ width: 480, maxWidth: "90vw" }}>
-        <Wizard header={<h5 style={{ margin: 0 }}>{title}</h5>} done={onClose}>
-          <WizardStep
-            title={title}
-            prevLabel="Annuler"
-            nextLabel="Enregistrer"
-            disabledNext={!canRun}
-            waiting={running}
-            next={() => {
-              if (canRun) {
-                if (confirm) {
-                  setConfirming(true);
-                  confirm(
-                    () => {
-                      setConfirming(false);
-                      void start();
-                    },
-                    () => setConfirming(false),
-                  );
-                } else void start();
-              }
-              return false;
-            }}
-          >
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              {children}
-              {problem !== null && <div style={errorStyle}>{problem}</div>}
-              {error !== null && <div style={errorStyle}>{error}</div>}
-            </div>
-          </WizardStep>
-        </Wizard>
-      </div>
+      <UiScope>
+        <div style={{ width: 480, maxWidth: "90vw" }}>
+          <Wizard header={<h5 style={{ margin: 0 }}>{title}</h5>} done={onClose}>
+            <WizardStep
+              title={title}
+              prevLabel="Annuler"
+              nextLabel="Enregistrer"
+              disabledNext={!canRun}
+              waiting={running}
+              next={() => {
+                if (canRun) {
+                  if (confirm) {
+                    setConfirming(true);
+                    confirm(
+                      () => {
+                        setConfirming(false);
+                        void start();
+                      },
+                      () => setConfirming(false),
+                    );
+                  } else void start();
+                }
+                return false;
+              }}
+            >
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                {children}
+                {problem !== null && <div style={errorStyle}>{problem}</div>}
+                {error !== null && <div style={errorStyle}>{error}</div>}
+              </div>
+            </WizardStep>
+          </Wizard>
+        </div>
+      </UiScope>
     </Dialog>
   );
 }

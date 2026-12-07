@@ -6,6 +6,7 @@ import { uiError } from "../format";
 import { MODES } from "./backup-now-dialog";
 import { confirmJobDelete } from "./confirm";
 import { JobForm, RETENTION_LABELS } from "./job-form";
+import { UiScope } from "./ui";
 
 import type { BackupJob, PveResource, Retention } from "../../common/types";
 import type { IpcLike } from "../store";
@@ -138,7 +139,6 @@ function JobsContent({ ipc, hostId, resources }: { ipc: IpcLike; hostId: string;
                   <td style={cell}>{formatTime(j.nextRun)}</td>
                   <td style={{ ...cell, whiteSpace: "nowrap" }}>
                     <Button
-                      outlined
                       label="Modifier"
                       disabled={!idle || editBlock(j) !== undefined}
                       tooltip={editBlock(j)}
@@ -153,7 +153,12 @@ function JobsContent({ ipc, hostId, resources }: { ipc: IpcLike; hostId: string;
         ))}
       {opError !== null && <div style={errorStyle}>{opError}</div>}
       <div style={{ marginTop: 12 }}>
-        <Button label="Ajouter" primary disabled={!idle} onClick={() => setForm({ key: Date.now() })} />
+        <Button
+          label="+ Ajouter une sauvegarde planifiée"
+          primary
+          disabled={!idle}
+          onClick={() => setForm({ key: Date.now() })}
+        />
       </div>
       {form && (
         <JobForm
@@ -177,7 +182,11 @@ function JobsContent({ ipc, hostId, resources }: { ipc: IpcLike; hostId: string;
 export function JobsPanel({ ipc, hostId, open, resources, onClose }: JobsPanelProps) {
   return (
     <Drawer open={open} title="Sauvegardes planifiées" onClose={onClose} size="900px">
-      {open && hostId !== undefined && <JobsContent key={hostId} ipc={ipc} hostId={hostId} resources={resources} />}
+      {open && hostId !== undefined && (
+        <UiScope>
+          <JobsContent key={hostId} ipc={ipc} hostId={hostId} resources={resources} />
+        </UiScope>
+      )}
     </Drawer>
   );
 }

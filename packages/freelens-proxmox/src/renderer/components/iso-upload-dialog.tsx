@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { IPC_STORAGE } from "../../common/ipc-storage";
 import { formatBytes, uiError } from "../format";
 import { column, Errors } from "./guest-fields";
+import { UiScope } from "./ui";
 
 import type { IsoPick, UploadProgress } from "../../common/ipc-storage";
 import type { IpcLike } from "../store";
@@ -85,48 +86,50 @@ export function IsoUploadDialog({ ipc, hostId, node, storage, onClose, onTask }:
   const pct = progress !== null && progress.size > 0 ? Math.round((progress.sent / progress.size) * 100) : 0;
   return (
     <Dialog isOpen close={running ? cancel : onClose} modal>
-      <div style={{ width: 480, maxWidth: "90vw" }}>
-        <Wizard header={<h5 style={{ margin: 0 }}>Téléverser une ISO vers {storage}</h5>} done={onClose}>
-          <WizardStep
-            title="ISO"
-            prevLabel={running ? "Interrompre" : "Annuler"}
-            nextLabel="Téléverser"
-            disabledNext={pick === null || running}
-            waiting={running}
-            prev={() => {
-              if (running) {
-                cancel();
-                return;
-              }
-              onClose();
-            }}
-            next={() => {
-              void start();
-              return false;
-            }}
-          >
-            <div style={column}>
-              <div>
-                <Button outlined label="Choisir un fichier" disabled={running} onClick={() => void choose()} />
-              </div>
-              {pick !== null && (
+      <UiScope>
+        <div style={{ width: 480, maxWidth: "90vw" }}>
+          <Wizard header={<h5 style={{ margin: 0 }}>Téléverser une ISO vers {storage}</h5>} done={onClose}>
+            <WizardStep
+              title="ISO"
+              prevLabel={running ? "Interrompre" : "Annuler"}
+              nextLabel="Téléverser"
+              disabledNext={pick === null || running}
+              waiting={running}
+              prev={() => {
+                if (running) {
+                  cancel();
+                  return;
+                }
+                onClose();
+              }}
+              next={() => {
+                void start();
+                return false;
+              }}
+            >
+              <div style={column}>
                 <div>
-                  {pick.name} ({formatBytes(pick.size)})
+                  <Button label="Choisir un fichier" disabled={running} onClick={() => void choose()} />
                 </div>
-              )}
-              {running && (
-                <div>
-                  <progress value={pct} max={100} style={{ width: "100%" }} />
-                  <div style={{ color: "var(--textColorSecondary)" }}>
-                    {formatBytes(progress?.sent ?? 0)} / {formatBytes(progress?.size ?? pick?.size)} ({pct} %)
+                {pick !== null && (
+                  <div>
+                    {pick.name} ({formatBytes(pick.size)})
                   </div>
-                </div>
-              )}
-              <Errors list={error === null ? [] : [error]} />
-            </div>
-          </WizardStep>
-        </Wizard>
-      </div>
+                )}
+                {running && (
+                  <div>
+                    <progress value={pct} max={100} style={{ width: "100%" }} />
+                    <div style={{ color: "var(--textColorSecondary)" }}>
+                      {formatBytes(progress?.sent ?? 0)} / {formatBytes(progress?.size ?? pick?.size)} ({pct} %)
+                    </div>
+                  </div>
+                )}
+                <Errors list={error === null ? [] : [error]} />
+              </div>
+            </WizardStep>
+          </Wizard>
+        </div>
+      </UiScope>
     </Dialog>
   );
 }

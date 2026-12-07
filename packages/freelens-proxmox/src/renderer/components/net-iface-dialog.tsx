@@ -5,6 +5,7 @@ import { uiError } from "../format";
 import { canonicalIp, ifaceRisk } from "../storage-view";
 import { hostWarning } from "./confirm";
 import { column, Errors, Field } from "./guest-fields";
+import { UiScope } from "./ui";
 
 import type { BondMode, NetDraft, NetIface, NetUpdateDraft } from "../../common/network";
 import type { IpcLike } from "../store";
@@ -106,105 +107,107 @@ export function NetIfaceDialog({ ipc, hostId, node, ifaces, hostIps, existing, o
   const known = ifaces.map((i) => i.iface).filter((n) => n !== name);
   return (
     <Dialog isOpen close={onClose} modal>
-      <div style={{ width: 520, maxWidth: "90vw" }}>
-        <Wizard
-          header={<h5 style={{ margin: 0 }}>{editing ? `Modifier ${existing.iface}` : "Créer une interface"}</h5>}
-          done={onClose}
-        >
-          <WizardStep
-            title="Interface"
-            prevLabel="Annuler"
-            nextLabel={editing ? "Enregistrer" : "Créer"}
-            disabledNext={!canRun}
-            waiting={running}
-            next={() => {
-              void submit();
-              return false;
-            }}
+      <UiScope>
+        <div style={{ width: 520, maxWidth: "90vw" }}>
+          <Wizard
+            header={<h5 style={{ margin: 0 }}>{editing ? `Modifier ${existing.iface}` : "Créer une interface"}</h5>}
+            done={onClose}
           >
-            <div style={column}>
-              {!editing && (
-                <Field label="Type">
-                  <Select value={type} options={TYPES} onChange={(o) => o && setType(o.value)} />
+            <WizardStep
+              title="Interface"
+              prevLabel="Annuler"
+              nextLabel={editing ? "Enregistrer" : "Créer"}
+              disabledNext={!canRun}
+              waiting={running}
+              next={() => {
+                void submit();
+                return false;
+              }}
+            >
+              <div style={column}>
+                {!editing && (
+                  <Field label="Type">
+                    <Select value={type} options={TYPES} onChange={(o) => o && setType(o.value)} />
+                  </Field>
+                )}
+                <Field label="Nom">
+                  <Input
+                    value={name}
+                    disabled={editing}
+                    onChange={setName}
+                    placeholder={type === "bridge" ? "vmbr1" : type === "bond" ? "bond0" : "eno1.100"}
+                  />
                 </Field>
-              )}
-              <Field label="Nom">
-                <Input
-                  value={name}
-                  disabled={editing}
-                  onChange={setName}
-                  placeholder={type === "bridge" ? "vmbr1" : type === "bond" ? "bond0" : "eno1.100"}
-                />
-              </Field>
-              <Checkbox label="Démarrage automatique" value={autostart} onChange={setAutostart} />
-              <Field label={editing ? "Adresse IPv4 (CIDR)" : "Adresse (CIDR)"}>
-                <Input value={cidr} onChange={setCidr} placeholder="10.0.0.10/24" />
-              </Field>
-              <Field label={editing ? "Passerelle IPv4" : "Passerelle"}>
-                <Input value={gateway} onChange={setGateway} />
-              </Field>
-              {editing && (
-                <>
-                  <Field label="Adresse IPv6 (CIDR)">
-                    <Input value={cidr6} onChange={setCidr6} placeholder="fd00::2/64" />
-                  </Field>
-                  <Field label="Passerelle IPv6">
-                    <Input value={gateway6} onChange={setGateway6} />
-                  </Field>
-                </>
-              )}
-              {type === "bridge" && (
-                <>
-                  <Field label="Ports du bridge (séparés par des espaces)">
-                    <Input value={ports} onChange={setPorts} placeholder="eno1" />
-                  </Field>
-                  <Checkbox label="Compatible VLAN" value={vlanAware} onChange={setVlanAware} />
-                </>
-              )}
-              {type === "vlan" && (
-                <>
-                  <Field label="Identifiant VLAN">
-                    <Input value={vlanId} onChange={setVlanId} />
-                  </Field>
-                  <Field label="Périphérique">
-                    <Input value={rawDev} onChange={setRawDev} placeholder="eno1" />
-                  </Field>
-                </>
-              )}
-              {type === "bond" && (
-                <>
-                  <Field label="Esclaves (séparés par des espaces)">
-                    <Input value={slaves} onChange={setSlaves} placeholder="eno1 eno2" />
-                  </Field>
-                  <Field label="Mode">
-                    <Select
-                      value={bondMode}
-                      options={BOND_MODES}
-                      onChange={(o) => {
-                        if (!o) return;
-                        setBondMode(o.value);
-                        setBondTouched(true);
-                      }}
-                    />
-                  </Field>
-                </>
-              )}
-              <Field label="MTU">
-                <Input value={mtu} onChange={setMtu} placeholder="Facultatif" />
-              </Field>
-              <Field label="Commentaire">
-                <Input value={comments} onChange={setComments} placeholder="Facultatif" />
-              </Field>
-              <div style={{ color: "var(--textColorSecondary)" }}>
-                Interfaces connues : {known.join(", ") || "aucune"}. Le changement reste en attente jusqu’à « Appliquer
-                ».
+                <Checkbox label="Démarrage automatique" value={autostart} onChange={setAutostart} />
+                <Field label={editing ? "Adresse IPv4 (CIDR)" : "Adresse (CIDR)"}>
+                  <Input value={cidr} onChange={setCidr} placeholder="10.0.0.10/24" />
+                </Field>
+                <Field label={editing ? "Passerelle IPv4" : "Passerelle"}>
+                  <Input value={gateway} onChange={setGateway} />
+                </Field>
+                {editing && (
+                  <>
+                    <Field label="Adresse IPv6 (CIDR)">
+                      <Input value={cidr6} onChange={setCidr6} placeholder="fd00::2/64" />
+                    </Field>
+                    <Field label="Passerelle IPv6">
+                      <Input value={gateway6} onChange={setGateway6} />
+                    </Field>
+                  </>
+                )}
+                {type === "bridge" && (
+                  <>
+                    <Field label="Ports du bridge (séparés par des espaces)">
+                      <Input value={ports} onChange={setPorts} placeholder="eno1" />
+                    </Field>
+                    <Checkbox label="Compatible VLAN" value={vlanAware} onChange={setVlanAware} />
+                  </>
+                )}
+                {type === "vlan" && (
+                  <>
+                    <Field label="Identifiant VLAN">
+                      <Input value={vlanId} onChange={setVlanId} />
+                    </Field>
+                    <Field label="Périphérique">
+                      <Input value={rawDev} onChange={setRawDev} placeholder="eno1" />
+                    </Field>
+                  </>
+                )}
+                {type === "bond" && (
+                  <>
+                    <Field label="Esclaves (séparés par des espaces)">
+                      <Input value={slaves} onChange={setSlaves} placeholder="eno1 eno2" />
+                    </Field>
+                    <Field label="Mode">
+                      <Select
+                        value={bondMode}
+                        options={BOND_MODES}
+                        onChange={(o) => {
+                          if (!o) return;
+                          setBondMode(o.value);
+                          setBondTouched(true);
+                        }}
+                      />
+                    </Field>
+                  </>
+                )}
+                <Field label="MTU">
+                  <Input value={mtu} onChange={setMtu} placeholder="Facultatif" />
+                </Field>
+                <Field label="Commentaire">
+                  <Input value={comments} onChange={setComments} placeholder="Facultatif" />
+                </Field>
+                <div style={{ color: "var(--textColorSecondary)" }}>
+                  Interfaces connues : {known.join(", ") || "aucune"}. Le changement reste en attente jusqu’à «
+                  Appliquer ».
+                </div>
+                {risk.warn && <div style={{ color: "var(--colorWarning)" }}>{hostWarning(risk)}</div>}
+                <Errors list={error === null ? [] : [error]} />
               </div>
-              {risk.warn && <div style={{ color: "var(--colorWarning)" }}>{hostWarning(risk)}</div>}
-              <Errors list={error === null ? [] : [error]} />
-            </div>
-          </WizardStep>
-        </Wizard>
-      </div>
+            </WizardStep>
+          </Wizard>
+        </div>
+      </UiScope>
     </Dialog>
   );
 }

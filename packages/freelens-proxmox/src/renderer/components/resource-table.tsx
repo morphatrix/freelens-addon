@@ -1,12 +1,14 @@
 import { Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
 import { formatBytes, formatPercent, formatUptime, stateColor, stateLabel } from "../format";
+import { StatusPill } from "./ui";
+import styles from "./ui.module.scss";
 
 import type { MouseEvent } from "react";
 
 import type { PveResource } from "../../common/types";
 
-const { Table, TableCell, TableHead, TableRow } = Renderer.Component;
+const { Icon, Table, TableCell, TableHead, TableRow } = Renderer.Component;
 
 export interface ResourceTableProps {
   resources: PveResource[];
@@ -14,7 +16,22 @@ export interface ResourceTableProps {
   onOpen: (r: PveResource) => void;
 }
 
-const TYPE_LABEL: Record<PveResource["type"], string> = { node: "Nœud", qemu: "VM", lxc: "CT", storage: "Stockage" };
+export const TYPE_LABEL: Record<PveResource["type"], string> = {
+  node: "Nœud",
+  qemu: "VM",
+  lxc: "CT",
+  storage: "Stockage",
+};
+
+const TYPE_ICON: Record<PveResource["type"], string> = {
+  node: "dns",
+  qemu: "computer",
+  lxc: "view_in_ar",
+  storage: "storage",
+};
+
+/** Fixed width: the cell keeps its label whatever the room left beside the drawer. */
+const STATE_CELL = { flex: "0 0 130px" } as const;
 
 export const ResourceTable = observer(({ resources, selectedId, onOpen }: ResourceTableProps) => (
   <Table selectable scrollable={false}>
@@ -23,7 +40,7 @@ export const ResourceTable = observer(({ resources, selectedId, onOpen }: Resour
       <TableCell>ID</TableCell>
       <TableCell style={{ flex: 2 }}>Nom</TableCell>
       <TableCell>Nœud</TableCell>
-      <TableCell>État</TableCell>
+      <TableCell style={STATE_CELL}>État</TableCell>
       <TableCell>CPU</TableCell>
       <TableCell>Mémoire</TableCell>
       <TableCell>Disque</TableCell>
@@ -37,16 +54,21 @@ export const ResourceTable = observer(({ resources, selectedId, onOpen }: Resour
         onOpen(r);
       };
       return (
-        <TableRow key={r.id} selected={r.id === selectedId} onClick={open}>
-          <TableCell>{TYPE_LABEL[r.type]}</TableCell>
+        <TableRow key={r.id} className={styles.denseRow} selected={r.id === selectedId} onClick={open}>
+          <TableCell>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <Icon material={TYPE_ICON[r.type]} size={14} />
+              {TYPE_LABEL[r.type]}
+            </span>
+          </TableCell>
           <TableCell>{r.vmid ?? ""}</TableCell>
           <TableCell style={{ flex: 2 }}>
             {r.name}
             {r.template ? " (modèle)" : ""}
           </TableCell>
           <TableCell>{r.node}</TableCell>
-          <TableCell>
-            <span style={{ color: stateColor(r.status) }}>{stateLabel(r.status)}</span>
+          <TableCell style={STATE_CELL}>
+            <StatusPill label={stateLabel(r.status)} color={stateColor(r.status)} />
           </TableCell>
           <TableCell>{formatPercent(r.cpu)}</TableCell>
           <TableCell>{r.maxmem ? `${formatBytes(r.mem)} / ${formatBytes(r.maxmem)}` : "-"}</TableCell>

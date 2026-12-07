@@ -4,6 +4,7 @@ import { effective } from "../../common/config";
 import { agentIsOn } from "../config-edit";
 import { type EditCtx, FieldDialog, type FieldSpec, guestType } from "./config-dialogs";
 import { Pending, Row } from "./hardware-section";
+import { ItemTable } from "./ui";
 
 const { Button } = Renderer.Component;
 
@@ -38,31 +39,33 @@ export function OptionsSection({ ctx, readOnly }: OptionsSectionProps) {
   const [spec, setSpec] = useState<FieldSpec | null>(null);
   return (
     <div style={{ marginTop: 16 }}>
-      {OPTIONS(type)
-        .filter((o) => type === "qemu" || !o.qemuOnly)
-        .map((o) => {
-          const entry = ctx.config.entries.find((e) => e.key === o.key);
-          const v = entry?.value;
-          return (
-            <Row
-              key={`option:${o.key}`}
-              label={o.label}
-              actions={readOnly ? undefined : <Button outlined label="Modifier" onClick={() => setSpec(o)} />}
-            >
-              <span style={{ whiteSpace: "pre-wrap" }}>
-                {o.kind === "bool" ? (agentIsOn(v) ? "Oui" : "Non") : v === undefined || v === "" ? "-" : v}
-              </span>
-              <Pending entry={entry} />
+      <ItemTable>
+        {OPTIONS(type)
+          .filter((o) => type === "qemu" || !o.qemuOnly)
+          .map((o) => {
+            const entry = ctx.config.entries.find((e) => e.key === o.key);
+            const v = entry?.value;
+            return (
+              <Row
+                key={`option:${o.key}`}
+                label={o.label}
+                actions={readOnly ? undefined : <Button label="Modifier" onClick={() => setSpec(o)} />}
+              >
+                <span style={{ whiteSpace: "pre-wrap" }}>
+                  {o.kind === "bool" ? (agentIsOn(v) ? "Oui" : "Non") : v === undefined || v === "" ? "-" : v}
+                </span>
+                <Pending entry={entry} />
+              </Row>
+            );
+          })}
+        {ctx.config.entries
+          .filter((e) => /^(ci[a-z]*|ipconfig\d+|nameserver|searchdomain|sshkeys)$/.test(e.key))
+          .map((e) => (
+            <Row key={`ci:${e.key}`} label={e.key}>
+              {effective(ctx.config, e.key) ?? "-"} (cloud-init, lecture seule)
             </Row>
-          );
-        })}
-      {ctx.config.entries
-        .filter((e) => /^(ci[a-z]*|ipconfig\d+|nameserver|searchdomain|sshkeys)$/.test(e.key))
-        .map((e) => (
-          <Row key={`ci:${e.key}`} label={e.key}>
-            {effective(ctx.config, e.key) ?? "-"} (cloud-init, lecture seule)
-          </Row>
-        ))}
+          ))}
+      </ItemTable>
       {spec !== null && <FieldDialog ctx={ctx} spec={spec} onClose={() => setSpec(null)} />}
     </div>
   );

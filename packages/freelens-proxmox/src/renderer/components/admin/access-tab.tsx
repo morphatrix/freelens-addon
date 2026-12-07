@@ -142,7 +142,7 @@ function UsersView({ p }: { p: P }) {
                     <td style={cell}>{u.groups.join(", ") || "-"}</td>
                     <td style={cell}>{u.comment ?? "-"}</td>
                     <td style={{ ...cell, whiteSpace: "nowrap" }}>
-                      <Button outlined label="Modifier" onClick={() => setForm({ key: Date.now(), user: u })} />{" "}
+                      <Button label="Modifier" onClick={() => setForm({ key: Date.now(), user: u })} />{" "}
                       <Button
                         accent
                         label="Supprimer"
@@ -239,7 +239,7 @@ function GroupsView({ p }: { p: P }) {
                   <td style={cell}>{g.members.join(", ") || "-"}</td>
                   <td style={cell}>{g.comment ?? "-"}</td>
                   <td style={{ ...cell, whiteSpace: "nowrap" }}>
-                    <Button outlined label="Modifier" onClick={() => setForm({ key: Date.now(), group: g })} />{" "}
+                    <Button label="Modifier" onClick={() => setForm({ key: Date.now(), group: g })} />{" "}
                     <Button
                       accent
                       label="Supprimer"
@@ -355,7 +355,6 @@ function RolesView({ p }: { p: P }) {
                     <td style={{ ...cell, wordBreak: "break-word" }}>{r.privs.join(", ") || "-"}</td>
                     <td style={{ ...cell, whiteSpace: "nowrap" }}>
                       <Button
-                        outlined
                         label="Modifier"
                         disabled={reason !== undefined}
                         tooltip={reason}
@@ -734,13 +733,7 @@ export function AccessTab(p: P) {
     <div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
         {SUBS.map(([k, label]) => (
-          <Button
-            key={`access-sub:${k}`}
-            primary={sub === k}
-            outlined={!(sub === k)}
-            label={label}
-            onClick={() => setSub(k)}
-          />
+          <Button key={`access-sub:${k}`} primary={sub === k} label={label} onClick={() => setSub(k)} />
         ))}
       </div>
       <div key={`${p.hostId}:${sub}`}>

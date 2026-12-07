@@ -232,7 +232,7 @@ export function HaTab(p: AdminTabProps) {
                   </td>
                   <td style={cell}>{r.comment ?? ""}</td>
                   <td style={{ ...cell, whiteSpace: "nowrap" }}>
-                    <Button outlined label="Modifier" onClick={() => setResForm({ key: Date.now(), item: r })} />{" "}
+                    <Button label="Modifier" onClick={() => setResForm({ key: Date.now(), item: r })} />{" "}
                     <Button
                       accent
                       label="Supprimer"
@@ -273,7 +273,7 @@ export function HaTab(p: AdminTabProps) {
                         : "ensemble"}
                   </td>
                   <td style={{ ...cell, whiteSpace: "nowrap" }}>
-                    <Button outlined label="Modifier" onClick={() => setRuleForm({ key: Date.now(), item: r })} />{" "}
+                    <Button label="Modifier" onClick={() => setRuleForm({ key: Date.now(), item: r })} />{" "}
                     <Button
                       accent
                       label="Supprimer"

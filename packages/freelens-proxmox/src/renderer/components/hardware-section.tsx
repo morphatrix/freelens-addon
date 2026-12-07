@@ -18,6 +18,7 @@ import {
   NetDialog,
 } from "./config-dialogs";
 import { confirmDeleteUnused, confirmDetach } from "./confirm";
+import { ItemRow, ItemTable } from "./ui";
 
 import type { ConfigEntry, DiskInfo, NetInfo } from "../../common/types";
 
@@ -53,16 +54,10 @@ export function Pending({ entry }: { entry: ConfigEntry | undefined }) {
   );
 }
 
-export const rowStyle = {
-  display: "flex",
-  gap: 8,
-  alignItems: "baseline",
-  padding: "4px 0",
-  flexWrap: "wrap",
-} as const;
-export const labelStyle = { width: 120, flexShrink: 0, color: "var(--textColorSecondary)" } as const;
-export const valueStyle = { flex: 1, minWidth: 0, wordBreak: "break-word" } as const;
+const labelStyle = { display: "inline-block", width: 120, flexShrink: 0, color: "var(--textColorSecondary)" } as const;
+const valueStyle = { whiteSpace: "normal", overflowWrap: "anywhere" } as const;
 
+/** One labeled line of an ItemTable; the actions stay right-aligned. */
 export function Row({
   label,
   children,
@@ -73,11 +68,15 @@ export function Row({
   actions?: React.ReactNode;
 }) {
   return (
-    <div style={rowStyle}>
-      <span style={labelStyle}>{label}</span>
-      <span style={valueStyle}>{children}</span>
-      {actions !== undefined && <span style={{ display: "flex", gap: 4 }}>{actions}</span>}
-    </div>
+    <ItemRow
+      main={
+        <>
+          <span style={labelStyle}>{label}</span>
+          <span style={valueStyle}>{children}</span>
+        </>
+      }
+      actions={actions}
+    />
   );
 }
 
@@ -96,8 +95,7 @@ export function HardwareSection({ ctx, readOnly }: HardwareSectionProps) {
   const [busy, setBusy] = useState(false);
   const entry = (key: string) => config.entries.find((e) => e.key === key);
   const close = () => setDialog(null);
-  const edit = (d: Dialog) =>
-    readOnly ? undefined : <Button outlined label="Modifier" onClick={() => setDialog(d)} />;
+  const edit = (d: Dialog) => (readOnly ? undefined : <Button label="Modifier" onClick={() => setDialog(d)} />);
   const field = (spec: FieldSpec) => edit({ kind: "field", spec });
 
   // Values shown are the running ones; the pending ones come from Pending.
@@ -140,159 +138,159 @@ export function HardwareSection({ ctx, readOnly }: HardwareSectionProps) {
 
   return (
     <div style={{ marginTop: 16 }}>
-      <Row label="Processeur" actions={edit({ kind: "cpu" })}>
-        {type === "qemu"
-          ? `${effective(run, "sockets") ?? "1"} socket(s) x ${effective(run, "cores") ?? "1"} cœur(s)${effective(run, "cpu") ? `, ${effective(run, "cpu")}` : ""}`
-          : `${effective(run, "cores") ?? "tous les"} cœur(s)`}
-        <Pending entry={entry("cores")} />
-        <Pending entry={entry("sockets")} />
-        <Pending entry={entry("cpu")} />
-      </Row>
-      <Row label="Mémoire" actions={edit({ kind: "memory" })}>
-        {effective(run, "memory") ?? "-"} Mio
-        {type === "qemu" && effective(run, "balloon") !== undefined && `, ballooning ${effective(run, "balloon")}`}
-        {type === "lxc" && `, swap ${effective(run, "swap") ?? "-"} Mio`}
-        <Pending entry={entry("memory")} />
-        <Pending entry={entry("swap")} />
-        <Pending entry={entry("balloon")} />
-      </Row>
-      {volumes.map((d) => (
-        <Row
-          key={`disk:${d.key}`}
-          label={d.key}
-          actions={
-            readOnly ? undefined : (
-              <>
-                {isDiskKey(type, d.key) && (
-                  <Button
-                    outlined
-                    label="Agrandir"
-                    disabled={busy}
-                    onClick={() => setDialog({ kind: "disk-resize", disk: d })}
-                  />
-                )}
-                {d.key !== "rootfs" && isDiskKey(type, d.key) && (
-                  <Button
-                    accent
-                    label="Détacher"
-                    disabled={busy}
-                    onClick={() =>
-                      confirmed((run, dismiss) => confirmDetach(r, d.key, run, dismiss), { set: {}, del: [d.key] })
-                    }
-                  />
-                )}
-              </>
-            )
-          }
-        >
-          {describeDisk(shownDisk(d))}
-          <Pending entry={entry(d.key)} />
+      <ItemTable>
+        <Row label="Processeur" actions={edit({ kind: "cpu" })}>
+          {type === "qemu"
+            ? `${effective(run, "sockets") ?? "1"} socket(s) x ${effective(run, "cores") ?? "1"} cœur(s)${effective(run, "cpu") ? `, ${effective(run, "cpu")}` : ""}`
+            : `${effective(run, "cores") ?? "tous les"} cœur(s)`}
+          <Pending entry={entry("cores")} />
+          <Pending entry={entry("sockets")} />
+          <Pending entry={entry("cpu")} />
         </Row>
-      ))}
-      {unused.map((d) => (
-        <Row
-          key={`unused:${d.key}`}
-          label={d.key}
-          actions={
-            readOnly ? undefined : (
-              <Button
-                accent
-                label="Supprimer"
-                disabled={busy}
-                onClick={() =>
-                  confirmed((run, dismiss) => confirmDeleteUnused(r, d.key, describeDisk(d), run, dismiss), {
-                    set: {},
-                    del: [d.key],
-                  })
-                }
-              />
-            )
-          }
-        >
-          {describeDisk(d)} (non utilisé)
+        <Row label="Mémoire" actions={edit({ kind: "memory" })}>
+          {effective(run, "memory") ?? "-"} Mio
+          {type === "qemu" && effective(run, "balloon") !== undefined && `, ballooning ${effective(run, "balloon")}`}
+          {type === "lxc" && `, swap ${effective(run, "swap") ?? "-"} Mio`}
+          <Pending entry={entry("memory")} />
+          <Pending entry={entry("swap")} />
+          <Pending entry={entry("balloon")} />
         </Row>
-      ))}
-      {!readOnly && (
-        <div style={{ display: "flex", gap: 8, margin: "4px 0 8px" }}>
-          <Button outlined label="Ajouter un disque" disabled={busy} onClick={() => setDialog({ kind: "disk-add" })} />
-          <Button outlined label="Ajouter une carte réseau" onClick={() => setDialog({ kind: "net" })} />
-        </div>
-      )}
-      {type === "qemu" &&
-        cds.map((d) => (
+        {volumes.map((d) => (
           <Row
-            key={`cd:${d.key}`}
-            label={`CD (${d.key})`}
+            key={`disk:${d.key}`}
+            label={d.key}
             actions={
               readOnly ? undefined : (
                 <>
-                  <Button outlined label="Changer d’ISO" onClick={() => setDialog({ kind: "cd", driveKey: d.key })} />
-                  <Button
-                    outlined
-                    label="Éjecter"
-                    disabled={busy || d.volume === "none"}
-                    onClick={() => void mutate({ set: { [d.key]: "none,media=cdrom" }, del: [] })}
-                  />
+                  {isDiskKey(type, d.key) && (
+                    <Button
+                      label="Agrandir"
+                      disabled={busy}
+                      onClick={() => setDialog({ kind: "disk-resize", disk: d })}
+                    />
+                  )}
+                  {d.key !== "rootfs" && isDiskKey(type, d.key) && (
+                    <Button
+                      accent
+                      label="Détacher"
+                      disabled={busy}
+                      onClick={() =>
+                        confirmed((run, dismiss) => confirmDetach(r, d.key, run, dismiss), { set: {}, del: [d.key] })
+                      }
+                    />
+                  )}
                 </>
               )
             }
           >
-            {shownDisk(d).volume === "none" ? "vide" : describeDisk(shownDisk(d))}
+            {describeDisk(shownDisk(d))}
             <Pending entry={entry(d.key)} />
           </Row>
         ))}
-      {type === "qemu" && cds.length === 0 && !readOnly && (
-        <Row
-          label="CD"
-          actions={<Button outlined label="Changer d’ISO" onClick={() => setDialog({ kind: "cd", driveKey: null })} />}
-        >
-          aucun lecteur
-        </Row>
-      )}
-      {disks
-        .filter((d) => isCloudInit(d))
-        .map((d) => (
-          <Row key={`ci:${d.key}`} label={d.key}>
-            Cloud-init (lecture seule)
+        {unused.map((d) => (
+          <Row
+            key={`unused:${d.key}`}
+            label={d.key}
+            actions={
+              readOnly ? undefined : (
+                <Button
+                  accent
+                  label="Supprimer"
+                  disabled={busy}
+                  onClick={() =>
+                    confirmed((run, dismiss) => confirmDeleteUnused(r, d.key, describeDisk(d), run, dismiss), {
+                      set: {},
+                      del: [d.key],
+                    })
+                  }
+                />
+              )
+            }
+          >
+            {describeDisk(d)} (non utilisé)
           </Row>
         ))}
-      {nets.map((n) => (
-        <Row key={`net:${n.key}`} label={n.key} actions={edit({ kind: "net", existing: n })}>
-          {describeNet(runNets.find((x) => x.key === n.key) ?? n)}
-          {n.options.name !== undefined && `, ${n.options.name}`}
-          {n.options.ip !== undefined && `, ${n.options.ip}`}
-          <Pending entry={entry(n.key)} />
-        </Row>
-      ))}
-      {type === "qemu" && (
-        <>
-          {kv(
-            "BIOS",
-            "bios",
-            { key: "bios", label: "BIOS", kind: "select", options: ["seabios", "ovmf"], optional: true },
-            "seabios",
-          )}
-          {kv(
-            "Machine",
-            "machine",
-            { key: "machine", label: "Machine", kind: "select", options: ctx.caps?.machines ?? [], optional: true },
-            "défaut",
-          )}
-          {kv(
-            "Contrôleur SCSI",
-            "scsihw",
-            { key: "scsihw", label: "Contrôleur SCSI", kind: "select", options: SCSIHW, optional: true },
-            "défaut",
-          )}
-        </>
-      )}
-      {config.entries
-        .filter((e) => /^(hostpci|usb|serial)\d+$/.test(e.key))
-        .map((e) => (
-          <Row key={`ro:${e.key}`} label={e.key}>
-            {effective(config, e.key) ?? "-"} (lecture seule)
+        {type === "qemu" &&
+          cds.map((d) => (
+            <Row
+              key={`cd:${d.key}`}
+              label={`CD (${d.key})`}
+              actions={
+                readOnly ? undefined : (
+                  <>
+                    <Button label="Changer d’ISO" onClick={() => setDialog({ kind: "cd", driveKey: d.key })} />
+                    <Button
+                      label="Éjecter"
+                      disabled={busy || d.volume === "none"}
+                      onClick={() => void mutate({ set: { [d.key]: "none,media=cdrom" }, del: [] })}
+                    />
+                  </>
+                )
+              }
+            >
+              {shownDisk(d).volume === "none" ? "vide" : describeDisk(shownDisk(d))}
+              <Pending entry={entry(d.key)} />
+            </Row>
+          ))}
+        {type === "qemu" && cds.length === 0 && !readOnly && (
+          <Row
+            label="CD"
+            actions={<Button label="Changer d’ISO" onClick={() => setDialog({ kind: "cd", driveKey: null })} />}
+          >
+            aucun lecteur
+          </Row>
+        )}
+        {disks
+          .filter((d) => isCloudInit(d))
+          .map((d) => (
+            <Row key={`ci:${d.key}`} label={d.key}>
+              Cloud-init (lecture seule)
+            </Row>
+          ))}
+        {nets.map((n) => (
+          <Row key={`net:${n.key}`} label={n.key} actions={edit({ kind: "net", existing: n })}>
+            {describeNet(runNets.find((x) => x.key === n.key) ?? n)}
+            {n.options.name !== undefined && `, ${n.options.name}`}
+            {n.options.ip !== undefined && `, ${n.options.ip}`}
+            <Pending entry={entry(n.key)} />
           </Row>
         ))}
+        {type === "qemu" && (
+          <>
+            {kv(
+              "BIOS",
+              "bios",
+              { key: "bios", label: "BIOS", kind: "select", options: ["seabios", "ovmf"], optional: true },
+              "seabios",
+            )}
+            {kv(
+              "Machine",
+              "machine",
+              { key: "machine", label: "Machine", kind: "select", options: ctx.caps?.machines ?? [], optional: true },
+              "défaut",
+            )}
+            {kv(
+              "Contrôleur SCSI",
+              "scsihw",
+              { key: "scsihw", label: "Contrôleur SCSI", kind: "select", options: SCSIHW, optional: true },
+              "défaut",
+            )}
+          </>
+        )}
+        {config.entries
+          .filter((e) => /^(hostpci|usb|serial)\d+$/.test(e.key))
+          .map((e) => (
+            <Row key={`ro:${e.key}`} label={e.key}>
+              {effective(config, e.key) ?? "-"} (lecture seule)
+            </Row>
+          ))}
+      </ItemTable>
+      {!readOnly && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
+          <Button label="+ Ajouter un disque" disabled={busy} onClick={() => setDialog({ kind: "disk-add" })} />
+          <Button label="+ Ajouter une carte réseau" onClick={() => setDialog({ kind: "net" })} />
+        </div>
+      )}
       {dialog?.kind === "cpu" && <CpuDialog ctx={ctx} onClose={close} />}
       {dialog?.kind === "memory" && <MemoryDialog ctx={ctx} onClose={close} />}
       {dialog?.kind === "disk-add" && <DiskAddDialog ctx={ctx} onClose={close} />}

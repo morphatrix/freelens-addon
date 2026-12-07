@@ -17,6 +17,7 @@ import {
 } from "../config-edit";
 import { uiError } from "../format";
 import { CONFIG_TASK_TYPES, relatedTaskKey } from "../related-tasks";
+import { UiScope } from "./ui";
 
 import type { DiskInfo, GuestConfig, NetInfo, NodeCaps, PveResource, PveTask } from "../../common/types";
 import type { IpcLike } from "../store";
@@ -156,28 +157,30 @@ function DialogShell({
   const canRun = problem === null && !unchanged && !running;
   return (
     <Dialog isOpen close={onClose} modal>
-      <div style={{ width: 480, maxWidth: "90vw" }}>
-        <Wizard header={<h5 style={{ margin: 0 }}>{title}</h5>} done={onClose}>
-          <WizardStep
-            title={title}
-            prevLabel="Annuler"
-            nextLabel={submitLabel}
-            disabledNext={!canRun}
-            waiting={running}
-            next={() => {
-              if (canRun) void start();
-              // The dialog closes itself on success: the wizard must not close it on a failure.
-              return false;
-            }}
-          >
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              {children}
-              {problem !== null && <div style={errorStyle}>{uiError(problem)}</div>}
-              {error !== null && <div style={errorStyle}>{error}</div>}
-            </div>
-          </WizardStep>
-        </Wizard>
-      </div>
+      <UiScope>
+        <div style={{ width: 480, maxWidth: "90vw" }}>
+          <Wizard header={<h5 style={{ margin: 0 }}>{title}</h5>} done={onClose}>
+            <WizardStep
+              title={title}
+              prevLabel="Annuler"
+              nextLabel={submitLabel}
+              disabledNext={!canRun}
+              waiting={running}
+              next={() => {
+                if (canRun) void start();
+                // The dialog closes itself on success: the wizard must not close it on a failure.
+                return false;
+              }}
+            >
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                {children}
+                {problem !== null && <div style={errorStyle}>{uiError(problem)}</div>}
+                {error !== null && <div style={errorStyle}>{error}</div>}
+              </div>
+            </WizardStep>
+          </Wizard>
+        </div>
+      </UiScope>
     </Dialog>
   );
 }

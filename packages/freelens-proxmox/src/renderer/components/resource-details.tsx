@@ -15,13 +15,16 @@ import { confirmAction, confirmTemplate } from "./confirm";
 import { HardwareSection } from "./hardware-section";
 import { NetworkPanel } from "./network-panel";
 import { OptionsSection } from "./options-section";
+import { TYPE_LABEL } from "./resource-table";
 import { SnapshotsSection } from "./snapshots-section";
 import { StorageContentPanel } from "./storage-content-panel";
+import { Gauge, InfoGrid, StatusPill, UiScope } from "./ui";
 
 import type { GuestAction, NodeCaps, PveResource, PveTask } from "../../common/types";
 import type { IpcLike } from "../store";
+import type { InfoItem } from "./ui";
 
-const { Button, Drawer, DrawerItem, Notifications, Spinner } = Renderer.Component;
+const { Button, Drawer, Notifications, Spinner } = Renderer.Component;
 
 export interface ResourceDetailsProps {
   resource: PveResource | undefined;
@@ -92,11 +95,11 @@ function GuestLifecycle({ ipc, hostId, resource: r, caps, protection, onTask }: 
   return (
     <div style={{ marginTop: 16 }}>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-        <Button outlined label="Cloner" disabled={busy} onClick={() => setDialog("clone")} />
+        <Button label="Cloner" disabled={busy} onClick={() => setDialog("clone")} />
         {r.status === "stopped" && r.template !== true && (
-          <Button outlined label="Convertir en modèle" disabled={busy} onClick={toTemplate} />
+          <Button label="Convertir en modèle" disabled={busy} onClick={toTemplate} />
         )}
-        {canMigrate && <Button outlined label="Migrer" disabled={busy} onClick={() => setDialog("migrate")} />}
+        {canMigrate && <Button label="Migrer" disabled={busy} onClick={() => setDialog("migrate")} />}
         <Button accent label="Supprimer" disabled={busy || blocker !== null} onClick={() => setDialog("destroy")} />
       </div>
       {blocker !== null && (
@@ -186,6 +189,35 @@ function GuestConfigSections({ ipc, hostId, resource: r, tasks, onTask }: GuestC
   );
 }
 
+const withGauge = (text: string, used: number | undefined, total: number | undefined): InfoItem["value"] => (
+  <>
+    {text}
+    <Gauge used={used} total={total} />
+  </>
+);
+
+/** Cells of the info grid: those that mean something for the resource. */
+function infoItems(r: PveResource): InfoItem[] {
+  const cpu = `${formatPercent(r.cpu)}${r.maxcpu !== undefined ? ` (${r.maxcpu} vCPU)` : ""}`;
+  const mem = `${formatBytes(r.mem)} / ${formatBytes(r.maxmem)}`;
+  const disk = `${formatBytes(r.disk)} / ${formatBytes(r.maxdisk)}`;
+  const items: InfoItem[] = [];
+  if (r.vmid !== undefined) items.push({ label: "ID", value: r.vmid });
+  items.push(
+    { label: "Nœud", value: r.node },
+    { label: "CPU", value: withGauge(cpu, r.cpu, r.cpu === undefined ? undefined : 1), title: cpu },
+    { label: "Mémoire", value: withGauge(mem, r.mem, r.maxmem), title: mem },
+    { label: "Disque", value: withGauge(disk, r.disk, r.maxdisk), title: disk },
+    { label: "Uptime", value: formatUptime(r.uptime) },
+  );
+  if (r.netin !== undefined) items.push({ label: "Réseau entrant", value: formatBytes(r.netin) });
+  if (r.netout !== undefined) items.push({ label: "Réseau sortant", value: formatBytes(r.netout) });
+  if (r.tags && r.tags.length > 0) items.push({ label: "Tags", value: r.tags.join(", "), wide: true });
+  if (r.storage) items.push({ label: "Stockage", value: r.storage });
+  if (r.content) items.push({ label: "Contenu", value: r.content, wide: true });
+  return items;
+}
+
 export function ResourceDetails({
   resource,
   ipc,
@@ -229,130 +261,115 @@ export function ResourceDetails({
   const anyGuest = r !== undefined && (r.type === "qemu" || r.type === "lxc") && r.vmid !== undefined;
   const guest = anyGuest && !r.template;
   return (
-    <Drawer open={r !== undefined} title={r?.name ?? ""} onClose={onClose} size="520px">
+    <Drawer open={r !== undefined} title={r?.name ?? ""} onClose={onClose} size="640px">
       {r && (
-        <div style={{ padding: "var(--padding)" }}>
-          <DrawerItem name="État">
-            <span style={{ color: stateColor(r.status) }}>{stateLabel(r.status)}</span>
-          </DrawerItem>
-          {r.vmid !== undefined && <DrawerItem name="ID">{r.vmid}</DrawerItem>}
-          <DrawerItem name="Nœud">{r.node}</DrawerItem>
-          <DrawerItem name="CPU">
-            {formatPercent(r.cpu)}
-            {r.maxcpu !== undefined ? ` (${r.maxcpu} vCPU)` : ""}
-          </DrawerItem>
-          <DrawerItem name="Mémoire">
-            {formatBytes(r.mem)} / {formatBytes(r.maxmem)}
-          </DrawerItem>
-          <DrawerItem name="Disque">
-            {formatBytes(r.disk)} / {formatBytes(r.maxdisk)}
-          </DrawerItem>
-          <DrawerItem name="Uptime">{formatUptime(r.uptime)}</DrawerItem>
-          {r.netin !== undefined && <DrawerItem name="Réseau entrant">{formatBytes(r.netin)}</DrawerItem>}
-          {r.netout !== undefined && <DrawerItem name="Réseau sortant">{formatBytes(r.netout)}</DrawerItem>}
-          {r.tags && r.tags.length > 0 && <DrawerItem name="Tags">{r.tags.join(", ")}</DrawerItem>}
-          {r.storage && <DrawerItem name="Stockage">{r.storage}</DrawerItem>}
-          {r.content && <DrawerItem name="Contenu">{r.content}</DrawerItem>}
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 16 }}>
-            {availableActions(r).map((a) => (
-              <Button
-                key={a}
-                primary={a === "start" || a === "resume"}
-                outlined={!(a === "start" || a === "resume")}
-                label={actionLabel(a)}
-                disabled={busy}
-                onClick={() => trigger(r, a)}
-              />
-            ))}
-            {r.type === "node" && r.status === "online" && (
-              <Button outlined label="Shell" disabled={busy} onClick={() => onShell(r)} />
-            )}
-            {(r.type === "qemu" || r.type === "lxc") && r.status === "running" && (
-              <Button outlined label="Console" disabled={busy} onClick={() => onConsole(r)} />
-            )}
+        <UiScope>
+          <div style={{ padding: "var(--padding)" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
+              <StatusPill label={stateLabel(r.status)} color={stateColor(r.status)} />
+              <span style={{ color: "var(--textColorSecondary)" }}>{TYPE_LABEL[r.type]}</span>
+            </div>
+            <InfoGrid items={infoItems(r)} />
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 16 }}>
+              {availableActions(r).map((a) => (
+                <Button
+                  key={a}
+                  primary={a === "start" || a === "resume"}
+                  label={actionLabel(a)}
+                  disabled={busy}
+                  onClick={() => trigger(r, a)}
+                />
+              ))}
+              {r.type === "node" && r.status === "online" && (
+                <Button label="Shell" disabled={busy} onClick={() => onShell(r)} />
+              )}
+              {(r.type === "qemu" || r.type === "lxc") && r.status === "running" && (
+                <Button label="Console" disabled={busy} onClick={() => onConsole(r)} />
+              )}
+              {guest && hostId !== undefined && (
+                <BackupNowButton
+                  key={`backup-now:${hostId}/${r.id}`}
+                  ipc={ipc}
+                  hostId={hostId}
+                  resource={r}
+                  onTask={onTask}
+                />
+              )}
+            </div>
             {guest && hostId !== undefined && (
-              <BackupNowButton
-                key={`backup-now:${hostId}/${r.id}`}
+              <CollapsibleSection id="snapshots" title="Snapshots">
+                <SnapshotsSection
+                  key={`snapshots:${hostId}/${r.id}`}
+                  ipc={ipc}
+                  hostId={hostId}
+                  resource={r}
+                  tasks={tasks}
+                  onTask={onTask}
+                />
+              </CollapsibleSection>
+            )}
+            {anyGuest && hostId !== undefined && (
+              <GuestConfigSections
+                key={`config:${hostId}/${r.id}`}
                 ipc={ipc}
                 hostId={hostId}
                 resource={r}
+                tasks={tasks}
                 onTask={onTask}
               />
+            )}
+            {guest && hostId !== undefined && r.vmid !== undefined && (
+              <CollapsibleSection id="firewall" title="Pare-feu">
+                <FirewallSection
+                  key={`firewall:${hostId}/${r.id}`}
+                  ipc={ipc}
+                  hostId={hostId}
+                  node={r.node}
+                  type={r.type === "lxc" ? "lxc" : "qemu"}
+                  vmid={r.vmid}
+                />
+              </CollapsibleSection>
+            )}
+            {hostId !== undefined && r.type === "storage" && (
+              <CollapsibleSection id="content" title="Contenu">
+                <StorageContentPanel
+                  key={`content:${hostId}/${r.id}`}
+                  ipc={ipc}
+                  hostId={hostId}
+                  resource={r}
+                  resources={resources}
+                  tasks={tasks}
+                  onTask={onTask}
+                />
+              </CollapsibleSection>
+            )}
+            {hostId !== undefined && r.type === "node" && (
+              <CollapsibleSection id="network" title="Réseau">
+                <NetworkPanel
+                  key={`network:${hostId}/${r.id}`}
+                  ipc={ipc}
+                  hostId={hostId}
+                  resource={r}
+                  tasks={tasks}
+                  onTask={onTask}
+                />
+              </CollapsibleSection>
+            )}
+            {hostId !== undefined && (guest || (r.type === "storage" && r.content?.split(",").includes("backup"))) && (
+              <CollapsibleSection id="backups" title="Sauvegardes">
+                <BackupsSection
+                  key={`backups:${hostId}/${r.id}`}
+                  ipc={ipc}
+                  hostId={hostId}
+                  resource={r}
+                  resources={resources}
+                  tasks={tasks}
+                  onTask={onTask}
+                />
+              </CollapsibleSection>
             )}
           </div>
-          {guest && hostId !== undefined && (
-            <CollapsibleSection id="snapshots" title="Snapshots">
-              <SnapshotsSection
-                key={`snapshots:${hostId}/${r.id}`}
-                ipc={ipc}
-                hostId={hostId}
-                resource={r}
-                tasks={tasks}
-                onTask={onTask}
-              />
-            </CollapsibleSection>
-          )}
-          {anyGuest && hostId !== undefined && (
-            <GuestConfigSections
-              key={`config:${hostId}/${r.id}`}
-              ipc={ipc}
-              hostId={hostId}
-              resource={r}
-              tasks={tasks}
-              onTask={onTask}
-            />
-          )}
-          {guest && hostId !== undefined && r.vmid !== undefined && (
-            <CollapsibleSection id="firewall" title="Pare-feu">
-              <FirewallSection
-                key={`firewall:${hostId}/${r.id}`}
-                ipc={ipc}
-                hostId={hostId}
-                node={r.node}
-                type={r.type === "lxc" ? "lxc" : "qemu"}
-                vmid={r.vmid}
-              />
-            </CollapsibleSection>
-          )}
-          {hostId !== undefined && r.type === "storage" && (
-            <CollapsibleSection id="content" title="Contenu">
-              <StorageContentPanel
-                key={`content:${hostId}/${r.id}`}
-                ipc={ipc}
-                hostId={hostId}
-                resource={r}
-                resources={resources}
-                tasks={tasks}
-                onTask={onTask}
-              />
-            </CollapsibleSection>
-          )}
-          {hostId !== undefined && r.type === "node" && (
-            <CollapsibleSection id="network" title="Réseau">
-              <NetworkPanel
-                key={`network:${hostId}/${r.id}`}
-                ipc={ipc}
-                hostId={hostId}
-                resource={r}
-                tasks={tasks}
-                onTask={onTask}
-              />
-            </CollapsibleSection>
-          )}
-          {hostId !== undefined && (guest || (r.type === "storage" && r.content?.split(",").includes("backup"))) && (
-            <CollapsibleSection id="backups" title="Sauvegardes">
-              <BackupsSection
-                key={`backups:${hostId}/${r.id}`}
-                ipc={ipc}
-                hostId={hostId}
-                resource={r}
-                resources={resources}
-                tasks={tasks}
-                onTask={onTask}
-              />
-            </CollapsibleSection>
-          )}
-        </div>
+        </UiScope>
       )}
     </Drawer>
   );

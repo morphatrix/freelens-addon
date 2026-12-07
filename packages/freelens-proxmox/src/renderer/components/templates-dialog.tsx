@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { IPC_STORAGE } from "../../common/ipc-storage";
 import { uiError } from "../format";
 import { column, Errors, Field, stringOptions } from "./guest-fields";
+import { UiScope } from "./ui";
 
 import type { AplEntry } from "../../common/storage-content";
 import type { IpcLike } from "../store";
@@ -63,66 +64,68 @@ export function TemplatesDialog({ ipc, hostId, node, storage, storages, onClose,
 
   return (
     <Dialog isOpen close={onClose} modal>
-      <div style={{ width: 560, maxWidth: "90vw" }}>
-        <Wizard header={<h5 style={{ margin: 0 }}>Templates CT de {node}</h5>} done={onClose}>
-          <WizardStep
-            title="Templates"
-            prevLabel="Annuler"
-            nextLabel="Télécharger"
-            disabledNext={!canRun}
-            waiting={running}
-            next={() => {
-              void start();
-              return false;
-            }}
-          >
-            <div style={column}>
-              {list === null && error === null && (
-                <div>
-                  <Spinner /> Chargement des templates...
-                </div>
-              )}
-              {list !== null && (
-                <>
-                  <Field label="Filtre">
-                    <Input value={filter} onChange={setFilter} placeholder="debian, ubuntu..." />
-                  </Field>
-                  <div style={{ maxHeight: 260, overflow: "auto" }}>
-                    {shown.length === 0 && <div style={{ color: "var(--textColorSecondary)" }}>Aucun template</div>}
-                    {shown.map((e) => (
-                      <label
-                        key={`apl:${e.template}`}
-                        style={{ display: "flex", gap: 8, padding: "2px 0", cursor: "pointer" }}
-                      >
-                        <input
-                          type="radio"
-                          name="apl-template"
-                          checked={e.template === template}
-                          onChange={() => setTemplate(e.template)}
-                        />
-                        <span>
-                          {e.template}
-                          {e.headline !== "" && (
-                            <span style={{ color: "var(--textColorSecondary)" }}> : {e.headline}</span>
-                          )}
-                        </span>
-                      </label>
-                    ))}
+      <UiScope>
+        <div style={{ width: 560, maxWidth: "90vw" }}>
+          <Wizard header={<h5 style={{ margin: 0 }}>Templates CT de {node}</h5>} done={onClose}>
+            <WizardStep
+              title="Templates"
+              prevLabel="Annuler"
+              nextLabel="Télécharger"
+              disabledNext={!canRun}
+              waiting={running}
+              next={() => {
+                void start();
+                return false;
+              }}
+            >
+              <div style={column}>
+                {list === null && error === null && (
+                  <div>
+                    <Spinner /> Chargement des templates...
                   </div>
-                  <Field label="Stockage cible">
-                    <Select
-                      value={target}
-                      options={stringOptions(storages)}
-                      onChange={(o) => o && setTarget(o.value)}
-                    />
-                  </Field>
-                </>
-              )}
-              <Errors list={error === null ? [] : [error]} />
-            </div>
-          </WizardStep>
-        </Wizard>
-      </div>
+                )}
+                {list !== null && (
+                  <>
+                    <Field label="Filtre">
+                      <Input value={filter} onChange={setFilter} placeholder="debian, ubuntu..." />
+                    </Field>
+                    <div style={{ maxHeight: 260, overflow: "auto" }}>
+                      {shown.length === 0 && <div style={{ color: "var(--textColorSecondary)" }}>Aucun template</div>}
+                      {shown.map((e) => (
+                        <label
+                          key={`apl:${e.template}`}
+                          style={{ display: "flex", gap: 8, padding: "2px 0", cursor: "pointer" }}
+                        >
+                          <input
+                            type="radio"
+                            name="apl-template"
+                            checked={e.template === template}
+                            onChange={() => setTemplate(e.template)}
+                          />
+                          <span>
+                            {e.template}
+                            {e.headline !== "" && (
+                              <span style={{ color: "var(--textColorSecondary)" }}> : {e.headline}</span>
+                            )}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                    <Field label="Stockage cible">
+                      <Select
+                        value={target}
+                        options={stringOptions(storages)}
+                        onChange={(o) => o && setTarget(o.value)}
+                      />
+                    </Field>
+                  </>
+                )}
+                <Errors list={error === null ? [] : [error]} />
+              </div>
+            </WizardStep>
+          </Wizard>
+        </div>
+      </UiScope>
     </Dialog>
   );
 }

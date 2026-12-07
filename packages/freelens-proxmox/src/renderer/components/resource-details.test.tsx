@@ -130,7 +130,7 @@ describe("ResourceDetails", () => {
     render(<ResourceDetails resource={{ ...vm, status: "stopped", template: true }} {...props(ipcWith())} />);
     expect(await screen.findByText("Matériel")).toBeTruthy();
     expect(screen.queryAllByText("Modifier")).toHaveLength(0);
-    expect(screen.queryByText("Ajouter un disque")).toBeNull();
+    expect(screen.queryByText("+ Ajouter un disque")).toBeNull();
   });
 
   it("offers edit buttons for a VM", async () => {
@@ -138,6 +138,6 @@ describe("ResourceDetails", () => {
     render(<ResourceDetails resource={vm} {...props(ipcWith())} />);
     await screen.findByText("Matériel");
     expect(screen.getAllByText("Modifier").length).toBeGreaterThan(0);
-    expect(screen.getByText("Ajouter un disque")).toBeTruthy();
+    expect(screen.getByText("+ Ajouter un disque")).toBeTruthy();
   });
 });

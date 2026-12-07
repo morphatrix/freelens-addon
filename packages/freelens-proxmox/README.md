@@ -2,7 +2,7 @@
 
 Extension Freelens (API v2, Freelens 2.1.0) pour hotes Proxmox VE.
 
-## Fonctionnalites 0.6.5
+## Fonctionnalites 0.7.0
 
 - Hotes Proxmox ajoutes par jeton API.
 - Arbre et tableau : noeuds, VM, CT, stockages, avec CPU, memoire, disque et uptime (rafraichis toutes les 5 s).
@@ -14,7 +14,8 @@ Extension Freelens (API v2, Freelens 2.1.0) pour hotes Proxmox VE.
 - Edition de la configuration d un invite : processeur, memoire, disques, cartes reseau et options, avec controle du digest.
 - Contenu d un stockage : liste groupee (ISO, templates CT, disques, sauvegardes...), televersement d ISO avec progression, telechargement depuis une URL (somme de controle facultative), templates CT, suppression avec confirmation.
 - Reseau d un noeud : interfaces, creation, modification et suppression de bridge, VLAN et bond, diff des changements en attente, « Appliquer » et « Annuler les changements » avec confirmation et avertissement si l interface de l adresse de l hote est touchee.
-- Fiche de detail : boutons d action contoures (rouges pour les suppressions) et sections repliables (etat memorise), seul « Cycle de vie » est ouvert au premier affichage.
+- Fiche de detail (tiroir de 640 px) : en-tete avec etat, grille d informations compacte avec jauges CPU, memoire et disque, boutons d action (rouges pour les suppressions), listes alignees (materiel, options, snapshots, sauvegardes, contenu de stockage, interfaces reseau) et formulaires aux champs bordes ; sections repliables (etat memorise), seul « Cycle de vie » est ouvert au premier affichage.
+- Tableau utilisable tiroir ouvert : colonne Etat de largeur fixe avec pastille, defilement horizontal en dessous de 820 px.
 
 ## Administration 0.6.0
 
@@ -44,8 +45,8 @@ Extension Freelens (API v2, Freelens 2.1.0) pour hotes Proxmox VE.
 
 ## Installation
 
-1. `pnpm install && pnpm build && pnpm pack` produit `freelens-proxmox-0.6.5.tgz`.
-2. Dans Freelens, ouvrir Extensions, installer le tgz depuis le chemin `freelens-proxmox-0.6.5.tgz`.
+1. `pnpm install && pnpm build && pnpm pack` produit `freelens-proxmox-0.7.0.tgz`.
+2. Dans Freelens, ouvrir Extensions, installer le tgz depuis le chemin `freelens-proxmox-0.7.0.tgz`.
 3. Cliquer sur Enable (tarball local, sans checksum).
 
 ## Creer le jeton
@@ -80,3 +81,4 @@ pveum user delete freelens@pve
 - 0.4 : creation et edition (fait)
 - 0.5 : stockage et reseau (fait)
 - 0.6 : administration (0.6.4 : console VNC detachable ; 0.6.5 : lisibilite de la fiche)
+- 0.7 : polish de l interface (kit UI, grille d informations, listes alignees, formulaires)

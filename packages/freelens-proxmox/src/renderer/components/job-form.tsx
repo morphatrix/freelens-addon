@@ -3,6 +3,7 @@ import { useState } from "react";
 import { IPC } from "../../common/types";
 import { isJobComment, isSchedule, isStorageName, isVmid, parseRetention, RETENTION_KEYS } from "../../common/validate";
 import { uiError } from "../format";
+import { FormRow, UiScope } from "./ui";
 
 import type { BackupCompress, BackupJob, BackupJobDraft, BackupMode, PveResource, Retention } from "../../common/types";
 import type { IpcLike } from "../store";
@@ -43,12 +44,7 @@ export const RETENTION_LABELS: Record<(typeof RETENTION_KEYS)[number], string> =
 const errorStyle = { color: "var(--colorError)" } as const;
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <span style={{ color: "var(--textColorSecondary)" }}>{label}</span>
-      {children}
-    </label>
-  );
+  return <FormRow label={label}>{children}</FormRow>;
 }
 
 /** Retention from the six text fields: empty means absent, null when a field is not an integer 0-1000. */
@@ -151,82 +147,86 @@ export function JobForm({ ipc, hostId, job, resources, onClose, onSaved }: JobFo
 
   return (
     <Dialog isOpen close={onClose} modal>
-      <div style={{ width: 520, maxWidth: "90vw", maxHeight: "85vh", overflow: "auto" }}>
-        <Wizard
-          header={<h5 style={{ margin: 0 }}>{job ? `Modifier le job ${job.id}` : "Nouveau job de sauvegarde"}</h5>}
-          done={onClose}
-        >
-          <WizardStep
-            title="Job"
-            prevLabel="Annuler"
-            nextLabel="Enregistrer"
-            disabledNext={!canSave}
-            waiting={running}
-            next={() => {
-              void save();
-              // The dialog closes itself once saved: the wizard must not close it on a failure.
-              return false;
-            }}
+      <UiScope>
+        <div style={{ width: 520, maxWidth: "90vw", maxHeight: "85vh", overflow: "auto" }}>
+          <Wizard
+            header={<h5 style={{ margin: 0 }}>{job ? `Modifier le job ${job.id}` : "Nouveau job de sauvegarde"}</h5>}
+            done={onClose}
           >
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              <Field label="Planification">
-                <Input value={schedule} onChange={setSchedule} placeholder="sun 01:00" />
-              </Field>
-              <div style={{ color: "var(--textColorSecondary)" }}>Exemples : sun 01:00, *&#47;6:00, mon..fri 22:30</div>
-              <Field label="Stockage">
-                <Select
-                  value={storage}
-                  options={storageNames.map((s) => ({ value: s, label: s }))}
-                  onChange={(o) => o && setStorage(o.value)}
-                />
-              </Field>
-              <Checkbox label="Toutes les VM et CT" value={all} onChange={setAll} />
-              {!all && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 160, overflow: "auto" }}>
-                  {guests.length === 0 && extra.length === 0 && <span>Aucun invité</span>}
-                  {guests.map((g) => (
-                    <Checkbox
-                      key={g.id}
-                      label={`${g.vmid} ${g.name} (${g.type})`}
-                      value={vmids.includes(g.vmid as number)}
-                      onChange={(on) => toggle(g.vmid as number, on)}
-                    />
-                  ))}
-                  {extra.map((v) => (
-                    <Checkbox key={v} label={`${v} (introuvable)`} value onChange={(on) => toggle(v, on)} />
-                  ))}
-                </div>
-              )}
-              <Field label="Mode">
-                <Select value={mode} options={MODES} onChange={(o) => o && setMode(o.value)} />
-              </Field>
-              {mayInterrupt && (
+            <WizardStep
+              title="Job"
+              prevLabel="Annuler"
+              nextLabel="Enregistrer"
+              disabledNext={!canSave}
+              waiting={running}
+              next={() => {
+                void save();
+                // The dialog closes itself once saved: the wizard must not close it on a failure.
+                return false;
+              }}
+            >
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <Field label="Planification">
+                  <Input value={schedule} onChange={setSchedule} placeholder="sun 01:00" />
+                </Field>
                 <div style={{ color: "var(--textColorSecondary)" }}>
-                  En mode {mode === "stop" ? "Arrêt" : "Suspension"}, les invités en marche sont{" "}
-                  {mode === "stop" ? "arrêtés" : "suspendus"} pendant la sauvegarde.
+                  Exemples : sun 01:00, *&#47;6:00, mon..fri 22:30
                 </div>
-              )}
-              <Field label="Compression">
-                <Select value={compress} options={COMPRESSIONS} onChange={(o) => o && setCompress(o.value)} />
-              </Field>
-              <div>Rétention (vide : non définie)</div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
-                {RETENTION_KEYS.map((k) => (
-                  <Field key={k} label={RETENTION_LABELS[k]}>
-                    <Input value={fields[k] ?? ""} onChange={(v) => setFields((cur) => ({ ...cur, [k]: v }))} />
-                  </Field>
-                ))}
+                <Field label="Stockage">
+                  <Select
+                    value={storage}
+                    options={storageNames.map((s) => ({ value: s, label: s }))}
+                    onChange={(o) => o && setStorage(o.value)}
+                  />
+                </Field>
+                <Checkbox label="Toutes les VM et CT" value={all} onChange={setAll} />
+                {!all && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 160, overflow: "auto" }}>
+                    {guests.length === 0 && extra.length === 0 && <span>Aucun invité</span>}
+                    {guests.map((g) => (
+                      <Checkbox
+                        key={g.id}
+                        label={`${g.vmid} ${g.name} (${g.type})`}
+                        value={vmids.includes(g.vmid as number)}
+                        onChange={(on) => toggle(g.vmid as number, on)}
+                      />
+                    ))}
+                    {extra.map((v) => (
+                      <Checkbox key={v} label={`${v} (introuvable)`} value onChange={(on) => toggle(v, on)} />
+                    ))}
+                  </div>
+                )}
+                <Field label="Mode">
+                  <Select value={mode} options={MODES} onChange={(o) => o && setMode(o.value)} />
+                </Field>
+                {mayInterrupt && (
+                  <div style={{ color: "var(--textColorSecondary)" }}>
+                    En mode {mode === "stop" ? "Arrêt" : "Suspension"}, les invités en marche sont{" "}
+                    {mode === "stop" ? "arrêtés" : "suspendus"} pendant la sauvegarde.
+                  </div>
+                )}
+                <Field label="Compression">
+                  <Select value={compress} options={COMPRESSIONS} onChange={(o) => o && setCompress(o.value)} />
+                </Field>
+                <div>Rétention (vide : non définie)</div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 8 }}>
+                  {RETENTION_KEYS.map((k) => (
+                    <Field key={k} label={RETENTION_LABELS[k]}>
+                      <Input value={fields[k] ?? ""} onChange={(v) => setFields((cur) => ({ ...cur, [k]: v }))} />
+                    </Field>
+                  ))}
+                </div>
+                <Field label="Commentaire">
+                  <Input value={comment} onChange={setComment} placeholder="Facultatif" />
+                </Field>
+                <Checkbox label="Actif" value={enabled} onChange={setEnabled} />
+                {hint !== null && <div style={errorStyle}>{hint}</div>}
+                {error !== null && <div style={errorStyle}>{error}</div>}
               </div>
-              <Field label="Commentaire">
-                <Input value={comment} onChange={setComment} placeholder="Facultatif" />
-              </Field>
-              <Checkbox label="Actif" value={enabled} onChange={setEnabled} />
-              {hint !== null && <div style={errorStyle}>{hint}</div>}
-              {error !== null && <div style={errorStyle}>{error}</div>}
-            </div>
-          </WizardStep>
-        </Wizard>
-      </div>
+            </WizardStep>
+          </Wizard>
+        </div>
+      </UiScope>
     </Dialog>
   );
 }

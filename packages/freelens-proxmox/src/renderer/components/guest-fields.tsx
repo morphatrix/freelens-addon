@@ -2,6 +2,7 @@ import { Renderer } from "@freelensapp/extensions";
 import { useEffect, useState } from "react";
 import { IPC } from "../../common/types";
 import { uiError } from "../format";
+import { FormRow, UiScope } from "./ui";
 
 import type { NodeCaps } from "../../common/types";
 import type { IpcLike } from "../store";
@@ -9,12 +10,7 @@ import type { IpcLike } from "../store";
 const { Dialog, Select, Spinner, Wizard, WizardStep } = Renderer.Component;
 
 export function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <span style={{ color: "var(--textColorSecondary)" }}>{label}</span>
-      {children}
-    </label>
-  );
+  return <FormRow label={label}>{children}</FormRow>;
 }
 
 export const Errors = ({ list }: { list: string[] }) =>
@@ -64,40 +60,42 @@ export function CreateGate({ ipc, hostId, title, nodes, defaultNode, onClose, ch
   if (node !== undefined && data !== null) return <>{children(node, data.caps, data.vmid)}</>;
   return (
     <Dialog isOpen close={onClose} modal>
-      <div style={{ width: 480, maxWidth: "90vw" }}>
-        <Wizard header={<h5 style={{ margin: 0 }}>{title}</h5>} done={onClose}>
-          <WizardStep
-            title="Nœud"
-            prevLabel="Annuler"
-            nextLabel="Suivant"
-            disabledNext={node !== undefined || pick === ""}
-            next={() => {
-              setNode(pick);
-              return false;
-            }}
-          >
-            <div style={column}>
-              {node === undefined ? (
-                <Field label="Nœud">
-                  <Select
-                    value={pick}
-                    options={nodes.map((n) => ({ value: n, label: n }))}
-                    onChange={(o) => o && setPick(o.value)}
-                  />
-                </Field>
-              ) : error === null ? (
-                <div>
-                  <Spinner /> Chargement des capacités du nœud...
-                </div>
-              ) : (
-                <div style={{ color: "var(--colorError)" }}>
-                  Nœud {node} indisponible : {error}
-                </div>
-              )}
-            </div>
-          </WizardStep>
-        </Wizard>
-      </div>
+      <UiScope>
+        <div style={{ width: 480, maxWidth: "90vw" }}>
+          <Wizard header={<h5 style={{ margin: 0 }}>{title}</h5>} done={onClose}>
+            <WizardStep
+              title="Nœud"
+              prevLabel="Annuler"
+              nextLabel="Suivant"
+              disabledNext={node !== undefined || pick === ""}
+              next={() => {
+                setNode(pick);
+                return false;
+              }}
+            >
+              <div style={column}>
+                {node === undefined ? (
+                  <Field label="Nœud">
+                    <Select
+                      value={pick}
+                      options={nodes.map((n) => ({ value: n, label: n }))}
+                      onChange={(o) => o && setPick(o.value)}
+                    />
+                  </Field>
+                ) : error === null ? (
+                  <div>
+                    <Spinner /> Chargement des capacités du nœud...
+                  </div>
+                ) : (
+                  <div style={{ color: "var(--colorError)" }}>
+                    Nœud {node} indisponible : {error}
+                  </div>
+                )}
+              </div>
+            </WizardStep>
+          </Wizard>
+        </div>
+      </UiScope>
     </Dialog>
   );
 }

@@ -1,5 +1,6 @@
 import { Renderer } from "@freelensapp/extensions";
 import { useState } from "react";
+import { UiScope } from "../ui";
 import { AccessTab } from "./access-tab";
 import { FirewallTab } from "./firewall-tab";
 import { HaTab } from "./ha-tab";
@@ -53,22 +54,23 @@ export function AdminPage({ ipc, hostId, hostTokenId, nodes, onTask, open, onClo
   return (
     <Drawer open={open} title="Administration" onClose={onClose} size="1000px">
       {open && hostId !== undefined && tab && (
-        <div style={{ padding: "var(--padding)" }}>
-          <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-            {ADMIN_TABS.map((t) => (
-              <Button
-                key={`admin-tab:${t.key}`}
-                primary={t.key === tab.key}
-                outlined={!(t.key === tab.key)}
-                label={t.label}
-                onClick={() => setActive(t.key)}
-              />
-            ))}
+        <UiScope>
+          <div style={{ padding: "var(--padding)" }}>
+            <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+              {ADMIN_TABS.map((t) => (
+                <Button
+                  key={`admin-tab:${t.key}`}
+                  primary={t.key === tab.key}
+                  label={t.label}
+                  onClick={() => setActive(t.key)}
+                />
+              ))}
+            </div>
+            <div key={`${hostId}:${tab.key}`}>
+              {tab.render({ ipc, hostId, hostTokenId: hostTokenId ?? "", nodes, ...(onTask ? { onTask } : {}) })}
+            </div>
           </div>
-          <div key={`${hostId}:${tab.key}`}>
-            {tab.render({ ipc, hostId, hostTokenId: hostTokenId ?? "", nodes, ...(onTask ? { onTask } : {}) })}
-          </div>
-        </div>
+        </UiScope>
       )}
     </Drawer>
   );

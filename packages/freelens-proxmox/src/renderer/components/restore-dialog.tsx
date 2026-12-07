@@ -5,6 +5,7 @@ import { isVmid } from "../../common/validate";
 import { uiError } from "../format";
 import { restoreCheck, restoreConflict } from "../restore";
 import { confirmRestore } from "./confirm";
+import { FormRow, UiScope } from "./ui";
 
 import type { BackupEntry, PveResource, RestoreOptions } from "../../common/types";
 import type { IpcLike } from "../store";
@@ -27,12 +28,7 @@ export interface RestoreDialogProps {
 const DEFAULT_STORAGE = "";
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <span style={{ color: "var(--textColorSecondary)" }}>{label}</span>
-      {children}
-    </label>
-  );
+  return <FormRow label={label}>{children}</FormRow>;
 }
 
 export function RestoreDialog({
@@ -117,66 +113,68 @@ export function RestoreDialog({
 
   return (
     <Dialog isOpen close={onClose} modal>
-      <div style={{ width: 480, maxWidth: "90vw" }}>
-        <Wizard header={<h5 style={{ margin: 0 }}>Restaurer {entry.volid}</h5>} done={onClose}>
-          <WizardStep
-            title="Restauration"
-            prevLabel="Annuler"
-            nextLabel="Restaurer"
-            disabledNext={!canRun}
-            waiting={running}
-            next={() => {
-              submit();
-              // The dialog closes itself once started: the wizard must not close it.
-              return false;
-            }}
-          >
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              {kind === undefined && (
-                <div style={{ color: "var(--colorError)" }}>Type de l'archive inconnu : restauration impossible.</div>
-              )}
-              <Field label="Identifiant cible">
-                <Input value={vmidText} onChange={setVmidText} />
-              </Field>
-              {vmidText !== "" && !vmidOk && (
-                <div style={{ color: "var(--colorError)" }}>Identifiant invalide : entier de 100 à 999999999.</div>
-              )}
-              <Field label="Stockage cible">
-                <Select
-                  value={storage}
-                  options={[
-                    { value: DEFAULT_STORAGE, label: "Par défaut" },
-                    ...targets.map((s) => ({ value: s.storage as string, label: s.storage as string })),
-                  ]}
-                  onChange={(o) => o && setStorage(o.value)}
-                />
-              </Field>
-              <Checkbox label="Démarrer après restauration" value={start} onChange={setStart} />
-              {conflict !== null && (
-                <div style={{ color: "var(--colorError)" }}>
-                  Le vmid {target} est un {conflict.type} sur {conflict.node} : choisissez un autre numéro.
-                </div>
-              )}
-              {check.force && (
-                <>
-                  {replaced?.status === "running" && (
-                    <div style={{ color: "var(--colorWarning)" }}>
-                      {replaced.name} est en cours d'exécution : Proxmox exige de l'arrêter avant la restauration.
-                    </div>
-                  )}
-                  <div style={{ color: "var(--colorWarning)" }}>
-                    Le contenu de {replaced?.type ?? kind} {target} ({replaced?.name ?? "?"}) sera remplacé.
+      <UiScope>
+        <div style={{ width: 480, maxWidth: "90vw" }}>
+          <Wizard header={<h5 style={{ margin: 0 }}>Restaurer {entry.volid}</h5>} done={onClose}>
+            <WizardStep
+              title="Restauration"
+              prevLabel="Annuler"
+              nextLabel="Restaurer"
+              disabledNext={!canRun}
+              waiting={running}
+              next={() => {
+                submit();
+                // The dialog closes itself once started: the wizard must not close it.
+                return false;
+              }}
+            >
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                {kind === undefined && (
+                  <div style={{ color: "var(--colorError)" }}>Type de l'archive inconnu : restauration impossible.</div>
+                )}
+                <Field label="Identifiant cible">
+                  <Input value={vmidText} onChange={setVmidText} />
+                </Field>
+                {vmidText !== "" && !vmidOk && (
+                  <div style={{ color: "var(--colorError)" }}>Identifiant invalide : entier de 100 à 999999999.</div>
+                )}
+                <Field label="Stockage cible">
+                  <Select
+                    value={storage}
+                    options={[
+                      { value: DEFAULT_STORAGE, label: "Par défaut" },
+                      ...targets.map((s) => ({ value: s.storage as string, label: s.storage as string })),
+                    ]}
+                    onChange={(o) => o && setStorage(o.value)}
+                  />
+                </Field>
+                <Checkbox label="Démarrer après restauration" value={start} onChange={setStart} />
+                {conflict !== null && (
+                  <div style={{ color: "var(--colorError)" }}>
+                    Le vmid {target} est un {conflict.type} sur {conflict.node} : choisissez un autre numéro.
                   </div>
-                  <Field label={`Retapez ${target} pour confirmer`}>
-                    <Input value={typed} onChange={setTyped} />
-                  </Field>
-                </>
-              )}
-              {error !== null && <div style={{ color: "var(--colorError)" }}>{error}</div>}
-            </div>
-          </WizardStep>
-        </Wizard>
-      </div>
+                )}
+                {check.force && (
+                  <>
+                    {replaced?.status === "running" && (
+                      <div style={{ color: "var(--colorWarning)" }}>
+                        {replaced.name} est en cours d'exécution : Proxmox exige de l'arrêter avant la restauration.
+                      </div>
+                    )}
+                    <div style={{ color: "var(--colorWarning)" }}>
+                      Le contenu de {replaced?.type ?? kind} {target} ({replaced?.name ?? "?"}) sera remplacé.
+                    </div>
+                    <Field label={`Retapez ${target} pour confirmer`}>
+                      <Input value={typed} onChange={setTyped} />
+                    </Field>
+                  </>
+                )}
+                {error !== null && <div style={{ color: "var(--colorError)" }}>{error}</div>}
+              </div>
+            </WizardStep>
+          </Wizard>
+        </div>
+      </UiScope>
     </Dialog>
   );
 }
@@ -190,12 +188,7 @@ export function RestoreButton({ disabled, ...props }: RestoreButtonProps) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button
-        outlined
-        label="Restaurer"
-        disabled={disabled || props.entry.kind === undefined}
-        onClick={() => setOpen(true)}
-      />
+      <Button label="Restaurer" disabled={disabled || props.entry.kind === undefined} onClick={() => setOpen(true)} />
       {open && <RestoreDialog {...props} onClose={() => setOpen(false)} />}
     </>
   );

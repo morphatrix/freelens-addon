@@ -6,6 +6,7 @@ import { formatBytes, uiError } from "../format";
 import { BACKUP_TASK_TYPES, relatedTaskKey } from "../related-tasks";
 import { confirmBackupDelete } from "./confirm";
 import { RestoreButton } from "./restore-dialog";
+import { ItemRow, ItemTable } from "./ui";
 
 import type { BackupEntry, BackupStorage, PveResource, PveTask } from "../../common/types";
 import type { IpcLike } from "../store";
@@ -28,7 +29,6 @@ type Load =
   | { status: "error"; message: string }
   | { status: "ok"; list: BackupEntry[]; failed: string[] };
 
-const cell = { padding: "4px 8px", textAlign: "left", verticalAlign: "top" } as const;
 const errorStyle = { color: "var(--colorError)" } as const;
 
 const formatTime = (s: number | undefined) => (s === undefined ? "-" : new Date(s * 1000).toLocaleString("fr-FR"));
@@ -121,26 +121,22 @@ export function BackupsSection({ ipc, hostId, resource: r, resources, tasks, onT
             {guest ? "Aucune sauvegarde de cet invité" : "Aucune sauvegarde sur ce stockage"}
           </div>
         ) : (
-          <table style={{ width: "100%", borderCollapse: "collapse" }}>
-            <thead>
-              <tr>
-                <th style={cell}>Date</th>
-                <th style={cell}>{guest ? "Stockage" : "Invité"}</th>
-                <th style={cell}>Taille</th>
-                <th style={cell}>Notes</th>
-                <th style={cell}>Protégée</th>
-                <th style={cell} />
-              </tr>
-            </thead>
-            <tbody>
-              {load.list.map((b) => (
-                <tr key={b.volid}>
-                  <td style={cell}>{formatTime(b.ctime)}</td>
-                  <td style={cell}>{guest ? b.storage : `${b.kind ?? "?"} ${b.vmid ?? "?"}`}</td>
-                  <td style={cell}>{formatBytes(b.size)}</td>
-                  <td style={{ ...cell, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{b.notes ?? ""}</td>
-                  <td style={cell}>{b.protected ? "Oui" : "Non"}</td>
-                  <td style={{ ...cell, whiteSpace: "nowrap" }}>
+          <ItemTable>
+            {load.list.map((b) => (
+              <ItemRow
+                key={b.volid}
+                title={b.volid}
+                main={
+                  <>
+                    <b>{formatTime(b.ctime)}</b>
+                    <span style={{ color: "var(--textColorSecondary)" }}>
+                      {guest ? b.storage : `${b.kind ?? "?"} ${b.vmid ?? "?"}`} · {formatBytes(b.size)}
+                      {b.protected ? " · protégée" : ""}
+                    </span>
+                  </>
+                }
+                actions={
+                  <>
                     {!isBackupVolid(b.volid) && <span>Format non pris en charge</span>}
                     {isBackupVolid(b.volid) && (
                       <RestoreButton
@@ -155,16 +151,17 @@ export function BackupsSection({ ipc, hostId, resource: r, resources, tasks, onT
                       />
                     )}
                     {!b.protected && isBackupVolid(b.volid) && (
-                      <>
-                        {" "}
-                        <Button accent label="Supprimer" disabled={!idle} onClick={() => remove(b)} />
-                      </>
+                      <Button accent label="Supprimer" disabled={!idle} onClick={() => remove(b)} />
                     )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                  </>
+                }
+              >
+                {b.notes !== undefined && b.notes !== "" && (
+                  <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{b.notes}</div>
+                )}
+              </ItemRow>
+            ))}
+          </ItemTable>
         ))}
       {load.status === "ok" && load.failed.length > 0 && (
         <div style={errorStyle}>Stockages indisponibles : {load.failed.join(", ")}</div>

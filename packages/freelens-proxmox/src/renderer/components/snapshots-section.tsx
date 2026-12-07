@@ -5,6 +5,7 @@ import { isNoteText, isSnapshotName } from "../../common/validate";
 import { uiError } from "../format";
 import { relatedTaskKey, SNAPSHOT_TASK_TYPES } from "../related-tasks";
 import { confirmSnapshot } from "./confirm";
+import { ItemRow, ItemTable } from "./ui";
 
 import type { PveResource, PveTask, Snapshot } from "../../common/types";
 import type { IpcLike } from "../store";
@@ -21,7 +22,6 @@ export interface SnapshotsSectionProps {
 
 type Load = { status: "loading" } | { status: "error"; message: string } | { status: "ok"; list: Snapshot[] };
 
-const cell = { padding: "4px 8px", textAlign: "left", verticalAlign: "top" } as const;
 const errorStyle = { color: "var(--colorError)" } as const;
 
 const formatTime = (s: number | undefined) => (s === undefined ? "-" : new Date(s * 1000).toLocaleString("fr-FR"));
@@ -117,39 +117,38 @@ export function SnapshotsSection({ ipc, hostId, resource: r, tasks, onTask }: Sn
         (load.list.length === 0 ? (
           <div style={{ color: "var(--textColorSecondary)" }}>Aucun snapshot</div>
         ) : (
-          <table style={{ width: "100%", borderCollapse: "collapse" }}>
-            <thead>
-              <tr>
-                <th style={cell}>Nom</th>
-                <th style={cell}>Date</th>
-                <th style={cell}>Description</th>
-                <th style={cell}>RAM</th>
-                <th style={cell} />
-              </tr>
-            </thead>
-            <tbody>
-              {load.list.map((s) => (
-                <tr key={s.name}>
-                  <td style={cell}>
-                    {s.name}
+          <ItemTable>
+            {load.list.map((s) => (
+              <ItemRow
+                key={s.name}
+                title={s.name}
+                main={
+                  <>
+                    <b>{s.name}</b>
                     {s.current && <span style={{ color: "var(--colorSuccess)" }}> (actuel)</span>}
-                  </td>
-                  <td style={cell}>{formatTime(s.snaptime)}</td>
-                  <td style={{ ...cell, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{s.description}</td>
-                  <td style={cell}>{s.vmstate ? "Oui" : "Non"}</td>
-                  <td style={{ ...cell, whiteSpace: "nowrap" }}>
-                    <Button outlined label="Revenir" disabled={!idle} onClick={() => operate("rollback", s)} />{" "}
+                  </>
+                }
+                actions={
+                  <>
+                    <Button label="Revenir" disabled={!idle} onClick={() => operate("rollback", s)} />
                     <Button accent label="Supprimer" disabled={!idle} onClick={() => operate("delete", s)} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                  </>
+                }
+              >
+                <div style={{ color: "var(--textColorSecondary)", overflowWrap: "anywhere" }}>
+                  {formatTime(s.snaptime)} · RAM : {s.vmstate ? "Oui" : "Non"}
+                </div>
+                {s.description !== undefined && s.description !== "" && (
+                  <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{s.description}</div>
+                )}
+              </ItemRow>
+            ))}
+          </ItemTable>
         ))}
       {opError !== null && <div style={errorStyle}>{opError}</div>}
       {!creating ? (
         <div style={{ marginTop: 8 }}>
-          <Button outlined label="Prendre un snapshot" disabled={!idle} onClick={() => setCreating(true)} />
+          <Button label="+ Prendre un snapshot" disabled={!idle} onClick={() => setCreating(true)} />
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
@@ -170,7 +169,7 @@ export function SnapshotsSection({ ipc, hostId, resource: r, tasks, onTask }: Sn
               disabled={!idle || !nameOk || !descOk}
               onClick={() => void create()}
             />
-            <Button outlined label="Annuler" disabled={!idle} onClick={() => setCreating(false)} />
+            <Button label="Annuler" disabled={!idle} onClick={() => setCreating(false)} />
           </div>
         </div>
       )}

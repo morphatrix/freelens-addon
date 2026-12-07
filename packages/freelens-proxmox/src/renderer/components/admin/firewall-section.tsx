@@ -219,7 +219,7 @@ function OptionsView({
           })}
         </tbody>
       </table>
-      <Button outlined label="Modifier" onClick={() => setForm(Date.now())} />
+      <Button label="Modifier" onClick={() => setForm(Date.now())} />
       {form !== null && (
         <OptionsDialog
           key={`fw-options-dialog:${form}`}
@@ -296,18 +296,16 @@ export function RulesView({
                       <td style={cell}>{r.comment ?? "-"}</td>
                       <td style={{ ...cell, whiteSpace: "nowrap" }}>
                         <Button
-                          outlined
                           label="Haut"
                           disabled={moveTarget(r.pos, "up", rules.length) === null}
                           onClick={() => move(rules, r, "up")}
                         />{" "}
                         <Button
-                          outlined
                           label="Bas"
                           disabled={moveTarget(r.pos, "down", rules.length) === null}
                           onClick={() => move(rules, r, "down")}
                         />{" "}
-                        <Button outlined label="Modifier" onClick={() => setForm({ key: Date.now(), rule: r })} />{" "}
+                        <Button label="Modifier" onClick={() => setForm({ key: Date.now(), rule: r })} />{" "}
                         <Button
                           accent
                           label="Supprimer"
@@ -437,7 +435,7 @@ function AliasesView({ p, scope, active }: { p: FwProps; scope: FwScope; active:
                     <td style={cell}>{a.cidr}</td>
                     <td style={cell}>{a.comment ?? "-"}</td>
                     <td style={{ ...cell, whiteSpace: "nowrap" }}>
-                      <Button outlined label="Modifier" onClick={() => setForm({ key: Date.now(), alias: a })} />{" "}
+                      <Button label="Modifier" onClick={() => setForm({ key: Date.now(), alias: a })} />{" "}
                       <Button
                         accent
                         label="Supprimer"
@@ -604,7 +602,7 @@ function IpsetEntries({ p, scope, name, active }: { p: FwProps; scope: FwScope; 
                 ))}
               </tbody>
             </table>
-            <Button outlined label="Ajouter une entrée" onClick={() => setForm(Date.now())} />
+            <Button label="Ajouter une entrée" onClick={() => setForm(Date.now())} />
             {form !== null && (
               <EntryForm
                 active={active}
@@ -648,7 +646,6 @@ function IpsetsView({ p, scope, active }: { p: FwProps; scope: FwScope; active: 
                     {s.comment !== undefined ? ` (${s.comment})` : ""}
                   </span>
                   <Button
-                    outlined
                     label={open === s.name ? "Masquer" : "Entrées"}
                     onClick={() => setOpen(open === s.name ? null : s.name)}
                   />

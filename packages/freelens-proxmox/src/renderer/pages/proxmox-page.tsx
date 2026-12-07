@@ -23,6 +23,9 @@ import type { IpcLike, TypeFilter } from "../store";
 
 const { Button, Icon, Notifications, SearchInput, Spinner } = Renderer.Component;
 
+/** Below this width the table scrolls sideways instead of squeezing its columns. */
+const TABLE_MIN_WIDTH = 820;
+
 /**
  * Opens a drawer from a button. The Freelens drawer closes on any window click
  * outside of it unless the click is default-prevented; without that, the click
@@ -235,28 +238,12 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
               {host?.name ?? ""}
             </h2>
             {TYPE_FILTERS.map(([t, label]) => (
-              <Button
-                key={t}
-                primary={store.typeFilter === t}
-                outlined={!(store.typeFilter === t)}
-                label={label}
-                onClick={() => store.setTypeFilter(t)}
-              />
+              <Button key={t} primary={store.typeFilter === t} label={label} onClick={() => store.setTypeFilter(t)} />
             ))}
-            <Button
-              outlined
-              label="Créer une VM"
-              disabled={!host || nodes.length === 0}
-              onClick={() => setCreating("vm")}
-            />
-            <Button
-              outlined
-              label="Créer un CT"
-              disabled={!host || nodes.length === 0}
-              onClick={() => setCreating("ct")}
-            />
-            <Button outlined label="Sauvegardes planifiées" disabled={!host} onClick={openWith(setJobsOpen)} />
-            <Button outlined label="Administration" disabled={!host} onClick={openWith(setAdminOpen)} />
+            <Button label="Créer une VM" disabled={!host || nodes.length === 0} onClick={() => setCreating("vm")} />
+            <Button label="Créer un CT" disabled={!host || nodes.length === 0} onClick={() => setCreating("ct")} />
+            <Button label="Sauvegardes planifiées" disabled={!host} onClick={openWith(setJobsOpen)} />
+            <Button label="Administration" disabled={!host} onClick={openWith(setAdminOpen)} />
             <div style={{ flex: "0 1 220px", minWidth: 120 }}>
               <SearchInput value={store.filter} onChange={(v) => store.setFilter(v)} placeholder="Filtrer" />
             </div>
@@ -277,11 +264,13 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
           {host && store.resources.length === 0 && state?.status !== "down" && <Spinner center />}
           {host && store.resources.length > 0 && (
             <div style={{ minWidth: 0, overflowX: "auto" }}>
-              <ResourceTable
-                resources={store.visibleResources}
-                selectedId={store.selectedResourceId}
-                onOpen={(r) => store.selectResource(r.id)}
-              />
+              <div style={{ minWidth: TABLE_MIN_WIDTH }}>
+                <ResourceTable
+                  resources={store.visibleResources}
+                  selectedId={store.selectedResourceId}
+                  onOpen={(r) => store.selectResource(r.id)}
+                />
+              </div>
             </div>
           )}
         </div>

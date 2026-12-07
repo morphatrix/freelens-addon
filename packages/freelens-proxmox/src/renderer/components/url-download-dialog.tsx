@@ -4,6 +4,7 @@ import { IPC_STORAGE } from "../../common/ipc-storage";
 import { formatBytes, uiError } from "../format";
 import { pickDownloadKind } from "../storage-view";
 import { column, Errors, Field } from "./guest-fields";
+import { UiScope } from "./ui";
 
 import type { DownloadUrlRequest, UrlMetadata } from "../../common/ipc-storage";
 import type { IpcLike } from "../store";
@@ -81,69 +82,70 @@ export function UrlDownloadDialog({ ipc, hostId, node, storage, contents, onClos
 
   return (
     <Dialog isOpen close={onClose} modal>
-      <div style={{ width: 520, maxWidth: "90vw" }}>
-        <Wizard header={<h5 style={{ margin: 0 }}>Télécharger vers {storage}</h5>} done={onClose}>
-          <WizardStep
-            title="URL"
-            prevLabel="Annuler"
-            nextLabel="Télécharger"
-            disabledNext={!canRun}
-            waiting={running}
-            next={() => {
-              void start();
-              return false;
-            }}
-          >
-            <div style={column}>
-              <Field label="URL">
-                <Input value={url} onChange={setUrl} placeholder="https://" />
-              </Field>
-              <Checkbox label="Vérifier les certificats" value={verify} onChange={setVerify} />
-              <div>
-                <Button
-                  outlined
-                  label="Interroger l’URL"
-                  disabled={url.trim() === "" || checking}
-                  waiting={checking}
-                  onClick={() => void check()}
+      <UiScope>
+        <div style={{ width: 520, maxWidth: "90vw" }}>
+          <Wizard header={<h5 style={{ margin: 0 }}>Télécharger vers {storage}</h5>} done={onClose}>
+            <WizardStep
+              title="URL"
+              prevLabel="Annuler"
+              nextLabel="Télécharger"
+              disabledNext={!canRun}
+              waiting={running}
+              next={() => {
+                void start();
+                return false;
+              }}
+            >
+              <div style={column}>
+                <Field label="URL">
+                  <Input value={url} onChange={setUrl} placeholder="https://" />
+                </Field>
+                <Checkbox label="Vérifier les certificats" value={verify} onChange={setVerify} />
+                <div>
+                  <Button
+                    label="Interroger l’URL"
+                    disabled={url.trim() === "" || checking}
+                    waiting={checking}
+                    onClick={() => void check()}
+                  />
+                </div>
+                {meta !== null && (
+                  <div style={{ color: "var(--textColorSecondary)" }}>
+                    {meta.size !== undefined ? `Taille : ${formatBytes(meta.size)}` : "Taille inconnue"}
+                    {meta.mimetype !== undefined ? ` (${meta.mimetype})` : ""}
+                  </div>
+                )}
+                {kinds.length > 1 && (
+                  <Field label="Type de contenu">
+                    <Select
+                      value={kind}
+                      options={kinds.map((k) => ({ value: k, label: KIND_LABEL[k] ?? k }))}
+                      onChange={(o) => o && setKind(o.value)}
+                    />
+                  </Field>
+                )}
+                <Field label="Nom du fichier">
+                  <Input value={filename} onChange={setFilename} />
+                </Field>
+                <Field label="Somme de contrôle (facultatif)">
+                  <Input value={checksum} onChange={setChecksum} placeholder="Hexadécimal" />
+                </Field>
+                {sum !== "" && (
+                  <Field label="Algorithme">
+                    <Select value={algorithm} options={ALGORITHMS} onChange={(o) => o && setAlgorithm(o.value)} />
+                  </Field>
+                )}
+                <Errors
+                  list={[
+                    ...(sumOk ? [] : ["Somme de contrôle invalide : hexadécimal, 32 à 128 caractères."]),
+                    ...(error === null ? [] : [error]),
+                  ]}
                 />
               </div>
-              {meta !== null && (
-                <div style={{ color: "var(--textColorSecondary)" }}>
-                  {meta.size !== undefined ? `Taille : ${formatBytes(meta.size)}` : "Taille inconnue"}
-                  {meta.mimetype !== undefined ? ` (${meta.mimetype})` : ""}
-                </div>
-              )}
-              {kinds.length > 1 && (
-                <Field label="Type de contenu">
-                  <Select
-                    value={kind}
-                    options={kinds.map((k) => ({ value: k, label: KIND_LABEL[k] ?? k }))}
-                    onChange={(o) => o && setKind(o.value)}
-                  />
-                </Field>
-              )}
-              <Field label="Nom du fichier">
-                <Input value={filename} onChange={setFilename} />
-              </Field>
-              <Field label="Somme de contrôle (facultatif)">
-                <Input value={checksum} onChange={setChecksum} placeholder="Hexadécimal" />
-              </Field>
-              {sum !== "" && (
-                <Field label="Algorithme">
-                  <Select value={algorithm} options={ALGORITHMS} onChange={(o) => o && setAlgorithm(o.value)} />
-                </Field>
-              )}
-              <Errors
-                list={[
-                  ...(sumOk ? [] : ["Somme de contrôle invalide : hexadécimal, 32 à 128 caractères."]),
-                  ...(error === null ? [] : [error]),
-                ]}
-              />
-            </div>
-          </WizardStep>
-        </Wizard>
-      </div>
+            </WizardStep>
+          </Wizard>
+        </div>
+      </UiScope>
     </Dialog>
   );
 }

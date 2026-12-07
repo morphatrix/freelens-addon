@@ -4,6 +4,7 @@ import { IPC } from "../../common/types";
 import { uiError } from "../format";
 import { defaultVmDraft, parseIntField, vmDraftErrors } from "../guest-forms";
 import { CreateGate, column, Errors, Field, stringOptions } from "./guest-fields";
+import { UiScope } from "./ui";
 
 import type { NodeCaps, VmDraft } from "../../common/types";
 import type { IpcLike } from "../store";
@@ -130,94 +131,96 @@ function VmForm({ ipc, hostId, node, caps, vmid, onClose, onTask }: VmFormProps)
 
   return (
     <Dialog isOpen close={onClose} modal>
-      <div style={{ width: 520, maxWidth: "90vw" }}>
-        <Wizard header={<h5 style={{ margin: 0 }}>Créer une VM sur {node}</h5>} done={onClose}>
-          <WizardStep title="Général" prevLabel="Annuler">
-            <div style={column}>
-              {text("Identifiant", "vmid")}
-              {text("Nom", "name")}
-            </div>
-          </WizardStep>
-          <WizardStep title="OS">
-            <div style={column}>
-              <Field label="Type de système">
-                <Select value={f.ostype} options={OSTYPES} onChange={(o) => o && set("ostype", o.value)} />
-              </Field>
-              <Field label="Image ISO">
-                <Select
-                  value={f.iso}
-                  options={[{ value: NO_ISO, label: "Aucune" }, ...stringOptions(caps.isos)]}
-                  onChange={(o) => o && set("iso", o.value)}
-                />
-              </Field>
-            </div>
-          </WizardStep>
-          <WizardStep title="Disque">
-            <div style={column}>
-              <Field label="Stockage">
-                <Select
-                  value={f.storage}
-                  options={stringOptions(images)}
-                  onChange={(o) => o && set("storage", o.value)}
-                />
-              </Field>
-              {images.length === 0 && (
-                <div style={{ color: "var(--colorError)" }}>Aucun stockage pour les images disque sur ce nœud.</div>
-              )}
-              {text("Taille (Gio)", "gib")}
-            </div>
-          </WizardStep>
-          <WizardStep title="CPU">
-            <div style={column}>
-              {text("Sockets", "sockets")}
-              {text("Cœurs", "cores")}
-              <Field label="Modèle">
-                <Select value={f.cpu} options={stringOptions(cpuModels)} onChange={(o) => o && set("cpu", o.value)} />
-              </Field>
-            </div>
-          </WizardStep>
-          <WizardStep title="Mémoire">
-            <div style={column}>
-              {text("Mémoire (Mio)", "memory")}
-              {text("Ballooning minimum (Mio, optionnel)", "balloon")}
-            </div>
-          </WizardStep>
-          <WizardStep title="Réseau">
-            <div style={column}>
-              <Field label="Pont">
-                <Select
-                  value={f.bridge}
-                  options={stringOptions(caps.bridges)}
-                  onChange={(o) => o && set("bridge", o.value)}
-                />
-              </Field>
-              {text("VLAN (optionnel)", "vlan")}
-            </div>
-          </WizardStep>
-          <WizardStep
-            title="Confirmation"
-            nextLabel="Créer"
-            disabledNext={errors.length > 0 || running}
-            waiting={running}
-            next={() => {
-              void submit();
-              // The dialog closes itself once the task is started.
-              return false;
-            }}
-          >
-            <div style={column}>
-              <div>
-                VM {f.vmid} ({f.name || "sans nom"}) sur {node} : {f.sockets} socket(s) x {f.cores} cœur(s), {f.cpu},{" "}
-                {f.memory} Mio, disque {f.gib} Gio sur {f.storage}, pont {f.bridge}
-                {f.vlan !== "" ? ` (VLAN ${f.vlan})` : ""}, ISO {f.iso === NO_ISO ? "aucune" : f.iso}.
+      <UiScope>
+        <div style={{ width: 520, maxWidth: "90vw" }}>
+          <Wizard header={<h5 style={{ margin: 0 }}>Créer une VM sur {node}</h5>} done={onClose}>
+            <WizardStep title="Général" prevLabel="Annuler">
+              <div style={column}>
+                {text("Identifiant", "vmid")}
+                {text("Nom", "name")}
               </div>
-              <Checkbox label="Démarrer après création" value={f.start} onChange={(v) => set("start", v)} />
-              <Errors list={errors} />
-              {error !== null && <div style={{ color: "var(--colorError)" }}>{error}</div>}
-            </div>
-          </WizardStep>
-        </Wizard>
-      </div>
+            </WizardStep>
+            <WizardStep title="OS">
+              <div style={column}>
+                <Field label="Type de système">
+                  <Select value={f.ostype} options={OSTYPES} onChange={(o) => o && set("ostype", o.value)} />
+                </Field>
+                <Field label="Image ISO">
+                  <Select
+                    value={f.iso}
+                    options={[{ value: NO_ISO, label: "Aucune" }, ...stringOptions(caps.isos)]}
+                    onChange={(o) => o && set("iso", o.value)}
+                  />
+                </Field>
+              </div>
+            </WizardStep>
+            <WizardStep title="Disque">
+              <div style={column}>
+                <Field label="Stockage">
+                  <Select
+                    value={f.storage}
+                    options={stringOptions(images)}
+                    onChange={(o) => o && set("storage", o.value)}
+                  />
+                </Field>
+                {images.length === 0 && (
+                  <div style={{ color: "var(--colorError)" }}>Aucun stockage pour les images disque sur ce nœud.</div>
+                )}
+                {text("Taille (Gio)", "gib")}
+              </div>
+            </WizardStep>
+            <WizardStep title="CPU">
+              <div style={column}>
+                {text("Sockets", "sockets")}
+                {text("Cœurs", "cores")}
+                <Field label="Modèle">
+                  <Select value={f.cpu} options={stringOptions(cpuModels)} onChange={(o) => o && set("cpu", o.value)} />
+                </Field>
+              </div>
+            </WizardStep>
+            <WizardStep title="Mémoire">
+              <div style={column}>
+                {text("Mémoire (Mio)", "memory")}
+                {text("Ballooning minimum (Mio, optionnel)", "balloon")}
+              </div>
+            </WizardStep>
+            <WizardStep title="Réseau">
+              <div style={column}>
+                <Field label="Pont">
+                  <Select
+                    value={f.bridge}
+                    options={stringOptions(caps.bridges)}
+                    onChange={(o) => o && set("bridge", o.value)}
+                  />
+                </Field>
+                {text("VLAN (optionnel)", "vlan")}
+              </div>
+            </WizardStep>
+            <WizardStep
+              title="Confirmation"
+              nextLabel="Créer"
+              disabledNext={errors.length > 0 || running}
+              waiting={running}
+              next={() => {
+                void submit();
+                // The dialog closes itself once the task is started.
+                return false;
+              }}
+            >
+              <div style={column}>
+                <div>
+                  VM {f.vmid} ({f.name || "sans nom"}) sur {node} : {f.sockets} socket(s) x {f.cores} cœur(s), {f.cpu},{" "}
+                  {f.memory} Mio, disque {f.gib} Gio sur {f.storage}, pont {f.bridge}
+                  {f.vlan !== "" ? ` (VLAN ${f.vlan})` : ""}, ISO {f.iso === NO_ISO ? "aucune" : f.iso}.
+                </div>
+                <Checkbox label="Démarrer après création" value={f.start} onChange={(v) => set("start", v)} />
+                <Errors list={errors} />
+                {error !== null && <div style={{ color: "var(--colorError)" }}>{error}</div>}
+              </div>
+            </WizardStep>
+          </Wizard>
+        </div>
+      </UiScope>
     </Dialog>
   );
 }

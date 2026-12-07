@@ -4,6 +4,7 @@ import { modeWarning } from "../../common/backups";
 import { IPC } from "../../common/types";
 import { notesTemplate } from "../../common/validate";
 import { formatBytes, uiError } from "../format";
+import { FormRow, UiScope } from "./ui";
 
 import type { BackupCompress, BackupMode, BackupNowOptions, BackupStorage, PveResource } from "../../common/types";
 import type { IpcLike } from "../store";
@@ -33,12 +34,7 @@ const COMPRESSIONS: { value: BackupCompress; label: string }[] = [
 ];
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <span style={{ color: "var(--textColorSecondary)" }}>{label}</span>
-      {children}
-    </label>
-  );
+  return <FormRow label={label}>{children}</FormRow>;
 }
 
 export function BackupNowDialog({ ipc, hostId, resource: r, storages, onClose, onTask }: BackupNowDialogProps) {
@@ -71,59 +67,61 @@ export function BackupNowDialog({ ipc, hostId, resource: r, storages, onClose, o
 
   return (
     <Dialog isOpen close={onClose} modal>
-      <div style={{ width: 480, maxWidth: "90vw" }}>
-        <Wizard
-          header={
-            <h5 style={{ margin: 0 }}>
-              Sauvegarder {r.type} {r.vmid} ({r.name})
-            </h5>
-          }
-          done={onClose}
-        >
-          <WizardStep
-            title="Sauvegarde"
-            prevLabel="Annuler"
-            nextLabel="Sauvegarder"
-            disabledNext={!canRun}
-            waiting={running}
-            next={() => {
-              if (canRun) void start();
-              // The dialog closes itself once started: the wizard must not close it on a failure.
-              return false;
-            }}
+      <UiScope>
+        <div style={{ width: 480, maxWidth: "90vw" }}>
+          <Wizard
+            header={
+              <h5 style={{ margin: 0 }}>
+                Sauvegarder {r.type} {r.vmid} ({r.name})
+              </h5>
+            }
+            done={onClose}
           >
-            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              <Field label="Stockage">
-                <Select
-                  value={storage}
-                  options={storages.map((s) => ({
-                    value: s.storage,
-                    label: s.avail !== undefined ? `${s.storage} (${formatBytes(s.avail)} libres)` : s.storage,
-                  }))}
-                  onChange={(o) => o && setStorage(o.value)}
-                />
-              </Field>
-              <Field label="Mode">
-                <Select value={mode} options={MODES} onChange={(o) => o && setMode(o.value)} />
-              </Field>
-              {warning !== null && <div style={{ color: "var(--colorWarning)" }}>{warning}</div>}
-              <Field label="Compression">
-                <Select value={compress} options={COMPRESSIONS} onChange={(o) => o && setCompress(o.value)} />
-              </Field>
-              <Field label="Notes">
-                <Input multiLine value={notes} onChange={setNotes} placeholder="Facultatif" />
-              </Field>
-              {!notesOk && (
-                <div style={{ color: "var(--colorError)" }}>
-                  Notes invalides : 1024 caractères maximum (retours ligne et barres obliques inverses comptés doubles),
-                  sans caractère de contrôle.
-                </div>
-              )}
-              {error !== null && <div style={{ color: "var(--colorError)" }}>{error}</div>}
-            </div>
-          </WizardStep>
-        </Wizard>
-      </div>
+            <WizardStep
+              title="Sauvegarde"
+              prevLabel="Annuler"
+              nextLabel="Sauvegarder"
+              disabledNext={!canRun}
+              waiting={running}
+              next={() => {
+                if (canRun) void start();
+                // The dialog closes itself once started: the wizard must not close it on a failure.
+                return false;
+              }}
+            >
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <Field label="Stockage">
+                  <Select
+                    value={storage}
+                    options={storages.map((s) => ({
+                      value: s.storage,
+                      label: s.avail !== undefined ? `${s.storage} (${formatBytes(s.avail)} libres)` : s.storage,
+                    }))}
+                    onChange={(o) => o && setStorage(o.value)}
+                  />
+                </Field>
+                <Field label="Mode">
+                  <Select value={mode} options={MODES} onChange={(o) => o && setMode(o.value)} />
+                </Field>
+                {warning !== null && <div style={{ color: "var(--colorWarning)" }}>{warning}</div>}
+                <Field label="Compression">
+                  <Select value={compress} options={COMPRESSIONS} onChange={(o) => o && setCompress(o.value)} />
+                </Field>
+                <Field label="Notes">
+                  <Input multiLine value={notes} onChange={setNotes} placeholder="Facultatif" />
+                </Field>
+                {!notesOk && (
+                  <div style={{ color: "var(--colorError)" }}>
+                    Notes invalides : 1024 caractères maximum (retours ligne et barres obliques inverses comptés
+                    doubles), sans caractère de contrôle.
+                  </div>
+                )}
+                {error !== null && <div style={{ color: "var(--colorError)" }}>{error}</div>}
+              </div>
+            </WizardStep>
+          </Wizard>
+        </div>
+      </UiScope>
     </Dialog>
   );
 }
@@ -162,7 +160,6 @@ export function BackupNowButton({ ipc, hostId, resource: r, onTask }: BackupNowB
   return (
     <>
       <Button
-        outlined
         label="Sauvegarder maintenant"
         waiting={storages === null && error === null}
         disabled={storages === null || none}

@@ -2,6 +2,7 @@ import { Renderer } from "@freelensapp/extensions";
 import { useState } from "react";
 import { DEFAULT_PVE_PORT, IPC } from "../../common/types";
 import { uiError } from "../format";
+import { FormRow, UiScope } from "./ui";
 
 import type { ReactNode } from "react";
 
@@ -31,12 +32,7 @@ const column = { display: "flex", flexDirection: "column", gap: 12 } as const;
 const code = { fontFamily: "var(--font-monospace)", wordBreak: "break-all" } as const;
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <span style={{ color: "var(--textColorSecondary)" }}>{label}</span>
-      {children}
-    </label>
-  );
+  return <FormRow label={label}>{children}</FormRow>;
 }
 
 /** What the test result is valid for: any edit of one of these invalidates it. */
@@ -121,101 +117,102 @@ export function HostForm({ ipc, host, onClose, onSaved }: HostFormProps) {
 
   return (
     <Dialog isOpen close={onClose} modal>
-      <div style={{ width: 560, maxWidth: "90vw" }}>
-        <Wizard
-          header={<h5 style={{ margin: 0 }}>{host ? `Modifier ${host.name}` : "Ajouter un hôte Proxmox"}</h5>}
-          done={onClose}
-        >
-          <WizardStep
-            title="Hôte Proxmox"
-            prevLabel="Annuler"
-            nextLabel="Enregistrer"
-            disabledNext={!canSave}
-            waiting={saving}
-            next={() => {
-              if (canSave) void save();
-              // The form closes itself once saved: the wizard must not close it on a failure.
-              return false;
-            }}
-            moreButtons={
-              <Button
-                outlined
-                label="Tester"
-                waiting={testing}
-                disabled={!complete || testing}
-                onClick={() => void runTest(f)}
-              />
-            }
+      <UiScope>
+        <div style={{ width: 560, maxWidth: "90vw" }}>
+          <Wizard
+            header={<h5 style={{ margin: 0 }}>{host ? `Modifier ${host.name}` : "Ajouter un hôte Proxmox"}</h5>}
+            done={onClose}
           >
-            <div style={column}>
-              <Field label="Nom">
-                <Input autoFocus value={f.name} onChange={(v) => update({ name: v })} />
-              </Field>
-              <Field label="Adresse">
-                <Input
-                  required
-                  value={f.address}
-                  onChange={(v) => update({ address: v })}
-                  placeholder="pve.example.lan"
+            <WizardStep
+              title="Hôte Proxmox"
+              prevLabel="Annuler"
+              nextLabel="Enregistrer"
+              disabledNext={!canSave}
+              waiting={saving}
+              next={() => {
+                if (canSave) void save();
+                // The form closes itself once saved: the wizard must not close it on a failure.
+                return false;
+              }}
+              moreButtons={
+                <Button
+                  label="Tester"
+                  waiting={testing}
+                  disabled={!complete || testing}
+                  onClick={() => void runTest(f)}
                 />
-              </Field>
-              <Field label="Port">
-                <Input required type="number" value={f.port} onChange={(v) => update({ port: v })} />
-              </Field>
-              {!portOk && <div style={{ color: "var(--colorError)" }}>Port invalide (1 à 65535).</div>}
-              <Field label="Identifiant de jeton">
-                <Input
-                  required
-                  value={f.tokenId}
-                  onChange={(v) => update({ tokenId: v })}
-                  placeholder="utilisateur@pve!nom"
-                />
-              </Field>
-              <Field label="Secret du jeton">
-                <Input
-                  required={!host}
-                  type="password"
-                  autoComplete="new-password"
-                  value={f.tokenSecret}
-                  onChange={(v) => update({ tokenSecret: v })}
-                  placeholder={host ? "inchangé" : ""}
-                />
-              </Field>
-              {result?.ok && (
-                <div style={{ color: "var(--colorSuccess)" }}>
-                  Connexion réussie{result.version ? ` (Proxmox VE ${result.version})` : ""}
-                </div>
-              )}
-              {result && !result.ok && result.error !== undefined && (
-                <div style={{ color: "var(--colorError)" }}>Échec : {result.error}</div>
-              )}
-              {tls && (!tls.trusted || pinned) && (
-                <div style={column}>
-                  {!tls.trusted && <div>Certificat non reconnu par le système.</div>}
-                  <div>Sujet : {tls.subject}</div>
-                  <div>Émetteur : {tls.issuer}</div>
-                  <div>Expiration : {tls.validTo}</div>
-                  <div>
-                    Empreinte : <span style={code}>{tls.fingerprint}</span>
+              }
+            >
+              <div style={column}>
+                <Field label="Nom">
+                  <Input autoFocus value={f.name} onChange={(v) => update({ name: v })} />
+                </Field>
+                <Field label="Adresse">
+                  <Input
+                    required
+                    value={f.address}
+                    onChange={(v) => update({ address: v })}
+                    placeholder="pve.example.lan"
+                  />
+                </Field>
+                <Field label="Port">
+                  <Input required type="number" value={f.port} onChange={(v) => update({ port: v })} />
+                </Field>
+                {!portOk && <div style={{ color: "var(--colorError)" }}>Port invalide (1 à 65535).</div>}
+                <Field label="Identifiant de jeton">
+                  <Input
+                    required
+                    value={f.tokenId}
+                    onChange={(v) => update({ tokenId: v })}
+                    placeholder="utilisateur@pve!nom"
+                  />
+                </Field>
+                <Field label="Secret du jeton">
+                  <Input
+                    required={!host}
+                    type="password"
+                    autoComplete="new-password"
+                    value={f.tokenSecret}
+                    onChange={(v) => update({ tokenSecret: v })}
+                    placeholder={host ? "inchangé" : ""}
+                  />
+                </Field>
+                {result?.ok && (
+                  <div style={{ color: "var(--colorSuccess)" }}>
+                    Connexion réussie{result.version ? ` (Proxmox VE ${result.version})` : ""}
                   </div>
-                  {!pinned && <Checkbox label="Épingler ce certificat" value={false} onChange={pin} />}
-                </div>
-              )}
-              {pinned && (
-                <div style={column}>
-                  <div>
-                    Certificat épinglé : <span style={code}>{f.tlsFingerprint}</span>
+                )}
+                {result && !result.ok && result.error !== undefined && (
+                  <div style={{ color: "var(--colorError)" }}>Échec : {result.error}</div>
+                )}
+                {tls && (!tls.trusted || pinned) && (
+                  <div style={column}>
+                    {!tls.trusted && <div>Certificat non reconnu par le système.</div>}
+                    <div>Sujet : {tls.subject}</div>
+                    <div>Émetteur : {tls.issuer}</div>
+                    <div>Expiration : {tls.validTo}</div>
+                    <div>
+                      Empreinte : <span style={code}>{tls.fingerprint}</span>
+                    </div>
+                    {!pinned && <Checkbox label="Épingler ce certificat" value={false} onChange={pin} />}
                   </div>
-                  <div>
-                    <Button accent label="Retirer l'épinglage" onClick={() => update({ tlsFingerprint: "" })} />
+                )}
+                {pinned && (
+                  <div style={column}>
+                    <div>
+                      Certificat épinglé : <span style={code}>{f.tlsFingerprint}</span>
+                    </div>
+                    <div>
+                      <Button accent label="Retirer l'épinglage" onClick={() => update({ tlsFingerprint: "" })} />
+                    </div>
                   </div>
-                </div>
-              )}
-              {error !== null && <div style={{ color: "var(--colorError)" }}>{error}</div>}
-            </div>
-          </WizardStep>
-        </Wizard>
-      </div>
+                )}
+                {error !== null && <div style={{ color: "var(--colorError)" }}>{error}</div>}
+              </div>
+            </WizardStep>
+          </Wizard>
+        </div>
+      </UiScope>
     </Dialog>
   );
 }
