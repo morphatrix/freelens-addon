@@ -44,18 +44,19 @@ function trackHandshake(req: ClientRequest | null | undefined): { done: boolean 
   return state;
 }
 
-/** Tags a transport error. Without a completed handshake nothing was sent: connect. */
-function classify(e: unknown, handshakeDone: boolean): Error {
-  const err = e instanceof Error ? e : new PveError(String(e));
-  if (err instanceof PveError && err.kind) return err;
-  const code = (err as NodeJS.ErrnoException).code ?? "";
+/** Tags a transport error as a PveError. Without a completed handshake nothing was sent: connect. */
+function classify(e: unknown, handshakeDone: boolean): PveError {
+  if (e instanceof PveError && e.kind) return e;
+  const code = e instanceof Error ? ((e as NodeJS.ErrnoException).code ?? "") : "";
   const kind: FailureKind = TLS_CODE.test(code) ? "tls" : handshakeDone ? "reset" : "connect";
-  if (err instanceof PveError) {
-    err.kind = kind;
-    return err;
+  if (e instanceof PveError) {
+    e.kind = kind;
+    return e;
   }
-  (err as PveError).kind = kind;
-  return err;
+  const message = e instanceof Error ? e.message : String(e);
+  const wrapped = new PveError(message, undefined, kind);
+  if (e instanceof Error) wrapped.cause = e;
+  return wrapped;
 }
 
 export interface PveTransport {

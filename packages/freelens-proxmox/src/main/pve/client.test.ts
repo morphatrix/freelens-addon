@@ -575,7 +575,9 @@ describe("failure kinds", () => {
 
   it("tags a refused connection as connect", async () => {
     const t = createHttpsTransport({ ...base(), address: "127.0.0.1", port: await closedPort() });
-    await expect(t.request("GET", "/version")).rejects.toMatchObject({ kind: "connect" });
+    const err = await t.request("GET", "/version").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PveError);
+    expect(failureKind(err)).toBe("connect");
   });
 
   it("tags a connect timeout as connect", async () => {
@@ -602,7 +604,11 @@ describe("failure kinds", () => {
 
   it("tags a reset after the handshake as reset", async () => {
     handler = (req) => req.socket.destroy();
-    await expect(transport().request("POST", "/reset")).rejects.toMatchObject({ kind: "reset" });
+    const err = await transport()
+      .request("POST", "/reset")
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PveError);
+    expect(failureKind(err)).toBe("reset");
   });
 
   it("tags a pin mismatch as tls", async () => {
@@ -615,7 +621,11 @@ describe("failure kinds", () => {
   });
 
   it("tags an untrusted certificate as tls", async () => {
-    await expect(transport({ ca: [] }).request("GET", "/version")).rejects.toMatchObject({ kind: "tls" });
+    const err = await transport({ ca: [] })
+      .request("GET", "/version")
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PveError);
+    expect(failureKind(err)).toBe("tls");
   });
 
   it("tags an HTTP error as http", async () => {
@@ -630,7 +640,9 @@ describe("failure kinds", () => {
 
   it("tags a refused websocket as connect", async () => {
     const t = createHttpsTransport({ ...base(), address: "127.0.0.1", port: await closedPort() });
-    await expect(t.openWebSocket("/ws")).rejects.toMatchObject({ kind: "connect" });
+    const err = await t.openWebSocket("/ws").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PveError);
+    expect(failureKind(err)).toBe("connect");
   });
 
   it("tags an untrusted certificate on a websocket as tls", async () => {
