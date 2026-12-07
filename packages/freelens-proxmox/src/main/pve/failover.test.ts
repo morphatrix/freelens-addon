@@ -430,8 +430,6 @@ describe("createFailoverTransport", () => {
     });
 
     it("does not replay a mutation after a confirmed 503 but switches for the next call", async () => {
-      const { c, t } = setup();
-      c.behaviour.set("10.0.0.1", gateway(503));
       for (const method of ["POST", "PUT", "DELETE"] as const) {
         const s = setup();
         s.c.behaviour.set("10.0.0.1", gateway(503));
@@ -443,6 +441,8 @@ describe("createFailoverTransport", () => {
         expect(s.t.active().node).toBe("pve2");
       }
       // Websockets and uploads are never replayed either.
+      const { c, t } = setup();
+      c.behaviour.set("10.0.0.1", gateway(503));
       const ws = await t.openWebSocket("/vnc").catch((e: unknown) => e);
       expect((ws as PveError).status).toBe(503);
       expect(c.on("10.0.0.2").filter((x) => x.op === "ws")).toHaveLength(0);

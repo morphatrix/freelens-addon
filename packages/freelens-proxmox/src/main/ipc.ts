@@ -79,6 +79,7 @@ import type {
 import type { ConsoleManager, ConsoleOwner } from "./consoles";
 import type { HostRegistry } from "./hosts/registry";
 import type { HostSecrets } from "./hosts/secrets";
+import type { Lookup } from "./net/resolve";
 import type { HttpsTransportOptions, PveTransport } from "./pve/client";
 import type { ActiveNode, FailoverTransport, NodeEndpoint } from "./pve/failover";
 import type { SearchIndex } from "./search-index";
@@ -129,7 +130,7 @@ export function createTransports(
   create: (opts: HttpsTransportOptions) => PveTransport = createHttpsTransport,
   warn: (message: string) => void = () => undefined,
   /** Resolves a host name to its addresses, to recognise the entered node; defaults to dns.lookup. */
-  lookup?: (name: string) => Promise<string[]>,
+  lookup?: Lookup,
 ) {
   const cache = new Map<string, Promise<FailoverTransport>>();
   /** The built transports, for the synchronous active() read. */
@@ -179,7 +180,11 @@ export function createTransports(
       await t.tryPrimary();
       return;
     }
-    const learned = await learnFallbacks(t, host.fallbacks ?? [], host.address, lookup);
+    const learned = await learnFallbacks(t, host.fallbacks ?? [], {
+      address: host.address,
+      ...(host.primaryNode ? { primaryNode: host.primaryNode } : {}),
+      ...(lookup ? { lookup } : {}),
+    });
     // Learning only from the entered node, and only for the endpoint it was read for.
     if (!learned || !t.active().primary) return;
     // The endpoint is checked again inside the registry queue: a re-point queued meanwhile wins.

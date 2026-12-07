@@ -25,7 +25,11 @@ const tlsOk = (over: Partial<TlsProbe> = {}): TlsProbe => ({
 });
 
 function harness(
-  opts: { probe?: TlsProbe | Error; request?: (m: string, p: string, q?: unknown, address?: string) => unknown } = {},
+  opts: {
+    probe?: TlsProbe | Error;
+    request?: (m: string, p: string, q?: unknown, address?: string) => unknown;
+    lookup?: (name: string) => Promise<string[]>;
+  } = {},
 ) {
   const handlers = new Map<string, (e: unknown, ...a: unknown[]) => unknown>();
   const hosts = new Map<string, HostConfig>();
@@ -105,7 +109,7 @@ function harness(
   const closeDetachedConsoles = vi.fn();
   const consoleDetach = vi.fn(async () => undefined);
   const warn = vi.fn();
-  const transports = createTransports(registry, secretStore, createTransport, warn);
+  const transports = createTransports(registry, secretStore, createTransport, warn, opts.lookup);
   const deps: IpcDeps = {
     closeDetachedConsoles,
     consoleDetach,
@@ -1455,6 +1459,31 @@ describe("failover wiring", () => {
       [undefined, [PVE1, PVE2]],
       [undefined, [PVE1, PVE2]],
     ]);
+  });
+
+  it("maintain resolves a named host and keeps the entered node when the lookup fails", async () => {
+    let ips = ["10.0.0.20"];
+    const h = harness({
+      lookup: async () => ips,
+      request: (_m, p) => {
+        if (p === "/cluster/status") {
+          return [
+            { type: "cluster", name: "c" },
+            { type: "node", name: "pve1", ip: "10.0.0.20", online: 1, local: 1 },
+            { type: "node", name: "pve2", ip: "10.0.0.21", online: 1, local: 0 },
+          ];
+        }
+        if (p === "/nodes/pve2/certificates/info") return [{ filename: "pve-ssl.pem", fingerprint: FP2 }];
+        return { version: "8.2" };
+      },
+    });
+    await h.call(IPC.hostsSave, draft({ address: "pve1.example.lan" }));
+    await h.transports.maintain("gen-id");
+    expect(h.hosts.get("gen-id")).toMatchObject({ primaryNode: "pve1", fallbacks: [PVE2] });
+    ips = [];
+    await h.transports.maintain("gen-id");
+    const calls = vi.mocked(h.registry.setLearned).mock.calls;
+    expect(calls.map((c) => c[2])).toEqual(["pve1", "pve1"]);
   });
 
   it("maintain runs once at a time per host and swallows errors", async () => {

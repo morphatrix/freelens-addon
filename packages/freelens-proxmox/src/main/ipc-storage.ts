@@ -1,15 +1,15 @@
 import { randomBytes } from "node:crypto";
-import { lookup as dnsLookup } from "node:dns/promises";
 import { stat } from "node:fs/promises";
-import { isIP } from "node:net";
 import { basename } from "node:path";
 import { IPC_STORAGE } from "../common/ipc-storage";
 import { checkNetDelete, checkNetDraft, netDeletes, netParams, parseNetwork } from "../common/network";
 import { configReferences, parseAplinfo, parseContent } from "../common/storage-content";
 import { isNodeName, isStorageName } from "../common/validate";
+import { resolveHostIps } from "./net/resolve";
 
 import type { DownloadUrlRequest, IsoPick, NetListResult, UploadProgress, UrlMetadata } from "../common/ipc-storage";
 import type { AplEntry, StorageItem } from "../common/storage-content";
+import type { Lookup } from "./net/resolve";
 import type { PveTransport } from "./pve/client";
 
 export interface PickedFile {
@@ -29,36 +29,7 @@ export interface StorageDeps {
   /** Configured address of a host (name or IP), for the network warning. */
   hostAddress?: (hostId: string) => string | undefined;
   /** Resolves a name to its addresses; defaults to dns.lookup. */
-  lookup?: (name: string) => Promise<string[]>;
-}
-
-const LOOKUP_TIMEOUT_MS = 3000;
-
-const defaultLookup = async (name: string): Promise<string[]> =>
-  (await dnsLookup(name, { all: true })).map((a) => a.address);
-
-/** IPs of a host address: a literal as is (brackets and zone stripped), a name through the resolver. Never throws. */
-export async function resolveHostIps(
-  address: string | undefined,
-  lookup: (name: string) => Promise<string[]> = defaultLookup,
-): Promise<string[]> {
-  if (address === undefined) return [];
-  const a = address.trim().replace(/^\[|\]$/g, "");
-  if (a === "") return [];
-  if (isIP(a) !== 0) return [a];
-  const bare = a.split("%")[0] ?? "";
-  if (isIP(bare) === 6) return [bare];
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const timeout = new Promise<string[]>((resolve) => {
-      timer = setTimeout(() => resolve([]), LOOKUP_TIMEOUT_MS);
-    });
-    return [...new Set(await Promise.race([lookup(a), timeout]))];
-  } catch {
-    return [];
-  } finally {
-    clearTimeout(timer);
-  }
+  lookup?: Lookup;
 }
 
 const VOLID = /^[A-Za-z][A-Za-z0-9_.-]{0,99}:(iso|vztmpl|backup|images|rootdir|snippets|import)?\/?[A-Za-z0-9_.+/-]+$/;

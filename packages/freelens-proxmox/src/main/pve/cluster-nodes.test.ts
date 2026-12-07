@@ -36,7 +36,7 @@ describe("learnFallbacks", () => {
       "/nodes/pve2/certificates/info": [cert("pve-ssl.pem", "AA"), cert("pveproxy-ssl.pem", "BB")],
       "/nodes/pve3/certificates/info": [cert("pve-ssl.pem", "CC")],
     });
-    expect(await learnFallbacks(t, [], ENTERED)).toEqual({
+    expect(await learnFallbacks(t, [], { address: ENTERED })).toEqual({
       primaryNode: "pve1",
       fallbacks: [
         { node: "pve2", address: "10.0.0.2", fingerprint: fp("BB") },
@@ -47,7 +47,7 @@ describe("learnFallbacks", () => {
 
   it("returns undefined when /cluster/status fails", async () => {
     const t = fake({ "/cluster/status": new PveError("down", undefined, "connect") });
-    expect(await learnFallbacks(t, [], ENTERED)).toBeUndefined();
+    expect(await learnFallbacks(t, [], { address: ENTERED })).toBeUndefined();
   });
 
   it("keeps the previous entry of an offline node or a failed fingerprint read", async () => {
@@ -59,7 +59,7 @@ describe("learnFallbacks", () => {
       "/cluster/status": status(["pve1", "10.0.0.1", 1, 1], ["pve2", "10.0.0.2", 0], ["pve3", "10.0.0.3", 1]),
       "/nodes/pve3/certificates/info": new Error("boom"),
     });
-    expect((await learnFallbacks(t, prev, ENTERED))?.fallbacks).toEqual(prev);
+    expect((await learnFallbacks(t, prev, { address: ENTERED }))?.fallbacks).toEqual(prev);
   });
 
   it("drops a node with a malformed fingerprint and no previous entry", async () => {
@@ -67,13 +67,13 @@ describe("learnFallbacks", () => {
       "/cluster/status": status(["pve1", "10.0.0.1", 1, 1], ["pve2", "10.0.0.2", 1]),
       "/nodes/pve2/certificates/info": [{ filename: "pve-ssl.pem", fingerprint: "zz" }],
     });
-    expect((await learnFallbacks(t, [], ENTERED))?.fallbacks).toEqual([]);
+    expect((await learnFallbacks(t, [], { address: ENTERED }))?.fallbacks).toEqual([]);
   });
 
   it("removes a node no longer in the cluster", async () => {
     const prev: HostFallback[] = [{ node: "pve9", address: "10.0.0.9", fingerprint: fp("99") }];
     const t = fake({ "/cluster/status": status(["pve1", "10.0.0.1", 1, 1]) });
-    expect(await learnFallbacks(t, prev, ENTERED)).toEqual({ primaryNode: "pve1", fallbacks: [] });
+    expect(await learnFallbacks(t, prev, { address: ENTERED })).toEqual({ primaryNode: "pve1", fallbacks: [] });
   });
 
   it("replaces a changed fingerprint", async () => {
@@ -82,19 +82,19 @@ describe("learnFallbacks", () => {
       "/cluster/status": status(["pve1", "10.0.0.1", 1, 1], ["pve2", "10.0.0.2", 1]),
       "/nodes/pve2/certificates/info": [cert("pve-ssl.pem", "EE")],
     });
-    expect((await learnFallbacks(t, prev, ENTERED))?.fallbacks).toEqual([
+    expect((await learnFallbacks(t, prev, { address: ENTERED }))?.fallbacks).toEqual([
       { node: "pve2", address: "10.0.0.2", fingerprint: fp("EE") },
     ]);
   });
 
   it("a single node gives an empty list", async () => {
     const t = fake({ "/cluster/status": status(["pve1", "10.0.0.1", 1, 1]) });
-    expect(await learnFallbacks(t, [], ENTERED)).toEqual({ primaryNode: "pve1", fallbacks: [] });
+    expect(await learnFallbacks(t, [], { address: ENTERED })).toEqual({ primaryNode: "pve1", fallbacks: [] });
   });
 
   it("ignores a node name that is not a valid path segment", async () => {
     const t = fake({ "/cluster/status": status(["pve1", "10.0.0.1", 1, 1], ["../x", "10.0.0.2", 1]) });
-    expect((await learnFallbacks(t, [], ENTERED))?.fallbacks).toEqual([]);
+    expect((await learnFallbacks(t, [], { address: ENTERED }))?.fallbacks).toEqual([]);
   });
 
   it("dedupes node names, first entry wins", async () => {
@@ -102,7 +102,7 @@ describe("learnFallbacks", () => {
       "/cluster/status": status(["pve1", "10.0.0.1", 1, 1], ["pve2", "10.0.0.2", 1], ["pve2", "10.0.0.99", 1]),
       "/nodes/pve2/certificates/info": [cert("pve-ssl.pem", "AA")],
     });
-    expect((await learnFallbacks(t, [], ENTERED))?.fallbacks).toEqual([
+    expect((await learnFallbacks(t, [], { address: ENTERED }))?.fallbacks).toEqual([
       { node: "pve2", address: "10.0.0.2", fingerprint: fp("AA") },
     ]);
   });
@@ -123,7 +123,7 @@ describe("learnFallbacks", () => {
         return (base.request as (m: string, p: string) => Promise<unknown>)(m, path);
       },
     } as unknown as PveTransport;
-    const learned = await learnFallbacks(t, [], ENTERED);
+    const learned = await learnFallbacks(t, [], { address: ENTERED });
     expect(reads).toBe(64);
     expect(learned?.fallbacks).toHaveLength(64);
   });
@@ -150,16 +150,15 @@ describe("learnFallbacks", () => {
       });
 
     it("keeps every node, local one included, and no primaryNode when the local ip is not the entered address", async () => {
-      const learned = await learnFallbacks(behind(2), [], "10.0.0.100");
+      const learned = await learnFallbacks(behind(2), [], { address: "10.0.0.100" });
       expect(learned).toEqual({ fallbacks: all });
       expect(learned).not.toHaveProperty("primaryNode");
     });
 
     it("gives the same list whatever node answers", async () => {
-      const first = await learnFallbacks(behind(1), [], "lb.example.lan", async () => ["10.0.0.100"]);
-      const second = await learnFallbacks(behind(3), first?.fallbacks ?? [], "lb.example.lan", async () => [
-        "10.0.0.100",
-      ]);
+      const lb = { address: "lb.example.lan", lookup: async () => ["10.0.0.100"] };
+      const first = await learnFallbacks(behind(1), [], lb);
+      const second = await learnFallbacks(behind(3), first?.fallbacks ?? [], lb);
       expect(first).toEqual({ fallbacks: all });
       expect(second).toEqual(first);
     });
@@ -170,7 +169,7 @@ describe("learnFallbacks", () => {
         names.push(name);
         return ["10.0.0.9", "10.0.0.2"];
       };
-      expect(await learnFallbacks(behind(2), [], "PVE2.example.lan", lookup)).toEqual({
+      expect(await learnFallbacks(behind(2), [], { address: "PVE2.example.lan", lookup })).toEqual({
         primaryNode: "pve2",
         fallbacks: [all[0], all[2]],
       });
@@ -182,7 +181,7 @@ describe("learnFallbacks", () => {
         "/cluster/status": status(["pve1", "fd00::1", 1, 1], ["pve2", "fd00::2", 1]),
         "/nodes/pve2/certificates/info": [cert("pve-ssl.pem", "A2")],
       });
-      expect(await learnFallbacks(t, [], "[FD00::1]")).toEqual({
+      expect(await learnFallbacks(t, [], { address: "[FD00::1]" })).toEqual({
         primaryNode: "pve1",
         fallbacks: [{ node: "pve2", address: "fd00::2", fingerprint: fp("A2") }],
       });
@@ -192,19 +191,46 @@ describe("learnFallbacks", () => {
       const lookup = async (): Promise<string[]> => {
         throw new Error("ENOTFOUND");
       };
-      expect(await learnFallbacks(behind(1), [], "pve1.example.lan", lookup)).toEqual({ fallbacks: all });
+      expect(await learnFallbacks(behind(1), [], { address: "pve1.example.lan", lookup })).toEqual({ fallbacks: all });
     });
 
     it("treats a lookup slower than 3 s as not the entered node", async () => {
       vi.useFakeTimers();
       try {
         const lookup = () => new Promise<string[]>((r) => setTimeout(() => r(["10.0.0.1"]), 10_000));
-        const run = learnFallbacks(behind(1), [], "pve1.example.lan", lookup);
+        const run = learnFallbacks(behind(1), [], { address: "pve1.example.lan", lookup });
         await vi.advanceTimersByTimeAsync(3000);
         expect(await run).toEqual({ fallbacks: all });
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it("does not take the local node as entered when the name also resolves to another node (round-robin DNS)", async () => {
+      const lookup = async () => ["10.0.0.1", "10.0.0.2"];
+      const first = await learnFallbacks(behind(1), [], { address: "pve.example.lan", lookup });
+      const second = await learnFallbacks(behind(2), first?.fallbacks ?? [], {
+        address: "pve.example.lan",
+        lookup,
+      });
+      expect(first).toEqual({ fallbacks: all });
+      expect(second).toEqual(first);
+    });
+
+    it("keeps the previous entered node when the lookup gives nothing", async () => {
+      const lookup = async (): Promise<string[]> => [];
+      expect(
+        await learnFallbacks(behind(1), [all[1], all[2]], { address: "pve1.example.lan", lookup, primaryNode: "pve1" }),
+      ).toEqual({
+        primaryNode: "pve1",
+        fallbacks: [all[1], all[2]],
+      });
+      // The previous entered node is no longer the local one: not kept.
+      expect(await learnFallbacks(behind(2), [], { address: "pve1.example.lan", lookup, primaryNode: "pve1" })).toEqual(
+        {
+          fallbacks: all,
+        },
+      );
     });
   });
 });

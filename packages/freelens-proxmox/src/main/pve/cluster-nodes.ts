@@ -1,9 +1,10 @@
 import { isNodeName } from "../../common/validate";
 import { FINGERPRINT, MAX_FALLBACKS } from "../hosts/registry";
-import { resolveHostIps } from "../ipc-storage";
+import { resolveHostIps } from "../net/resolve";
 import { normalizeFingerprint } from "./tls";
 
 import type { HostFallback } from "../../common/types";
+import type { Lookup } from "../net/resolve";
 import type { PveTransport } from "./client";
 
 export interface Learned {
@@ -38,19 +39,27 @@ const normalizeIp = (a: string) =>
     .replace(/^\[|\]$/g, "")
     .toLowerCase();
 
+export interface Entered {
+  /** The address entered for the host: an IP or a name. */
+  address: string;
+  /** The entered node learned last time, kept when the name resolves to nothing. */
+  primaryNode?: string;
+  lookup?: Lookup;
+}
+
 /**
  * Learns the other nodes of the cluster from the node the transport talks to. Undefined when
  * /cluster/status fails (the caller keeps its list). A node still listed but offline, or whose
  * fingerprint cannot be read, keeps its previous entry; a node no longer listed is dropped.
- * The local node is the entered node only when its ip is the entered address (a name is resolved
- * through lookup; a failed or slow lookup means no). Otherwise the host is behind a load balancer:
- * no primaryNode, and every node, the local one included, is a fallback.
+ * The local node is the entered node only when its ip is among the entered address IPs and no
+ * other node's ip is (a round-robin name spreads over nodes); when a name resolves to nothing
+ * (failed or slow lookup), the previous entered node is kept if it is still the local one.
+ * Otherwise the host is behind a load balancer: no primaryNode, every node is a fallback.
  */
 export async function learnFallbacks(
   t: PveTransport,
   previous: HostFallback[],
-  enteredAddress: string,
-  lookup?: (name: string) => Promise<string[]>,
+  entered: Entered,
 ): Promise<Learned | undefined> {
   let status: ClusterEntry[];
   try {
@@ -67,10 +76,14 @@ export async function learnFallbacks(
   });
   const local = nodes.find((n) => n.local);
   let primaryNode: string | undefined;
-  if (typeof local?.ip === "string" && local.ip) {
-    const ip = normalizeIp(local.ip);
-    const ips = await resolveHostIps(enteredAddress, lookup);
-    if (ips.some((a) => normalizeIp(a) === ip)) primaryNode = local.name;
+  if (local && typeof local.ip === "string" && local.ip) {
+    const ips = new Set((await resolveHostIps(entered.address, entered.lookup)).map(normalizeIp));
+    const isEntered = (n: ClusterEntry) => typeof n.ip === "string" && ips.has(normalizeIp(n.ip));
+    if (ips.size === 0) {
+      if (entered.primaryNode === local.name) primaryNode = local.name;
+    } else if (isEntered(local) && !nodes.some((n) => n !== local && isEntered(n))) {
+      primaryNode = local.name;
+    }
   }
   const others = nodes.filter((n) => n.name !== primaryNode).slice(0, MAX_FALLBACKS);
   const old = new Map(previous.map((f) => [f.node, f]));
