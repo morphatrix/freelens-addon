@@ -152,7 +152,44 @@ export const VM_PRIVILEGE = {
   deployTemplate: "VirtualMachine.Provisioning.DeployTemplate",
   hotMigrate: "Resource.HotMigrate",
   coldMigrate: "Resource.ColdMigrate",
+  create: "VirtualMachine.Inventory.Create",
 } as const;
+
+/** Closed list of guest operating systems offered when creating a VM: vSphere guestId and French label. */
+export const GUEST_OS = [
+  { id: "debian12_64Guest", label: "Debian 12" },
+  { id: "debian11_64Guest", label: "Debian 11" },
+  { id: "ubuntu64Guest", label: "Ubuntu (64 bits)" },
+  { id: "rhel9_64Guest", label: "Red Hat Enterprise Linux 9" },
+  { id: "rhel8_64Guest", label: "Red Hat Enterprise Linux 8" },
+  { id: "centos9_64Guest", label: "CentOS 9" },
+  { id: "other5xLinux64Guest", label: "Autre Linux 5.x ou ultérieur (64 bits)" },
+  { id: "windows2022srvNext_64Guest", label: "Windows Server 2022" },
+  { id: "windows2019srv_64Guest", label: "Windows Server 2019" },
+  { id: "windows11_64Guest", label: "Windows 11" },
+  { id: "windows9_64Guest", label: "Windows 10 (64 bits)" },
+  { id: "otherGuest64", label: "Autre système (64 bits)" },
+] as const;
+
+/** Datastores and networks a host sees, as MoRef ids: what the creation wizard offers after the host is chosen. */
+export interface HostVisible {
+  datastores: string[];
+  networks: string[];
+}
+
+/** Creation of a VM in a datacenter: placement chosen in its inventory, hardware limited to one disk, one optional NIC and a CD. */
+export interface VmCreateRequest {
+  name: string;
+  guestId: string;
+  hostRef: string;
+  datastoreRef: string;
+  cpus: number;
+  coresPerSocket: number;
+  memoryMB: number;
+  diskGB: number;
+  networkRef?: string;
+  iso?: string;
+}
 
 /** Clone request: placement chosen in the inventory of the datacenter; without hostRef and datastoreRef the source placement is kept. */
 export interface VmCloneRequest {
@@ -302,6 +339,8 @@ export const IPC = {
   vmReconfigure: "vm:reconfigure",
   vmClone: "vm:clone",
   vmMigrate: "vm:migrate",
+  vmCreate: "vm:create",
+  hostVisible: "host:visible",
   privileges: "privileges:get",
   taskInfo: "task:info",
   events: "events:list",

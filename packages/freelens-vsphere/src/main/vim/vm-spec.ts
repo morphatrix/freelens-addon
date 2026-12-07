@@ -51,6 +51,15 @@ const SCSI_RESERVED_UNIT = 7;
 const SCSI_MAX_UNIT = 15;
 const MAX_KEY = 2147483647;
 
+/** Bounds shared with the creation of a VM. */
+export const VM_LIMITS = {
+  maxCpu: MAX_CPU,
+  minMemoryMB: MIN_MEMORY_MB,
+  maxMemoryMB: MAX_MEMORY_MB,
+  minDiskGB: MIN_DISK_GB,
+  maxDiskGB: MAX_DISK_GB,
+} as const;
+
 const STATE_PROPS = [
   "runtime.powerState",
   "config.template",
@@ -254,9 +263,14 @@ function networkRefOf(v: unknown): string {
 
 /** Network by MoRef, resolved in vCenter and refused unless the host of the VM sees it; the renderer never gives names or uuids. */
 export async function resolveNetwork(s: VimCaller, vmId: string, ref: string): Promise<NetworkTarget> {
-  const type = moRefType(ref);
   const host = (await fetchProps(s, "VirtualMachine", vmId, ["runtime.host"])).get("runtime.host");
   if (!host || !isMoRef(host) || moRefType(host) !== "HostSystem") throw new Error("hote de la VM introuvable");
+  return resolveNetworkOnHost(s, host, ref);
+}
+
+/** Network by MoRef, resolved in vCenter and refused unless that host sees it. */
+export async function resolveNetworkOnHost(s: VimCaller, host: string, ref: string): Promise<NetworkTarget> {
+  const type = moRefType(ref);
   const visible = (await fetchPropNodes(s, "HostSystem", host, ["network"])).get("network");
   if (!visible || !children(visible, "ManagedObjectReference").some((m) => m.text.trim() === ref)) {
     throw new Error("reseau non visible depuis l hote de la VM");
@@ -479,4 +493,66 @@ export function buildReconfigSpec(st: VmState, change: VmChange, net?: NetworkTa
       return deviceChange("edit", ser(cd));
     }
   }
+}
+
+export interface CreateSpecInput {
+  name: string;
+  guestId: string;
+  datastoreName: string;
+  cpus: number;
+  coresPerSocket: number;
+  memoryMB: number;
+  diskGB: number;
+  iso?: string;
+  net?: NetworkTarget;
+}
+
+/**
+ * Body of the VirtualMachineConfigSpec of CreateVM_Task, children in WSDL order: name, guestId, files, CPU, memory,
+ * devices. Temporary keys are negative: PVSCSI controller -100 with the thin disk -101 on unit 0, AHCI controller -102
+ * with the CD -103 (ISO or remote passthrough), optional vmxnet3 -104.
+ */
+export function buildCreateSpec(i: CreateSpecInput): string {
+  const cdBacking = i.iso
+    ? `<backing xsi:type="VirtualCdromIsoBackingInfo"><fileName>${xmlEscape(i.iso)}</fileName></backing>`
+    : `<backing xsi:type="VirtualCdromRemotePassthroughBackingInfo"><deviceName></deviceName><exclusive>false</exclusive></backing>`;
+  const devices = [
+    deviceChange(
+      "add",
+      `<device xsi:type="ParaVirtualSCSIController"><key>-100</key><busNumber>0</busNumber><sharedBus>noSharing</sharedBus></device>`,
+    ),
+    deviceChange(
+      "add",
+      `<device xsi:type="VirtualDisk"><key>-101</key>` +
+        `<backing xsi:type="VirtualDiskFlatVer2BackingInfo"><fileName></fileName><diskMode>persistent</diskMode>` +
+        `<thinProvisioned>true</thinProvisioned></backing>` +
+        `<controllerKey>-100</controllerKey><unitNumber>0</unitNumber>` +
+        `<capacityInKB>${i.diskGB * KB_PER_GB}</capacityInKB></device>`,
+      "create",
+    ),
+    deviceChange("add", `<device xsi:type="VirtualAHCIController"><key>-102</key><busNumber>0</busNumber></device>`),
+    deviceChange(
+      "add",
+      `<device xsi:type="VirtualCdrom"><key>-103</key>${cdBacking}` +
+        `<connectable><startConnected>${i.iso !== undefined}</startConnected><allowGuestControl>true</allowGuestControl>` +
+        `<connected>false</connected></connectable><controllerKey>-102</controllerKey><unitNumber>0</unitNumber></device>`,
+    ),
+  ];
+  if (i.net) {
+    devices.push(
+      deviceChange(
+        "add",
+        `<device xsi:type="VirtualVmxnet3"><key>-104</key>${ser(backingOf(i.net))}` +
+          `<connectable><startConnected>true</startConnected><allowGuestControl>true</allowGuestControl>` +
+          `<connected>false</connected></connectable>` +
+          `<addressType>generated</addressType><wakeOnLanEnabled>true</wakeOnLanEnabled></device>`,
+      ),
+    );
+  }
+  return (
+    `<name>${xmlEscape(i.name)}</name><guestId>${xmlEscape(i.guestId)}</guestId>` +
+    `<files><vmPathName>[${xmlEscape(i.datastoreName)}]</vmPathName></files>` +
+    `<numCPUs>${i.cpus}</numCPUs><numCoresPerSocket>${i.coresPerSocket}</numCoresPerSocket>` +
+    `<memoryMB>${i.memoryMB}</memoryMB>${devices.join("")}`
+  );
 }

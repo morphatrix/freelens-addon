@@ -112,6 +112,23 @@ export class VsphereStore {
     return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   }
 
+  /** Datacenter holding the object (or being it) and the id of its VM folder, where a VM is created; undefined outside a datacenter. */
+  datacenterOf(id: string | null): { id: string; name: string; vmFolder: string | undefined } | undefined {
+    if (id === null) return undefined;
+    const { parent, nodes } = this.treeIndex;
+    let n = nodes.get(id);
+    while (n && parent.has(n.id)) n = parent.get(n.id);
+    const dc = n ? this.byId.get(n.id) : undefined;
+    if (dc?.kind !== "datacenter") return undefined;
+    const folder = this.objects.find((o) => o.kind === "folder" && o.parent === dc.id && /^group-v\d+$/.test(o.id));
+    return { id: dc.id, name: dc.name, vmFolder: folder?.id };
+  }
+
+  /** Datacenter where the next VM is created: the one of the selected tree node, else of the selected object. */
+  @computed get createTarget(): { id: string; name: string; vmFolder: string | undefined } | undefined {
+    return this.datacenterOf(this.selectedTreeId ?? this.selectedId);
+  }
+
   /** Networks and distributed portgroups of the datacenter holding the object, by name; empty when it is not in the tree. */
   networksOf(id: string): VsObject[] {
     return this.ofKindInDatacenter(id, "network");
@@ -175,6 +192,9 @@ export class VsphereStore {
     };
     add(this.selectedObject);
     for (const o of this.visibleObjects) add(o);
+    // The VM folder of the datacenter carries the creation privilege.
+    const folder = this.createTarget?.vmFolder;
+    if (folder !== undefined && !seen.has(folder) && ids.length < MAX_PRIVILEGE_IDS) ids.push(folder);
     return ids.join(",");
   }
 

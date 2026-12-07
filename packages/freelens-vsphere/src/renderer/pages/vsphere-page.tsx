@@ -2,8 +2,10 @@ import { Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
 import { useEffect, useState } from "react";
 import { svgDataUri, VSPHERE_MARK_SVG } from "../../common/logo";
+import { VM_PRIVILEGE } from "../../common/types";
 import { AuthBanner } from "../components/auth-banner";
 import { CONSOLE_ZONE_ATTR } from "../components/console-panel";
+import { CreateVmWizard } from "../components/create-vm-wizard";
 import { HostForm } from "../components/host-form";
 import { HostList } from "../components/host-list";
 import { InventoryTree } from "../components/inventory-tree";
@@ -40,6 +42,7 @@ export const VspherePage = observer(({ ipc }: VspherePageProps) => {
   const [hostForm, setHostForm] = useState<HostFormTarget | null>(null);
   const [task, setTask] = useState<string | null>(null);
   const [unblocking, setUnblocking] = useState(false);
+  const [creating, setCreating] = useState(false);
 
   useEffect(() => {
     const dispose = store.attach(ipc);
@@ -50,7 +53,10 @@ export const VspherePage = observer(({ ipc }: VspherePageProps) => {
   }, [store, ipc]);
 
   // A task detail opened on a vCenter does not follow the selection to another one.
-  useEffect(() => setTask(null), [store.selectedHostId]);
+  useEffect(() => {
+    setTask(null);
+    setCreating(false);
+  }, [store.selectedHostId]);
 
   const openHostForm = (host?: HostConfig) => setHostForm({ key: Date.now(), ...(host ? { host } : {}) });
 
@@ -120,6 +126,17 @@ export const VspherePage = observer(({ ipc }: VspherePageProps) => {
     }
   };
 
+  // The creation needs a datacenter in the selection, and the privilege on its VM folder.
+  const target = store.createTarget;
+  const missingCreate =
+    target?.vmFolder === undefined ? undefined : store.missingPrivilegeId(target.vmFolder, VM_PRIVILEGE.create);
+  const newVmOff =
+    target === undefined
+      ? "sélectionner un datacenter ou un objet qu’il contient"
+      : missingCreate !== undefined
+        ? `droit manquant : ${missingCreate}`
+        : undefined;
+
   return (
     <div style={root}>
       <div
@@ -177,6 +194,12 @@ export const VspherePage = observer(({ ipc }: VspherePageProps) => {
             <div style={{ flex: "0 1 220px", minWidth: 120 }}>
               <SearchInput value={store.filter} onChange={(v) => store.setFilter(v)} placeholder="Filtrer" />
             </div>
+            <Button
+              label="Nouvelle VM"
+              disabled={newVmOff !== undefined}
+              tooltip={newVmOff}
+              onClick={() => setCreating(true)}
+            />
             <Icon
               material="refresh"
               style={{ flexShrink: 0 }}
@@ -227,6 +250,17 @@ export const VspherePage = observer(({ ipc }: VspherePageProps) => {
       </div>
       <ResourceDetails store={store} ipc={ipc} onTask={setTask} onClose={() => store.selectObject(null)} />
       {hostFormDialog}
+      {creating && host && target && (
+        <CreateVmWizard
+          store={store}
+          ipc={ipc}
+          hostId={host.id}
+          dcId={target.id}
+          dcName={target.name}
+          onClose={() => setCreating(false)}
+          onTask={setTask}
+        />
+      )}
     </div>
   );
 });

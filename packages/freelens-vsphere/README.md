@@ -2,7 +2,7 @@
 
 Extension Freelens (API v2, Freelens 2.1.0) pour VMware vCenter.
 
-## Fonctionnalités 0.3.0
+## Fonctionnalités 0.4.0
 
 - Un ou plusieurs vCenter, avec arbre d'inventaire (datacenters, clusters, hôtes ESXi, VM) et tableau.
 - Métriques : CPU, mémoire, état, rafraîchis toutes les 5 s pour le vCenter sélectionné uniquement. Les autres vCenter ne sont interrogés que toutes les 30 s, pour leur seul état de connexion (`CurrentTime`), sans métriques.
@@ -12,6 +12,10 @@ Extension Freelens (API v2, Freelens 2.1.0) pour VMware vCenter.
 - Une action dont le privilège manque au compte est grisée.
 - Console des VM allumées : noVNC dans le panneau bas, console détachée dans sa propre fenêtre, ou console web du vCenter dans une fenêtre (voir Console).
 - Snapshots : section « Snapshots » dans la fiche d'une VM (voir Snapshots).
+- Cycle de vie d'une VM : renommer, supprimer (saisie du nom), notes, conversion en modèle et retour en VM (pool et hôte relus dans le vCenter).
+- Matériel : CPU et cœurs par socket, mémoire, disques (agrandir, ajouter en allocation dynamique, retirer avec ou sans suppression du fichier), cartes réseau vmxnet3 (ajouter, changer de réseau standard ou distribué, retirer), ISO d'un datastore (monter, éjecter). VM allumée : CPU et mémoire seulement si l'ajout à chaud est actif, jamais de réduction.
+- Cloner une VM, déployer un modèle, migrer (hôte et/ou datastore, VM éteinte ou allumée).
+- Assistant « Nouvelle VM » : nom et système invité (liste fermée), hôte, datastore visible de cet hôte, CPU, mémoire, disque, carte réseau et ISO optionnels, résumé. Dossier des VM du datacenter, pool racine de l'hôte, contrôleur PVSCSI, disque thin, lecteur CD SATA. La VM n'est pas allumée à la création.
 
 ## Prérequis
 
@@ -22,20 +26,42 @@ Extension Freelens (API v2, Freelens 2.1.0) pour VMware vCenter.
 
 Inventaire, métriques, tâches et événements : rôle en lecture seule (`System.View`, `Read-only`) sur la racine du vCenter, propagé.
 
-| Action                                                            | Privilège                                 |
-| ----------------------------------------------------------------- | ----------------------------------------- |
-| Démarrer                                                          | `VirtualMachine.Interact.PowerOn`         |
-| Arrêter, arrêt de l'OS invité                                     | `VirtualMachine.Interact.PowerOff`        |
-| Suspendre                                                         | `VirtualMachine.Interact.Suspend`         |
-| Redémarrer (reset), redémarrage de l'OS invité                    | `VirtualMachine.Interact.Reset`           |
-| Entrer ou quitter la maintenance                                  | `Host.Config.Maintenance`                 |
-| Console (noVNC et fenêtre vCenter)                                | `VirtualMachine.Interact.ConsoleInteract` |
-| Créer un snapshot                                                 | `VirtualMachine.State.CreateSnapshot`     |
-| Revenir à un snapshot                                             | `VirtualMachine.State.RevertToSnapshot`   |
-| Renommer un snapshot                                              | `VirtualMachine.State.RenameSnapshot`     |
-| Supprimer, supprimer avec les enfants, tout supprimer, consolider | `VirtualMachine.State.RemoveSnapshot`     |
+| Action                                                            | Privilège                                    |
+| ----------------------------------------------------------------- | -------------------------------------------- |
+| Démarrer                                                          | `VirtualMachine.Interact.PowerOn`            |
+| Arrêter, arrêt de l'OS invité                                     | `VirtualMachine.Interact.PowerOff`           |
+| Suspendre                                                         | `VirtualMachine.Interact.Suspend`            |
+| Redémarrer (reset), redémarrage de l'OS invité                    | `VirtualMachine.Interact.Reset`              |
+| Entrer ou quitter la maintenance                                  | `Host.Config.Maintenance`                    |
+| Console (noVNC et fenêtre vCenter)                                | `VirtualMachine.Interact.ConsoleInteract`    |
+| Créer un snapshot                                                 | `VirtualMachine.State.CreateSnapshot`        |
+| Revenir à un snapshot                                             | `VirtualMachine.State.RevertToSnapshot`      |
+| Renommer un snapshot                                              | `VirtualMachine.State.RenameSnapshot`        |
+| Supprimer, supprimer avec les enfants, tout supprimer, consolider | `VirtualMachine.State.RemoveSnapshot`        |
+| Supprimer une VM                                                  | `VirtualMachine.Inventory.Delete`            |
+| Renommer une VM                                                   | `VirtualMachine.Config.Rename`               |
+| Notes                                                             | `VirtualMachine.Config.Annotation`           |
+| Convertir en modèle                                               | `VirtualMachine.Provisioning.MarkAsTemplate` |
+| Convertir en VM                                                   | `VirtualMachine.Provisioning.MarkAsVM`       |
+| Modifier les CPU                                                  | `VirtualMachine.Config.CPUCount`             |
+| Modifier la mémoire                                               | `VirtualMachine.Config.Memory`               |
+| Agrandir un disque                                                | `VirtualMachine.Config.DiskExtend`           |
+| Ajouter un disque                                                 | `VirtualMachine.Config.AddNewDisk`           |
+| Retirer un disque                                                 | `VirtualMachine.Config.RemoveDisk`           |
+| Ajouter ou retirer une carte réseau                               | `VirtualMachine.Config.AddRemoveDevice`      |
+| Changer le réseau d'une carte                                     | `VirtualMachine.Config.EditDevice`           |
+| Monter ou éjecter un ISO                                          | `VirtualMachine.Interact.SetCDMedia`         |
+| Cloner une VM                                                     | `VirtualMachine.Provisioning.Clone`          |
+| Déployer un modèle                                                | `VirtualMachine.Provisioning.DeployTemplate` |
+| Migrer une VM allumée                                             | `Resource.HotMigrate`                        |
+| Migrer une VM éteinte                                             | `Resource.ColdMigrate`                       |
+| Créer une VM (vérifié sur le dossier des VM du datacenter)        | `VirtualMachine.Inventory.Create`            |
 
 Un compte en lecture seule fonctionne : les actions sont simplement grisées.
+
+Les privilèges de la 0.4 s'ajoutent aux précédents. Au-delà de ce que l'extension vérifie, le vCenter exige aussi des droits sur les objets cibles (datastore : `Datastore.AllocateSpace`, réseau : `Network.Assign`, pool de ressources : `Resource.AssignVMToPool`) ; un refus apparaît dans la tâche.
+
+Limite : les fonctions de la 0.4 (cycle de vie, matériel, clonage, migration, création) n'ont pas été testées sur un vrai vCenter, uniquement par les tests unitaires et les mesures de lecture du laboratoire.
 
 ## Console
 
@@ -94,4 +120,4 @@ pnpm build
 pnpm pack
 ```
 
-Produit `freelens-vsphere-0.3.0.tgz`. Dans Freelens, ouvrir Extensions, installer le tgz depuis son chemin, puis cliquer sur Enable (tarball local, sans checksum).
+Produit `freelens-vsphere-0.4.0.tgz`. Dans Freelens, ouvrir Extensions, installer le tgz depuis son chemin, puis cliquer sur Enable (tarball local, sans checksum).

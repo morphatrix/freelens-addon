@@ -1,11 +1,27 @@
 import { moRefType } from "../common/inventory";
-import { IPC } from "../common/types";
-import { isMoRef } from "../common/validate";
+import { GUEST_OS, IPC } from "../common/types";
+import { isIsoPath, isMoRef } from "../common/validate";
 import { children, xmlEscape } from "../common/xml";
 import { fetchPropNodes, fetchProps } from "./vim/props";
-import { buildReconfigSpec, parseVmChange, readVmHardware, readVmState, resolveNetwork } from "./vim/vm-spec";
+import {
+  buildCreateSpec,
+  buildReconfigSpec,
+  parseVmChange,
+  readVmHardware,
+  readVmState,
+  resolveNetwork,
+  resolveNetworkOnHost,
+  VM_LIMITS,
+} from "./vim/vm-spec";
 
-import type { VmChange, VmCloneRequest, VmHardware, VmMigrateRequest } from "../common/types";
+import type {
+  HostVisible,
+  VmChange,
+  VmCloneRequest,
+  VmCreateRequest,
+  VmHardware,
+  VmMigrateRequest,
+} from "../common/types";
 import type { XmlNode } from "../common/xml";
 import type { VimCaller } from "./vim/inventory";
 
@@ -127,6 +143,67 @@ function parseMigrateRequest(v: unknown): VmMigrateRequest {
   return { hostRef, datastoreRef };
 }
 
+/** Refuses a datastore that the host does not list among its own. */
+async function requireDatastoreOnHost(s: VimCaller, host: string, datastore: string): Promise<void> {
+  const list = (await fetchPropNodes(s, "HostSystem", host, ["datastore"])).get("datastore");
+  const seen = list ? children(list, "ManagedObjectReference").map((n) => n.text.trim()) : [];
+  if (!seen.includes(datastore)) throw new Error("le datastore n est pas visible de l hote cible");
+}
+
+const GUEST_IDS: ReadonlySet<string> = new Set(GUEST_OS.map((g) => g.id));
+const intIn = (v: unknown, min: number, max: number, what: string): number => {
+  if (typeof v !== "number" || !Number.isInteger(v) || v < min || v > max) {
+    throw new Error(`${what} hors limites ${min} a ${max}`);
+  }
+  return v;
+};
+
+function parseCreateRequest(v: unknown): VmCreateRequest {
+  if (!isObject(v)) throw new Error("demande de creation invalide");
+  only(v, [
+    "name",
+    "guestId",
+    "hostRef",
+    "datastoreRef",
+    "cpus",
+    "coresPerSocket",
+    "memoryMB",
+    "diskGB",
+    "networkRef",
+    "iso",
+  ]);
+  if (typeof v.guestId !== "string" || !GUEST_IDS.has(v.guestId)) throw new Error("systeme invite inconnu");
+  const hostRef = optRef(v.hostRef, "HostSystem", "hote");
+  const datastoreRef = optRef(v.datastoreRef, "Datastore", "datastore");
+  if (hostRef === undefined || datastoreRef === undefined) throw new Error("hote et datastore obligatoires");
+  const cpus = intIn(v.cpus, 1, VM_LIMITS.maxCpu, "nombre de CPU");
+  const coresPerSocket = intIn(v.coresPerSocket, 1, VM_LIMITS.maxCpu, "coeurs par socket");
+  if (cpus % coresPerSocket !== 0) throw new Error("les coeurs par socket doivent diviser le nombre de CPU");
+  const memoryMB = intIn(v.memoryMB, VM_LIMITS.minMemoryMB, VM_LIMITS.maxMemoryMB, "memoire en Mio");
+  if (memoryMB % 4 !== 0) throw new Error("la memoire doit etre un multiple de 4 Mio");
+  const networkRef = v.networkRef === undefined ? undefined : v.networkRef;
+  if (
+    networkRef !== undefined &&
+    (!isMoRef(networkRef) ||
+      (moRefType(networkRef) !== "Network" && moRefType(networkRef) !== "DistributedVirtualPortgroup"))
+  ) {
+    throw new Error("reseau invalide");
+  }
+  if (v.iso !== undefined && !isIsoPath(v.iso)) throw new Error("chemin ISO invalide, attendu [datastore] chemin.iso");
+  return {
+    name: vmNameOf(v.name),
+    guestId: v.guestId,
+    hostRef,
+    datastoreRef,
+    cpus,
+    coresPerSocket,
+    memoryMB,
+    diskGB: intIn(v.diskGB, VM_LIMITS.minDiskGB, VM_LIMITS.maxDiskGB, "taille en Gio"),
+    ...(networkRef !== undefined && { networkRef }),
+    ...(v.iso !== undefined && { iso: v.iso }),
+  };
+}
+
 /**
  * Target of a clone or migration, checked in vCenter: the host and the datastore are in the datacenter of the VM and
  * the datastore is visible to the host that will run the VM. The pool is the root pool of the target host.
@@ -147,9 +224,7 @@ async function checkTarget(
       throw new Error("le datastore n est pas dans le datacenter de la VM");
     const host = req.hostRef ?? currentHost;
     if (host === undefined) throw new Error("hote de la VM introuvable pour verifier le datastore");
-    const list = (await fetchPropNodes(s, "HostSystem", host, ["datastore"])).get("datastore");
-    const seen = list ? children(list, "ManagedObjectReference").map((n) => n.text.trim()) : [];
-    if (!seen.includes(req.datastoreRef)) throw new Error("le datastore n est pas visible de l hote cible");
+    await requireDatastoreOnHost(s, host, req.datastoreRef);
   }
   return req.hostRef === undefined ? {} : { pool: await rootPoolOf(s, req.hostRef) };
 }
@@ -264,6 +339,52 @@ export function registerVmHandlers(deps: VmDeps): void {
       `<CloneVM_Task>${vmThis(vmId)}<folder type="Folder">${xmlEscape(folder)}</folder>` +
         `<name>${xmlEscape(req.name)}</name><spec><location>${relocateBody(req.datastoreRef, pool, host)}</location>` +
         `<template>${req.asTemplate}</template><powerOn>${req.powerOn}</powerOn></spec></CloneVM_Task>`,
+    );
+    refresh();
+    return taskRefOf(resp);
+  });
+
+  on(IPC.hostVisible, async (hostId: string, hostRef: string): Promise<HostVisible> => {
+    knownHost(hostId);
+    if (!isMoRef(hostRef) || moRefType(hostRef) !== "HostSystem") throw new Error("hote invalide");
+    const p = await fetchPropNodes(await sessions.get(hostId), "HostSystem", hostRef, ["datastore", "network"]);
+    const ids = (k: string): string[] => {
+      const n = p.get(k);
+      return n ? children(n, "ManagedObjectReference").map((m) => m.text.trim()) : [];
+    };
+    return { datastores: ids("datastore"), networks: ids("network") };
+  });
+
+  on(IPC.vmCreate, async (hostId: string, dcRef: string, request: VmCreateRequest): Promise<string> => {
+    knownHost(hostId);
+    if (!isMoRef(dcRef) || moRefType(dcRef) !== "Datacenter") throw new Error("datacenter invalide");
+    const req = parseCreateRequest(request);
+    const s = await sessions.get(hostId);
+    if ((await datacenterOf(s, req.hostRef)) !== dcRef) throw new Error("l hote n est pas dans ce datacenter");
+    if ((await datacenterOf(s, req.datastoreRef)) !== dcRef)
+      throw new Error("le datastore n est pas dans ce datacenter");
+    await requireDatastoreOnHost(s, req.hostRef, req.datastoreRef);
+    // Folder, pool and datastore name are read in vCenter, never given by the renderer.
+    const folder = (await fetchProps(s, "Datacenter", dcRef, ["vmFolder"])).get("vmFolder");
+    if (!isMoRef(folder) || moRefType(folder) !== "Folder") throw new Error("dossier des VM du datacenter introuvable");
+    const datastoreName = (await fetchProps(s, "Datastore", req.datastoreRef, ["name"])).get("name");
+    if (!datastoreName) throw new Error("datastore introuvable");
+    const pool = await rootPoolOf(s, req.hostRef);
+    const net = req.networkRef === undefined ? undefined : await resolveNetworkOnHost(s, req.hostRef, req.networkRef);
+    const config = buildCreateSpec({
+      name: req.name,
+      guestId: req.guestId,
+      datastoreName,
+      cpus: req.cpus,
+      coresPerSocket: req.coresPerSocket,
+      memoryMB: req.memoryMB,
+      diskGB: req.diskGB,
+      ...(req.iso !== undefined && { iso: req.iso }),
+      ...(net && { net }),
+    });
+    const resp = await s.call(
+      `<CreateVM_Task><_this type="Folder">${xmlEscape(folder)}</_this><config>${config}</config>` +
+        `<pool type="ResourcePool">${xmlEscape(pool)}</pool><host type="HostSystem">${xmlEscape(req.hostRef)}</host></CreateVM_Task>`,
     );
     refresh();
     return taskRefOf(resp);
