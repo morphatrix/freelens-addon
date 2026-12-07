@@ -1,5 +1,6 @@
 import { isNodeName } from "../../common/validate";
 import { FINGERPRINT, MAX_FALLBACKS } from "../hosts/registry";
+import { resolveHostIps } from "../ipc-storage";
 import { normalizeFingerprint } from "./tls";
 
 import type { HostFallback } from "../../common/types";
@@ -31,12 +32,26 @@ function proxyFingerprint(certs: CertInfo[]): string | undefined {
   return FINGERPRINT.test(fp) ? fp : undefined;
 }
 
+const normalizeIp = (a: string) =>
+  a
+    .trim()
+    .replace(/^\[|\]$/g, "")
+    .toLowerCase();
+
 /**
  * Learns the other nodes of the cluster from the node the transport talks to. Undefined when
  * /cluster/status fails (the caller keeps its list). A node still listed but offline, or whose
  * fingerprint cannot be read, keeps its previous entry; a node no longer listed is dropped.
+ * The local node is the entered node only when its ip is the entered address (a name is resolved
+ * through lookup; a failed or slow lookup means no). Otherwise the host is behind a load balancer:
+ * no primaryNode, and every node, the local one included, is a fallback.
  */
-export async function learnFallbacks(t: PveTransport, previous: HostFallback[]): Promise<Learned | undefined> {
+export async function learnFallbacks(
+  t: PveTransport,
+  previous: HostFallback[],
+  enteredAddress: string,
+  lookup?: (name: string) => Promise<string[]>,
+): Promise<Learned | undefined> {
   let status: ClusterEntry[];
   try {
     status = await t.request<ClusterEntry[]>("GET", "/cluster/status");
@@ -50,8 +65,14 @@ export async function learnFallbacks(t: PveTransport, previous: HostFallback[]):
     seen.add(e.name);
     return true;
   });
-  const primaryNode = nodes.find((n) => n.local)?.name;
-  const others = nodes.filter((n) => !n.local).slice(0, MAX_FALLBACKS);
+  const local = nodes.find((n) => n.local);
+  let primaryNode: string | undefined;
+  if (typeof local?.ip === "string" && local.ip) {
+    const ip = normalizeIp(local.ip);
+    const ips = await resolveHostIps(enteredAddress, lookup);
+    if (ips.some((a) => normalizeIp(a) === ip)) primaryNode = local.name;
+  }
+  const others = nodes.filter((n) => n.name !== primaryNode).slice(0, MAX_FALLBACKS);
   const old = new Map(previous.map((f) => [f.node, f]));
 
   const resolved = await Promise.all(

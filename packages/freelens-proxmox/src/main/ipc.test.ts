@@ -1426,6 +1426,37 @@ describe("failover wiring", () => {
     expect(h.transports.active("gen-id")).toMatchObject({ address: "10.0.0.20", primary: true });
   });
 
+  it("maintain behind a load balancer keeps every node and no primaryNode, stable across answering nodes", async () => {
+    const FP3 = Array.from({ length: 32 }, () => "EF").join(":");
+    let local = "pve1";
+    const h = harness({
+      request: (_m, p) => {
+        if (p === "/cluster/status") {
+          return [
+            { type: "cluster", name: "c" },
+            { type: "node", name: "pve1", ip: "10.0.0.31", online: 1, local: local === "pve1" ? 1 : 0 },
+            { type: "node", name: "pve2", ip: "10.0.0.21", online: 1, local: local === "pve2" ? 1 : 0 },
+          ];
+        }
+        if (p === "/nodes/pve1/certificates/info") return [{ filename: "pve-ssl.pem", fingerprint: FP3 }];
+        if (p === "/nodes/pve2/certificates/info") return [{ filename: "pve-ssl.pem", fingerprint: FP2 }];
+        return { version: "8.2" };
+      },
+    });
+    await h.call(IPC.hostsSave, draft());
+    const PVE1 = { node: "pve1", address: "10.0.0.31", fingerprint: FP3 };
+    await h.transports.maintain("gen-id");
+    expect(h.hosts.get("gen-id")).toMatchObject({ fallbacks: [PVE1, PVE2] });
+    expect(h.hosts.get("gen-id")).not.toHaveProperty("primaryNode");
+    local = "pve2";
+    await h.transports.maintain("gen-id");
+    const calls = vi.mocked(h.registry.setLearned).mock.calls;
+    expect(calls.map((c) => [c[2], c[3]])).toEqual([
+      [undefined, [PVE1, PVE2]],
+      [undefined, [PVE1, PVE2]],
+    ]);
+  });
+
   it("maintain runs once at a time per host and swallows errors", async () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));

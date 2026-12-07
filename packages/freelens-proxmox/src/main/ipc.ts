@@ -128,6 +128,8 @@ export function createTransports(
   secrets: HostSecrets,
   create: (opts: HttpsTransportOptions) => PveTransport = createHttpsTransport,
   warn: (message: string) => void = () => undefined,
+  /** Resolves a host name to its addresses, to recognise the entered node; defaults to dns.lookup. */
+  lookup?: (name: string) => Promise<string[]>,
 ) {
   const cache = new Map<string, Promise<FailoverTransport>>();
   /** The built transports, for the synchronous active() read. */
@@ -177,7 +179,7 @@ export function createTransports(
       await t.tryPrimary();
       return;
     }
-    const learned = await learnFallbacks(t, host.fallbacks ?? []);
+    const learned = await learnFallbacks(t, host.fallbacks ?? [], host.address, lookup);
     // Learning only from the entered node, and only for the endpoint it was read for.
     if (!learned || !t.active().primary) return;
     // The endpoint is checked again inside the registry queue: a re-point queued meanwhile wins.

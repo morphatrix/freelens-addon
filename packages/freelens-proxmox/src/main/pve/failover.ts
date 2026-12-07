@@ -6,6 +6,8 @@ import type { HttpsTransportOptions, PveTransport } from "./client";
 
 export const PROBE_TIMEOUT_MS = 3000;
 export const DOWN_COOLDOWN_MS = 60_000;
+/** HTTP answers of a gateway (load balancer) whose backends are gone. */
+const GATEWAY_STATUS = new Set([502, 503, 504]);
 
 export interface NodeEndpoint {
   node?: string;
@@ -57,8 +59,9 @@ const label = (e: Entry) => e.endpoint.node ?? e.endpoint.address;
 
 /**
  * Sends every call to the active node and moves to another cluster node when the active one
- * stops answering at the transport level (connect, reset, or a timeout confirmed by a probe).
- * HTTP answers and TLS failures never move it. One scan at a time; callers share it.
+ * stops answering at the transport level (connect, reset, or a timeout confirmed by a probe), or
+ * when the entered node answers 502/503/504 and its probe fails too (load balancer with no
+ * backend). Other HTTP answers and TLS failures never move it. One scan at a time; callers share it.
  */
 export function createFailoverTransport(o: FailoverOptions): FailoverTransport {
   const now = o.now ?? Date.now;
@@ -195,12 +198,15 @@ export function createFailoverTransport(o: FailoverOptions): FailoverTransport {
 
   /**
    * Decides whether a failure on node means the node is gone. Returns false when the error
-   * must be rethrown as is (http, tls, untagged, or a timeout while the node still answers).
+   * must be rethrown as is (http, tls, untagged, or a timeout or a 502/503/504 of the entered
+   * node while its /version probe still answers).
    */
   const nodeLost = async (node: Entry, err: unknown): Promise<boolean> => {
     const kind = failureKind(err);
     if (kind === "connect" || kind === "reset") return true;
-    if (kind !== "timeout") return false;
+    // A load balancer in front of the entered node answers 502/503/504 when no node behind it does.
+    const gateway = kind === "http" && node.primary && GATEWAY_STATUS.has((err as PveError).status ?? 0);
+    if (kind !== "timeout" && !gateway) return false;
     // Already switched by another caller: no need to probe the old node.
     if (node !== active || scan) return true;
     return !(await probeOk(node));

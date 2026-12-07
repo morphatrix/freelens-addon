@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PveError } from "./client";
 import { learnFallbacks } from "./cluster-nodes";
 
@@ -9,6 +9,9 @@ const fp = (b: string) => Array.from({ length: 32 }, () => b).join(":");
 const cert = (filename: string, b: string) => ({ filename, fingerprint: fp(b).toLowerCase() });
 
 type Routes = Record<string, unknown>;
+
+/** The address entered for the host: pve1 itself. */
+const ENTERED = "10.0.0.1";
 
 function fake(routes: Routes): PveTransport {
   return {
@@ -33,7 +36,7 @@ describe("learnFallbacks", () => {
       "/nodes/pve2/certificates/info": [cert("pve-ssl.pem", "AA"), cert("pveproxy-ssl.pem", "BB")],
       "/nodes/pve3/certificates/info": [cert("pve-ssl.pem", "CC")],
     });
-    expect(await learnFallbacks(t, [])).toEqual({
+    expect(await learnFallbacks(t, [], ENTERED)).toEqual({
       primaryNode: "pve1",
       fallbacks: [
         { node: "pve2", address: "10.0.0.2", fingerprint: fp("BB") },
@@ -44,7 +47,7 @@ describe("learnFallbacks", () => {
 
   it("returns undefined when /cluster/status fails", async () => {
     const t = fake({ "/cluster/status": new PveError("down", undefined, "connect") });
-    expect(await learnFallbacks(t, [])).toBeUndefined();
+    expect(await learnFallbacks(t, [], ENTERED)).toBeUndefined();
   });
 
   it("keeps the previous entry of an offline node or a failed fingerprint read", async () => {
@@ -56,7 +59,7 @@ describe("learnFallbacks", () => {
       "/cluster/status": status(["pve1", "10.0.0.1", 1, 1], ["pve2", "10.0.0.2", 0], ["pve3", "10.0.0.3", 1]),
       "/nodes/pve3/certificates/info": new Error("boom"),
     });
-    expect((await learnFallbacks(t, prev))?.fallbacks).toEqual(prev);
+    expect((await learnFallbacks(t, prev, ENTERED))?.fallbacks).toEqual(prev);
   });
 
   it("drops a node with a malformed fingerprint and no previous entry", async () => {
@@ -64,13 +67,13 @@ describe("learnFallbacks", () => {
       "/cluster/status": status(["pve1", "10.0.0.1", 1, 1], ["pve2", "10.0.0.2", 1]),
       "/nodes/pve2/certificates/info": [{ filename: "pve-ssl.pem", fingerprint: "zz" }],
     });
-    expect((await learnFallbacks(t, []))?.fallbacks).toEqual([]);
+    expect((await learnFallbacks(t, [], ENTERED))?.fallbacks).toEqual([]);
   });
 
   it("removes a node no longer in the cluster", async () => {
     const prev: HostFallback[] = [{ node: "pve9", address: "10.0.0.9", fingerprint: fp("99") }];
     const t = fake({ "/cluster/status": status(["pve1", "10.0.0.1", 1, 1]) });
-    expect(await learnFallbacks(t, prev)).toEqual({ primaryNode: "pve1", fallbacks: [] });
+    expect(await learnFallbacks(t, prev, ENTERED)).toEqual({ primaryNode: "pve1", fallbacks: [] });
   });
 
   it("replaces a changed fingerprint", async () => {
@@ -79,19 +82,19 @@ describe("learnFallbacks", () => {
       "/cluster/status": status(["pve1", "10.0.0.1", 1, 1], ["pve2", "10.0.0.2", 1]),
       "/nodes/pve2/certificates/info": [cert("pve-ssl.pem", "EE")],
     });
-    expect((await learnFallbacks(t, prev))?.fallbacks).toEqual([
+    expect((await learnFallbacks(t, prev, ENTERED))?.fallbacks).toEqual([
       { node: "pve2", address: "10.0.0.2", fingerprint: fp("EE") },
     ]);
   });
 
   it("a single node gives an empty list", async () => {
     const t = fake({ "/cluster/status": status(["pve1", "10.0.0.1", 1, 1]) });
-    expect(await learnFallbacks(t, [])).toEqual({ primaryNode: "pve1", fallbacks: [] });
+    expect(await learnFallbacks(t, [], ENTERED)).toEqual({ primaryNode: "pve1", fallbacks: [] });
   });
 
   it("ignores a node name that is not a valid path segment", async () => {
     const t = fake({ "/cluster/status": status(["pve1", "10.0.0.1", 1, 1], ["../x", "10.0.0.2", 1]) });
-    expect((await learnFallbacks(t, []))?.fallbacks).toEqual([]);
+    expect((await learnFallbacks(t, [], ENTERED))?.fallbacks).toEqual([]);
   });
 
   it("dedupes node names, first entry wins", async () => {
@@ -99,7 +102,7 @@ describe("learnFallbacks", () => {
       "/cluster/status": status(["pve1", "10.0.0.1", 1, 1], ["pve2", "10.0.0.2", 1], ["pve2", "10.0.0.99", 1]),
       "/nodes/pve2/certificates/info": [cert("pve-ssl.pem", "AA")],
     });
-    expect((await learnFallbacks(t, []))?.fallbacks).toEqual([
+    expect((await learnFallbacks(t, [], ENTERED))?.fallbacks).toEqual([
       { node: "pve2", address: "10.0.0.2", fingerprint: fp("AA") },
     ]);
   });
@@ -120,8 +123,88 @@ describe("learnFallbacks", () => {
         return (base.request as (m: string, p: string) => Promise<unknown>)(m, path);
       },
     } as unknown as PveTransport;
-    const learned = await learnFallbacks(t, []);
+    const learned = await learnFallbacks(t, [], ENTERED);
     expect(reads).toBe(64);
     expect(learned?.fallbacks).toHaveLength(64);
+  });
+
+  describe("behind a load balancer", () => {
+    const certs = {
+      "/nodes/pve1/certificates/info": [cert("pve-ssl.pem", "A1")],
+      "/nodes/pve2/certificates/info": [cert("pve-ssl.pem", "A2")],
+      "/nodes/pve3/certificates/info": [cert("pve-ssl.pem", "A3")],
+    };
+    const all = [
+      { node: "pve1", address: "10.0.0.1", fingerprint: fp("A1") },
+      { node: "pve2", address: "10.0.0.2", fingerprint: fp("A2") },
+      { node: "pve3", address: "10.0.0.3", fingerprint: fp("A3") },
+    ];
+    const behind = (local: 1 | 2 | 3) =>
+      fake({
+        "/cluster/status": status(
+          ["pve1", "10.0.0.1", 1, local === 1 ? 1 : 0],
+          ["pve2", "10.0.0.2", 1, local === 2 ? 1 : 0],
+          ["pve3", "10.0.0.3", 1, local === 3 ? 1 : 0],
+        ),
+        ...certs,
+      });
+
+    it("keeps every node, local one included, and no primaryNode when the local ip is not the entered address", async () => {
+      const learned = await learnFallbacks(behind(2), [], "10.0.0.100");
+      expect(learned).toEqual({ fallbacks: all });
+      expect(learned).not.toHaveProperty("primaryNode");
+    });
+
+    it("gives the same list whatever node answers", async () => {
+      const first = await learnFallbacks(behind(1), [], "lb.example.lan", async () => ["10.0.0.100"]);
+      const second = await learnFallbacks(behind(3), first?.fallbacks ?? [], "lb.example.lan", async () => [
+        "10.0.0.100",
+      ]);
+      expect(first).toEqual({ fallbacks: all });
+      expect(second).toEqual(first);
+    });
+
+    it("detects the entered node through a DNS name resolving to the local ip", async () => {
+      const names: string[] = [];
+      const lookup = async (name: string) => {
+        names.push(name);
+        return ["10.0.0.9", "10.0.0.2"];
+      };
+      expect(await learnFallbacks(behind(2), [], "PVE2.example.lan", lookup)).toEqual({
+        primaryNode: "pve2",
+        fallbacks: [all[0], all[2]],
+      });
+      expect(names).toEqual(["PVE2.example.lan"]);
+    });
+
+    it("compares addresses case-insensitively with IPv6 brackets stripped", async () => {
+      const t = fake({
+        "/cluster/status": status(["pve1", "fd00::1", 1, 1], ["pve2", "fd00::2", 1]),
+        "/nodes/pve2/certificates/info": [cert("pve-ssl.pem", "A2")],
+      });
+      expect(await learnFallbacks(t, [], "[FD00::1]")).toEqual({
+        primaryNode: "pve1",
+        fallbacks: [{ node: "pve2", address: "fd00::2", fingerprint: fp("A2") }],
+      });
+    });
+
+    it("treats a failed lookup as not the entered node", async () => {
+      const lookup = async (): Promise<string[]> => {
+        throw new Error("ENOTFOUND");
+      };
+      expect(await learnFallbacks(behind(1), [], "pve1.example.lan", lookup)).toEqual({ fallbacks: all });
+    });
+
+    it("treats a lookup slower than 3 s as not the entered node", async () => {
+      vi.useFakeTimers();
+      try {
+        const lookup = () => new Promise<string[]>((r) => setTimeout(() => r(["10.0.0.1"]), 10_000));
+        const run = learnFallbacks(behind(1), [], "pve1.example.lan", lookup);
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(await run).toEqual({ fallbacks: all });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

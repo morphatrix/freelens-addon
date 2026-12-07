@@ -413,4 +413,88 @@ describe("createFailoverTransport", () => {
     await s.t.request("GET", "/nodes");
     expect(s.c.created.filter((o) => o.address === "10.0.0.3").map((o) => o.tlsFingerprint)).toContain("CC:03");
   });
+
+  describe("gateway errors (load balancer)", () => {
+    const gateway = (status: number) => () => {
+      throw new PveError(`HTTP ${status}`, status, "http");
+    };
+
+    it("fails over on 502/503/504 from the entered node when its /version probe fails too", async () => {
+      for (const status of [502, 503, 504]) {
+        const { c, t } = setup();
+        c.behaviour.set("10.0.0.1", gateway(status));
+        await expect(t.request("GET", "/nodes")).resolves.toBe("10.0.0.2/nodes");
+        expect(c.on("10.0.0.1", true)).toEqual([expect.objectContaining({ method: "GET", path: "/version" })]);
+        expect(t.active()).toEqual({ node: "pve2", address: "10.0.0.2", primary: false });
+      }
+    });
+
+    it("does not replay a mutation after a confirmed 503 but switches for the next call", async () => {
+      const { c, t } = setup();
+      c.behaviour.set("10.0.0.1", gateway(503));
+      for (const method of ["POST", "PUT", "DELETE"] as const) {
+        const s = setup();
+        s.c.behaviour.set("10.0.0.1", gateway(503));
+        const err = await s.t.request(method, "/nodes/pve1/qemu/100/status/start").catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(PveError);
+        expect((err as PveError).status).toBe(503);
+        expect(s.c.calls.filter((x) => !x.probe && x.address !== "10.0.0.1")).toHaveLength(0);
+        expect(s.c.on("10.0.0.1").filter((x) => x.method === method)).toHaveLength(1);
+        expect(s.t.active().node).toBe("pve2");
+      }
+      // Websockets and uploads are never replayed either.
+      const ws = await t.openWebSocket("/vnc").catch((e: unknown) => e);
+      expect((ws as PveError).status).toBe(503);
+      expect(c.on("10.0.0.2").filter((x) => x.op === "ws")).toHaveLength(0);
+      expect(t.active().node).toBe("pve2");
+      const s = setup();
+      s.c.behaviour.set("10.0.0.1", gateway(503));
+      const ac = new AbortController();
+      const up = await s.t
+        .upload("/up", {}, { path: "/f", name: "f", size: 1 }, () => {}, ac.signal)
+        .catch((e: unknown) => e);
+      expect((up as PveError).status).toBe(503);
+      expect(s.c.on("10.0.0.2").filter((x) => x.op === "upload")).toHaveLength(0);
+    });
+
+    it("does not fail over on a 503 when the /version probe answers", async () => {
+      const { c, t } = setup();
+      c.behaviour.set("10.0.0.1", (call) => (call.probe ? "8.3" : gateway(503)()));
+      const err = await t.request("GET", "/nodes").catch((e: unknown) => e);
+      expect((err as PveError).status).toBe(503);
+      expect(c.on("10.0.0.1", true)).toHaveLength(1);
+      expect(t.active().primary).toBe(true);
+      expect(c.calls.filter((x) => x.address !== "10.0.0.1")).toHaveLength(0);
+    });
+
+    it("never fails over on a 503 from a fallback", async () => {
+      const { c, t } = setup();
+      c.behaviour.set("10.0.0.1", primaryDown("connect"));
+      await t.request("GET", "/nodes");
+      expect(t.active().node).toBe("pve2");
+      const before = c.calls.length;
+      c.behaviour.set("10.0.0.2", (call) => (call.probe ? fail("connect") : gateway(503)()));
+      const err = await t.request("GET", "/nodes").catch((e: unknown) => e);
+      expect((err as PveError).status).toBe(503);
+      expect(c.calls.slice(before)).toEqual([expect.objectContaining({ address: "10.0.0.2", probe: false })]);
+      expect(t.active().node).toBe("pve2");
+    });
+
+    it("counts a 503 /version of the entered node as failed in the scan and in tryPrimary", async () => {
+      const { c, t } = setup();
+      c.behaviour.set("10.0.0.1", gateway(503));
+      await t.request("GET", "/nodes");
+      expect(t.active().node).toBe("pve2");
+      await expect(t.tryPrimary()).resolves.toBe(false);
+      expect(t.active().node).toBe("pve2");
+
+      // Every node down, then after the cooldown the entered node answers 503 to its probe: not picked.
+      for (const a of ["10.0.0.2", "10.0.0.3"]) c.behaviour.set(a, () => fail("connect"));
+      await t.request("GET", "/nodes").catch(() => {});
+      c.advance(DOWN_COOLDOWN_MS);
+      const err = await t.request("GET", "/nodes").catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(PveError);
+      expect(t.active().primary).toBe(false);
+    });
+  });
 });
