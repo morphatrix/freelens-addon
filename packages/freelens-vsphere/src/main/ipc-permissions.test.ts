@@ -19,7 +19,9 @@ const ALL =
   perm("Folder", "group-d1", "VSPHERE.LOCAL\\vpxd-87dee64f-9b2d-4cec-a817-c5268a254e68", false, -1) +
   perm("VirtualMachine", "vm-5", "CORP\\team", true, -2);
 
-function setup(opts: { username?: string; setFault?: VimFault; rootGroup?: boolean; sessionUser?: string } = {}) {
+function setup(
+  opts: { username?: string; setFault?: VimFault; rootGroup?: boolean; sessionUser?: string; badName?: string } = {},
+) {
   const handlers = new Map<string, (...a: any[]) => Promise<unknown>>();
   const bodies: string[] = [];
   let key = "k";
@@ -29,7 +31,7 @@ function setup(opts: { username?: string; setFault?: VimFault; rootGroup?: boole
     if (b.includes("<pathSet>roleList</pathSet>"))
       return `<R><returnval><objects><obj type="AuthorizationManager">am</obj><propSet><name>roleList</name><val>${ROLES}</val></propSet></objects></returnval></R>`;
     if (b.includes("<pathSet>name</pathSet>"))
-      return `<R><returnval><objects><obj type="Folder">group-d1</obj><propSet><name>name</name><val>Datacenters</val></propSet></objects><objects><obj type="VirtualMachine">vm-5</obj><propSet><name>name</name><val>web</val></propSet></objects></returnval></R>`;
+      return `<R><returnval>${b.includes(">group-d1<") ? `<objects><obj type="Folder">group-d1</obj><propSet><name>name</name><val>Datacenters</val></propSet></objects>` : ""}${b.includes(">vm-5<") ? `<objects><obj type="VirtualMachine">vm-5</obj><propSet><name>name</name><val>web</val></propSet></objects>` : ""}</returnval></R>`;
     if (b.startsWith("<RetrieveAllPermissions>")) return `<R>${ALL}</R>`;
     if (b.startsWith("<RetrieveEntityPermissions>"))
       return b.includes('type="VirtualMachine"')
@@ -56,6 +58,11 @@ function setup(opts: { username?: string; setFault?: VimFault; rootGroup?: boole
           sessionKey: () => key,
           call: async (b: string) => {
             bodies.push(b);
+            if (opts.badName && b.includes("<pathSet>name</pathSet>") && b.includes(opts.badName)) {
+              if ((b.match(/<objectSet>/g) ?? []).length > 1 || b.includes(`>${opts.badName}<`)) {
+                throw new VimFault("ManagedObjectNotFound");
+              }
+            }
             if (opts.setFault && /^<(Set|Remove)EntityPermission/.test(b)) throw opts.setFault;
             return parseXml(answer(b));
           },
@@ -135,6 +142,13 @@ describe("permissions handlers", () => {
     );
     expect(reads()).toBe(2);
     expect(t.writes()).toHaveLength(0);
+  });
+
+  it("loses only the name of a deleted object, not those of its batch", async () => {
+    const t = setup({ badName: "vm-5" });
+    const list = (await t.call(IPC.permissionsAll, "h1")) as { entity: string; entityName: string }[];
+    expect(list.find((p) => p.entity === "group-d1")?.entityName).toBe("Datacenters");
+    expect(list.find((p) => p.entity === "vm-5")?.entityName).toBe("vm-5");
   });
 
   it("removes with user and isGroup", async () => {

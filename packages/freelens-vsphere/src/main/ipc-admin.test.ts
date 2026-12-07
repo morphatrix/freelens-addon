@@ -20,7 +20,7 @@ function setup(removeFault?: VimFault) {
         "roleList",
         role(-1, "Admin", ["System.Read"], true) +
           role(-9, "Weird", [], undefined) +
-          role(12, "Custom", ["Alarm.Create", "System.Read"]) +
+          role(12, "Custom", ["Alarm.Create", "System.Read", "Legacy.Gone"]) +
           role(14, "Admins", ["Authorization.ModifyPermissions", "Authorization.ModifyRoles", "Alarm.Create"]) +
           role(13, "Flagged", [], true),
       );
@@ -94,7 +94,7 @@ describe("admin handlers", () => {
       name: "Custom",
       summary: "sum Custom",
       system: false,
-      privileges: ["Alarm.Create", "System.Read"],
+      privileges: ["Alarm.Create", "System.Read", "Legacy.Gone"],
     });
   });
 
@@ -136,6 +136,13 @@ describe("admin handlers", () => {
     await expect(t.call(IPC.roleUpdate, "h1", "12", "X", [])).rejects.toThrow("identifiant de role invalide");
     await expect(t.call(IPC.roleUpdate, "h1", 12, "admin", [])).rejects.toThrow("deja ce nom");
     expect(t.writes()).toHaveLength(1);
+  });
+
+  it("keeps a privilege the role already holds even when the catalog lacks it, and refuses other unknown ones", async () => {
+    const t = setup();
+    await t.call(IPC.roleUpdate, "h1", 12, "Custom", ["Legacy.Gone", "Folder.Create"]);
+    expect(t.writes()[0]).toContain("<privIds>Legacy.Gone</privIds>");
+    await expect(t.call(IPC.roleUpdate, "h1", 12, "Custom", ["Other.Gone"])).rejects.toThrow("privilege inconnu");
   });
 
   it("refuses a role edit that drops an admin privilege unless confirmed", async () => {

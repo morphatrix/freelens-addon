@@ -106,11 +106,11 @@ export function registerAdminHandlers(deps: AdminDeps): void {
       const rid = roleIdOf(roleId);
       const n = checkRoleName(name);
       const s = await sessions.get(hostId);
-      const ids = checkPrivIds(privIds, await readPrivilegeCatalog(s));
       const roles = await readRoles(s);
       const cur = roles.find((r) => r.id === rid);
       if (!cur) throw new Error("role introuvable");
       if (cur.system) throw new Error("role systeme en lecture seule");
+      const ids = checkPrivIds(privIds, await readPrivilegeCatalog(s), cur.privileges);
       if (roles.some((r) => r.id !== rid && r.name.toLowerCase() === n.toLowerCase())) {
         throw new Error("un role porte deja ce nom");
       }

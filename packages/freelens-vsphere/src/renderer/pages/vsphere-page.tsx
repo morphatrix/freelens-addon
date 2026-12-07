@@ -236,7 +236,7 @@ export const VspherePage = observer(({ ipc }: VspherePageProps) => {
           {state?.status === "down" && (
             <div style={{ color: "var(--colorError)", marginBottom: 12 }}>{uiError(state.error ?? "injoignable")}</div>
           )}
-          {host && admin && <AdminPage store={store} ipc={ipc} hostId={host.id} />}
+          {host && admin && <AdminPage key={host.id} store={store} ipc={ipc} hostId={host.id} />}
           {host && !admin && store.objects.length === 0 && state?.status !== "down" && state?.status !== "auth" && (
             <Spinner center />
           )}

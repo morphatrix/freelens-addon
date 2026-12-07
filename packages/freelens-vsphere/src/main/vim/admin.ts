@@ -66,10 +66,10 @@ export function checkRoleName(name: unknown): string {
   return name.trim();
 }
 
-/** Distinct, well-formed privilege ids with the always-granted ones added, checked against the catalog. */
-export function checkPrivIds(ids: unknown, catalog: readonly VsPrivilege[]): string[] {
+/** Distinct, well-formed privilege ids with the always-granted ones added, checked against the catalog and the ids the role already holds. */
+export function checkPrivIds(ids: unknown, catalog: readonly VsPrivilege[], held: readonly string[] = []): string[] {
   if (!Array.isArray(ids) || ids.length > 10000) throw new Error("liste de privileges invalide");
-  const known = new Set(catalog.map((p) => p.id));
+  const known = new Set([...catalog.map((p) => p.id), ...held]);
   const out = new Set<string>(ALWAYS_PRIVILEGES);
   for (const id of ids) {
     if (typeof id !== "string" || !PRIV_ID.test(id)) throw new Error("privilege invalide");
@@ -143,16 +143,16 @@ export async function readNames(
   });
   for (let i = 0; i < typed.length; i += NAME_BATCH) {
     const batch = typed.slice(i, i + NAME_BATCH);
-    const types = [...new Set(batch.map((b) => b.type))];
-    const spec =
-      `<specSet>${types.map((t) => propSet(t, [path])).join("")}` +
-      batch
-        .map(
-          (b) => `<objectSet><obj type="${xmlEscape(b.type)}">${xmlEscape(b.id)}</obj><skip>false</skip></objectSet>`,
-        )
-        .join("") +
-      `</specSet>`;
-    try {
+    const read = async (part: { id: string; type: string }[]): Promise<void> => {
+      const types = [...new Set(part.map((b) => b.type))];
+      const spec =
+        `<specSet>${types.map((t) => propSet(t, [path])).join("")}` +
+        part
+          .map(
+            (b) => `<objectSet><obj type="${xmlEscape(b.type)}">${xmlEscape(b.id)}</obj><skip>false</skip></objectSet>`,
+          )
+          .join("") +
+        `</specSet>`;
       for (const o of await retrieveAll(s, spec)) {
         const id = child(o, "obj")?.text.trim();
         const name = children(o, "propSet")
@@ -160,8 +160,18 @@ export async function readNames(
           .find((v) => v !== undefined);
         if (id && name) out.set(id, name);
       }
+    };
+    try {
+      await read(batch);
     } catch {
-      // A name that cannot be read is shown as its id.
+      // A fault (often one deleted object) fails the whole batch: retry one by one, only the faulty one loses its name.
+      for (const b of batch) {
+        try {
+          await read([b]);
+        } catch {
+          // A name that cannot be read is shown as its id.
+        }
+      }
     }
   }
   return out;
