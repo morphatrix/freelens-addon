@@ -13,6 +13,7 @@ import { InventoryTree } from "../components/inventory-tree";
 import { ResourceDetails } from "../components/resource-details";
 import { ResourceTable } from "../components/resource-table";
 import { TasksPanel } from "../components/tasks-panel";
+import { VmSearch } from "../components/vm-search";
 import { errorMessage, uiError } from "../format";
 import { VsphereStore } from "../store";
 
@@ -150,18 +151,22 @@ export const VspherePage = observer(({ ipc }: VspherePageProps) => {
           width: 260,
           flexShrink: 0,
           height: "100%",
-          overflow: "auto",
+          display: "flex",
+          flexDirection: "column",
           borderRight: "1px solid var(--borderFaintColor)",
         }}
       >
-        <HostList store={store} onAdd={() => openHostForm()} onEdit={(h) => openHostForm(h)} />
-        {host && store.tree.length > 0 && (
-          <InventoryTree
-            tree={store.tree}
-            selectedId={store.selectedTreeId}
-            onSelect={(id) => store.selectTreeNode(id)}
-          />
-        )}
+        <VmSearch store={store} />
+        <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+          <HostList store={store} onAdd={() => openHostForm()} onEdit={(h) => openHostForm(h)} />
+          {host && store.tree.length > 0 && (
+            <InventoryTree
+              tree={store.tree}
+              selectedId={store.selectedTreeId}
+              onSelect={(id) => store.selectTreeNode(id)}
+            />
+          )}
+        </div>
       </div>
       <div
         {...{ [CONSOLE_ZONE_ATTR]: "" }}

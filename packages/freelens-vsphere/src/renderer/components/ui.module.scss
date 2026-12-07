@@ -247,3 +247,81 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.searchBox {
+  position: relative;
+  padding: var(--padding) calc(var(--padding) * 2);
+}
+
+.searchInput {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--borderFaintColor);
+  border-radius: 4px;
+  background: var(--inputControlBackground);
+  color: var(--textColorPrimary);
+  font: inherit;
+}
+
+.searchList {
+  position: absolute;
+  top: 100%;
+  left: calc(var(--padding) * 2);
+  z-index: 20;
+  box-sizing: border-box;
+  width: 440px;
+  max-height: 60vh;
+  overflow-y: auto;
+  border: 1px solid var(--borderFaintColor);
+  border-radius: 4px;
+  background: var(--mainBackground);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 35%);
+}
+
+.searchRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.searchRowActive {
+  background: var(--blue);
+  color: var(--textColorAccent);
+}
+
+.searchRowStale {
+  opacity: 0.55;
+}
+
+.searchName {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.searchMeta {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85em;
+  opacity: 0.8;
+}
+
+.searchFooter {
+  padding: 6px 10px;
+  border-top: 1px solid var(--borderFaintColor);
+  font-size: 0.85em;
+  opacity: 0.8;
+}
+
+.searchEmpty {
+  padding: 8px 10px;
+  opacity: 0.8;
+}
