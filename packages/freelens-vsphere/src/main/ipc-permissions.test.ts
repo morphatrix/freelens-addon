@@ -19,10 +19,13 @@ const ALL =
   perm("Folder", "group-d1", "VSPHERE.LOCAL\\vpxd-87dee64f-9b2d-4cec-a817-c5268a254e68", false, -1) +
   perm("VirtualMachine", "vm-5", "CORP\\team", true, -2);
 
-function setup(opts: { username?: string; setFault?: VimFault; rootGroup?: boolean } = {}) {
+function setup(opts: { username?: string; setFault?: VimFault; rootGroup?: boolean; sessionUser?: string } = {}) {
   const handlers = new Map<string, (...a: any[]) => Promise<unknown>>();
   const bodies: string[] = [];
+  let key = "k";
   const answer = (b: string): string => {
+    if (b.includes("<pathSet>currentSession</pathSet>"))
+      return `<R><returnval><objects><obj type="SessionManager">sm</obj><propSet><name>currentSession</name><val><userName>${opts.sessionUser ?? ""}</userName></val></propSet></objects></returnval></R>`;
     if (b.includes("<pathSet>roleList</pathSet>"))
       return `<R><returnval><objects><obj type="AuthorizationManager">am</obj><propSet><name>roleList</name><val>${ROLES}</val></propSet></objects></returnval></R>`;
     if (b.includes("<pathSet>name</pathSet>"))
@@ -44,8 +47,13 @@ function setup(opts: { username?: string; setFault?: VimFault; rootGroup?: boole
     sessions: {
       get: async () =>
         ({
-          serviceContent: async () => ({ propertyCollector: "pc", authorizationManager: "am", rootFolder: "group-d1" }),
-          sessionKey: () => "k",
+          serviceContent: async () => ({
+            propertyCollector: "pc",
+            authorizationManager: "am",
+            rootFolder: "group-d1",
+            sessionManager: "sm",
+          }),
+          sessionKey: () => key,
           call: async (b: string) => {
             bodies.push(b);
             if (opts.setFault && /^<(Set|Remove)EntityPermission/.test(b)) throw opts.setFault;
@@ -60,7 +68,7 @@ function setup(opts: { username?: string; setFault?: VimFault; rootGroup?: boole
     return h(...a);
   };
   const writes = () => bodies.filter((b) => /^<(Set|Remove)EntityPermission/.test(b));
-  return { call, writes, bodies };
+  return { call, writes, bodies, relogin: () => (key = "k2") };
 }
 
 describe("permissions handlers", () => {
@@ -109,6 +117,24 @@ describe("permissions handlers", () => {
       "parametre invalide",
     );
     expect(t.writes()).toHaveLength(1);
+  });
+
+  it("guards the real session account when it differs from the configured login, read once per session", async () => {
+    const t = setup({ username: "jdupont@corp.example.com", sessionUser: "CORP\\jdoe" });
+    await expect(t.call(IPC.permissionRemove, "h1", "group-d1", "CORP\\jdoe", false)).rejects.toThrow(
+      "perte d acces possible",
+    );
+    await expect(t.call(IPC.permissionRemove, "h1", "group-d1", "CORP\\jdoe", false)).rejects.toThrow(
+      "perte d acces possible",
+    );
+    const reads = () => t.bodies.filter((b) => b.includes("<pathSet>currentSession</pathSet>")).length;
+    expect(reads()).toBe(1);
+    t.relogin();
+    await expect(t.call(IPC.permissionRemove, "h1", "group-d1", "CORP\\jdoe", false)).rejects.toThrow(
+      "perte d acces possible",
+    );
+    expect(reads()).toBe(2);
+    expect(t.writes()).toHaveLength(0);
   });
 
   it("removes with user and isGroup", async () => {

@@ -40,7 +40,7 @@ export type LockoutRisk = "self" | "group";
 
 /**
  * Fails closed. The change is risky when
- * - the principal is the connected user (host username; unknown username counts as a match) and the new role
+ * - the principal is the connected user (configured login or real session account; no known account counts as a match) and the new role
  *   lacks the right to change permissions (removal included), whatever permission exists today: the user's
  *   access may come from a group or a parent, and an explicit permission overrides it;
  * - the user's own propagating permission on the root folder stops propagating;
@@ -49,7 +49,8 @@ export type LockoutRisk = "self" | "group";
  *   warning.
  */
 export function lockoutRisk(a: {
-  self: string | undefined;
+  /** Accounts of the connected user (configured login, real session account); any match applies the guard. */
+  self: string | readonly (string | undefined)[] | undefined;
   principal: string;
   group: boolean;
   entity: string;
@@ -60,7 +61,8 @@ export function lockoutRisk(a: {
 }): LockoutRisk | undefined {
   const weak = !canModifyPermissions(a.next);
   if (!a.group) {
-    if (a.self !== undefined && !sameAccount(a.self, a.principal, true)) return undefined;
+    const selves = [a.self].flat().filter((x): x is string => x !== undefined && x !== "");
+    if (selves.length > 0 && !selves.some((x) => sameAccount(x, a.principal, true))) return undefined;
     if (weak) return "self";
     if (a.entity === a.root && a.current?.propagate === true && a.nextPropagate === false) return "self";
     return undefined;

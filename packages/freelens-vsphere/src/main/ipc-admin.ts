@@ -1,6 +1,6 @@
 import { lockoutRisk, roleLosesAdmin, sameAccount } from "../common/permissions";
 import { IPC } from "../common/types";
-import { child } from "../common/xml";
+import { child, text } from "../common/xml";
 import {
   acknowledgeAlarmBody,
   addRoleBody,
@@ -22,6 +22,7 @@ import {
   setPermissionBody,
   updateRoleBody,
 } from "./vim/admin";
+import { fetchPropNodes } from "./vim/props";
 import { VimFault } from "./vim/soap";
 
 import type { VsAlarm, VsLicenses, VsPermission, VsPrivilege, VsRole } from "../common/types";
@@ -49,6 +50,24 @@ const IN_USE = new Set(["RemoveFailed", "AuthMinimumAdminPermission"]);
 /** Roles and privilege catalog of a vCenter; the role is read again before each change. */
 export function registerAdminHandlers(deps: AdminDeps): void {
   const { on, knownHost, sessions, hostUsername } = deps;
+
+  /** Real account of the session (DOMAIN\\name), read once per vCenter session: a relogin changes sessionKey. */
+  const sessionUser = new Map<string, { key: string; user: string | undefined }>();
+  const sessionAccount = async (hostId: string, s: VimCaller): Promise<string | undefined> => {
+    const key = s.sessionKey();
+    const hit = sessionUser.get(hostId);
+    if (hit && key !== "" && hit.key === key) return hit.user;
+    let user: string | undefined;
+    try {
+      const sm = (await s.serviceContent()).sessionManager;
+      const cur = (await fetchPropNodes(s, "SessionManager", sm, ["currentSession"])).get("currentSession");
+      user = (cur && text(cur, "userName")?.trim()) || undefined;
+    } catch {
+      // The configured login stays the only candidate.
+    }
+    if (key !== "") sessionUser.set(hostId, { key, user });
+    return user;
+  };
 
   on(IPC.adminRoot, async (hostId: string): Promise<string> => {
     knownHost(hostId);
@@ -128,7 +147,7 @@ export function registerAdminHandlers(deps: AdminDeps): void {
     return readEntityPermissions(await sessions.get(hostId), checkEntity(entity), true);
   });
 
-  // Lockout guard, fails closed: see lockoutRisk. The connected user is the host's configured username; group
+  // Lockout guard, fails closed: see lockoutRisk. The connected user is the configured login and the real session account; group
   // membership cannot be known, so group permissions carrying the right on the root or a datacenter need confirmation.
   const guardSelf = async (
     s: VimCaller,
@@ -146,7 +165,7 @@ export function registerAdminHandlers(deps: AdminDeps): void {
     );
     const roles = await readRoles(s);
     const risk = lockoutRisk({
-      self: hostUsername?.(hostId),
+      self: [hostUsername?.(hostId), await sessionAccount(hostId, s)],
       principal,
       group,
       entity: entity.id,

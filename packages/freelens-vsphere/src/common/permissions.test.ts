@@ -47,6 +47,8 @@ describe("permissions helpers", () => {
     expect(lockoutRisk({ ...base, current: undefined, next: custom })).toBeUndefined();
     expect(lockoutRisk({ ...base, principal: "CORP\\bob", current: undefined })).toBeUndefined();
     expect(lockoutRisk({ ...base, self: undefined, current: undefined })).toBe("self");
+    expect(lockoutRisk({ ...base, self: ["x@corp.local", "CORP\\jdoe"], current: undefined })).toBe("self");
+    expect(lockoutRisk({ ...base, self: ["x@corp.local", undefined], current: undefined })).toBeUndefined();
   });
   it("flags propagation turned off on the root only", () => {
     const base = { self: "jdoe@corp.local", principal: "CORP\\jdoe", group: false, root: "group-d1", next: admin };
