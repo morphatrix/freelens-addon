@@ -112,6 +112,28 @@ describe("VsphereStore", () => {
     expect(store.tasks.map((t) => t.key)).toEqual(["task-1"]);
   });
 
+  it("leaves the default uplink portgroups out of the networks offered to VMs", async () => {
+    const { ipc, store } = await setup();
+    const objs: VsObject[] = [
+      ...objects,
+      { id: "dvportgroup-1", kind: "network", name: "dvs-DVUplinks-22", netKind: "distributed" },
+      { id: "dvportgroup-2", kind: "network", name: "prod", netKind: "distributed" },
+      { id: "network-2", kind: "network", name: "x-DVUplinks-1", netKind: "standard" },
+    ];
+    const t: TreeNode[] = [
+      node("datacenter-1", "datacenter", "DC", [
+        node("datacenter-1/network", "networkGroup", "Réseaux", [
+          node("network-1", "network", "VM Network"),
+          node("dvportgroup-1", "network", "dvs-DVUplinks-22"),
+          node("dvportgroup-2", "network", "prod"),
+          node("network-2", "network", "x-DVUplinks-1"),
+        ]),
+      ]),
+    ];
+    ipc.emit(IPC.evInventory, "a", objs, t);
+    expect(store.networksOf("network-1").map((n) => n.name)).toEqual(["prod", "VM Network", "x-DVUplinks-1"]);
+  });
+
   it("drops what was shown for the previous host when the selection changes", async () => {
     const { ipc, store } = await setup();
     ipc.emit(IPC.evInventory, "a", objects, tree);

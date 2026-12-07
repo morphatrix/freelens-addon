@@ -22,7 +22,9 @@ export const vlanLabel = (id: number): string =>
 const speedLabel = (mb: number | undefined): string =>
   mb === undefined ? "lien coupé" : mb >= 1000 ? `${mb / 1000} Gbit/s` : `${mb} Mbit/s`;
 
-const validName = (n: string): boolean => n.trim().length > 0 && n.length <= MAX_NAME;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+const NAME_ERROR = "nom de groupe de ports invalide, 1 à 80 caractères, sans espace en début ni en fin";
+const validName = (n: string): boolean => n.length > 0 && n.length <= MAX_NAME && n === n.trim() && !CONTROL.test(n);
 const validVlan = (v: string): boolean => /^\d{1,4}$/.test(v) && Number(v) <= TRUNK;
 
 interface FormValues {
@@ -73,6 +75,7 @@ function PortgroupForm({
           onChange={(e) => setName(e.target.value)}
         />
       </label>
+      {name !== "" && !validName(name) && <div style={{ color: "var(--colorError)" }}>{NAME_ERROR}</div>}
       {dup && <div style={{ color: "var(--colorError)" }}>Un groupe de ports porte déjà ce nom</div>}
       <label style={fieldStyle}>
         Commutateur virtuel
@@ -166,6 +169,27 @@ export const HostNetworkSection = observer(({ store, ipc, hostId, host }: HostNe
       run(`groupe de ports « ${name} » supprimé`, IPC.portgroupRemove, name),
     );
 
+  const update = (g: HostNetwork["portgroups"][number], v: FormValues) => {
+    const go = (confirmVmk: boolean) =>
+      run(`groupe de ports « ${g.name} » modifié`, IPC.portgroupUpdate, g.name, v.name, v.vlan, confirmVmk);
+    if (v.vlan === g.vlanId) return void go(false);
+    const vmks = g.usedBy.filter((u) => !u.startsWith("VM "));
+    const vms = g.usedBy.filter((u) => u.startsWith("VM "));
+    if (vmks.length === 0 && vms.length === 0) return void go(false);
+    const parts: string[] = [];
+    if (vmks.length > 0) {
+      const nics = net?.vmknics.filter((k) => vmks.includes(k.device)) ?? [];
+      const strong = (net?.vmknics.length ?? 0) <= 1 || nics.some((k) => k.ip !== undefined && k.ip === host.name);
+      parts.push(
+        `${strong ? "ATTENTION, cette carte porte la gestion de l’hôte : " : ""}le VLAN change pour ${vmks.join(", ")} : l’hôte peut perdre la connexion au vCenter, sans retour arrière automatique.`,
+      );
+    }
+    if (vms.length > 0) parts.push(`Les VM connectées changent de VLAN : ${vms.join(", ")}.`);
+    confirmText(`${parts.join(" ")} Passer « ${g.name} » au VLAN ${v.vlan} ?`, "Changer le VLAN", () =>
+      go(vmks.length > 0),
+    );
+  };
+
   const editing = mode.kind === "edit" ? net?.portgroups.find((g) => g.name === mode.name) : undefined;
 
   if (error !== null && net === null) return <div style={{ color: "var(--colorError)" }}>{error}</div>;
@@ -224,9 +248,7 @@ export const HostNetworkSection = observer(({ store, ipc, hostId, host }: HostNe
           taken={net.portgroups.filter((g) => g.name !== editing.name).map((g) => g.name)}
           renameLocked={editing.usedBy.length > 0}
           busy={busy}
-          onSubmit={(v) =>
-            void run(`groupe de ports « ${editing.name} » modifié`, IPC.portgroupUpdate, editing.name, v.name, v.vlan)
-          }
+          onSubmit={(v) => update(editing, v)}
           onCancel={() => setMode({ kind: "none" })}
         />
       )}

@@ -131,7 +131,11 @@ export class VsphereStore {
 
   /** Networks and distributed portgroups of the datacenter holding the object, by name; empty when it is not in the tree. */
   networksOf(id: string): VsObject[] {
-    return this.ofKindInDatacenter(id, "network");
+    // Heuristic: the inventory does not carry config.uplink (unmeasured, a fault would cost the whole inventory);
+    // vCenter names the uplink portgroup of a switch "<switch>-DVUplinks-<n>" by default.
+    return this.ofKindInDatacenter(id, "network").filter(
+      (n) => !(n.netKind === "distributed" && /-DVUplinks-\d+$/.test(n.name)),
+    );
   }
 
   /** Connected hosts out of maintenance in the datacenter holding the object, by name: targets of a clone or migration. */

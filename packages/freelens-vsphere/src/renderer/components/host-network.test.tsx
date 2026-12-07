@@ -119,6 +119,15 @@ describe("HostNetworkSection", () => {
     expect((name as HTMLInputElement).disabled).toBe(true);
     fireEvent.change(vlan as HTMLInputElement, { target: { value: "30" } });
     fireEvent.submit(form);
+    expect(invoke.mock.calls.some((c) => c[0] === IPC.portgroupUpdate)).toBe(false);
+    const opts = confirmOpen.mock.calls[0]?.[0] as {
+      message: { props: { children: string } };
+      ok: () => Promise<void>;
+    };
+    expect(opts.message.props.children).toContain("vmk0");
+    expect(opts.message.props.children).toContain("l’hôte peut perdre la connexion au vCenter");
+    expect(opts.message.props.children).toContain("ATTENTION");
+    await opts.ok();
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith(
         IPC.portgroupUpdate,
@@ -127,8 +136,30 @@ describe("HostNetworkSection", () => {
         "Management Network",
         "Management Network",
         30,
+        true,
       ),
     );
+  });
+
+  it("asks nothing when only the name field is untouched and the VLAN is the same", async () => {
+    const { invoke } = setup();
+    await screen.findByTestId("pg-VM Network");
+    fireEvent.click(screen.getAllByText("Modifier")[0] as HTMLElement);
+    fireEvent.submit(screen.getByRole("form", { name: "Modifier le groupe de ports" }));
+    expect(confirmOpen).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(IPC.portgroupUpdate, "h", "host-9", "VM Network", "VM Network", 0, false),
+    );
+  });
+
+  it("rejects names with leading or trailing spaces", async () => {
+    setup();
+    await screen.findByTestId("pg-VM Network");
+    fireEvent.click(screen.getByText("Ajouter"));
+    const form = screen.getByRole("form", { name: "Ajouter un groupe de ports" });
+    fireEvent.change(form.querySelector("input") as HTMLInputElement, { target: { value: " x" } });
+    screen.getByText(/nom de groupe de ports invalide/);
+    expect((screen.getAllByText("Ajouter").at(-1) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("disables the removal of a used group and removes an unused one after confirmation", async () => {

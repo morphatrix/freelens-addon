@@ -8,6 +8,7 @@ import {
   readDvsInfo,
   readHostNetwork,
   removePortgroupBody,
+  unescapeName,
   updatePortgroupBody,
   vlanText,
 } from "./network";
@@ -133,10 +134,41 @@ describe("readHostNetwork", () => {
   });
 });
 
+describe("unescapeName", () => {
+  it("decodes the escapes of vCenter", () => {
+    expect(unescapeName("a%2fb%5cc%25d")).toBe("a/b\\c%d");
+    expect(unescapeName("100%")).toBe("100%");
+  });
+  it("matches a group with a slash to its Network object", async () => {
+    const { s } = caller((b) => {
+      if (b.includes("<type>HostSystem</type>")) {
+        return RP(
+          `<objects><obj type="HostSystem">host-9</obj>` +
+            prop(
+              "config.network.portgroup",
+              `<HostPortGroup><spec><name>a/b</name><vlanId>1</vlanId><vswitchName>vSwitch0</vswitchName></spec></HostPortGroup>`,
+            ) +
+            prop("network", `<ManagedObjectReference type="Network">network-12</ManagedObjectReference>`) +
+            prop("vm", `<ManagedObjectReference type="VirtualMachine">vm-1</ManagedObjectReference>`) +
+            `</objects>`,
+        );
+      }
+      if (b.includes("<type>Network</type>")) {
+        return RP(
+          `<objects><obj type="Network">network-12</obj>${prop("name", "a%2fb")}${prop("vm", `<ManagedObjectReference type="VirtualMachine">vm-1</ManagedObjectReference>`)}</objects>`,
+        );
+      }
+      return undefined;
+    });
+    const { net } = await readHostNetwork(s, "host-9");
+    expect(net.portgroups[0]?.usedBy).toEqual(["VM web01"]);
+  });
+});
+
 describe("validation", () => {
   it("checks names", () => {
     expect(checkPortgroupName("a".repeat(80))).toHaveLength(80);
-    for (const bad of ["", "a".repeat(81), "a\nb", "   ", 3, undefined]) {
+    for (const bad of ["", "a".repeat(81), "a\nb", "   ", " a", "a ", 3, undefined]) {
       expect(() => checkPortgroupName(bad)).toThrow("nom de groupe de ports invalide");
     }
   });
@@ -215,6 +247,22 @@ describe("distributed portgroups (vim25 docs, not measured)", () => {
         : undefined,
     );
     expect(await readDvsInfo(s, "dvportgroup-21")).toEqual({ distributed: true, uplink: true, vms: [] });
+  });
+  it("keeps VLAN and VMs when the uplink read fails", async () => {
+    const { s } = caller((b) => {
+      if (b.includes("<pathSet>config.uplink</pathSet>")) throw new Error("InvalidProperty");
+      if (b.includes("<type>DistributedVirtualPortgroup</type>")) {
+        return RP(
+          `<objects><obj type="DistributedVirtualPortgroup">dvportgroup-20</obj>` +
+            `<propSet><name>config.defaultPortConfig</name><val><vlan xsi:type="VmwareDistributedVirtualSwitchVlanIdSpec"><vlanId>5</vlanId></vlan></val></propSet></objects>`,
+        );
+      }
+      return undefined;
+    });
+    expect(await readDvsInfo(s, "dvportgroup-20")).toEqual({ distributed: true, vlan: "5", vms: [] });
+  });
+  it("renders a trunk without ranges", () => {
+    expect(vlanText(parseXml('<vlan xsi:type="TrunkVlanSpec"/>'))).toBe("trunk (tous)");
   });
   it("reads a standard network as VM list only", async () => {
     const { s } = caller();

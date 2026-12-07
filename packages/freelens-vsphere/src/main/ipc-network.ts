@@ -55,25 +55,34 @@ export function registerNetworkHandlers(deps: NetworkDeps): void {
     refresh();
   });
 
-  on(IPC.portgroupUpdate, async (hostId: string, hostRef: string, pgName: string, name: string, vlanId: number) => {
-    knownHost(hostId);
-    const ref = hostRefOf(hostRef);
-    const pg = checkPortgroupName(pgName);
-    const next = checkPortgroupName(name);
-    const vlan = checkVlan(vlanId);
-    const s = await sessions.get(hostId);
-    const { net, policies } = await readHostNetwork(s, ref);
-    const cur = net.portgroups.find((g) => g.name === pg);
-    if (!cur) throw new Error("groupe de ports introuvable");
-    if (next !== pg) {
-      if (net.portgroups.some((g) => g.name === next)) throw new Error("un groupe de ports porte deja ce nom");
-      if (cur.usedBy.length > 0) {
-        throw new Error(`renommage refuse, groupe utilise par : ${usersOf(cur)}`);
+  on(
+    IPC.portgroupUpdate,
+    async (hostId: string, hostRef: string, pgName: string, name: string, vlanId: number, confirmVmk?: unknown) => {
+      knownHost(hostId);
+      const ref = hostRefOf(hostRef);
+      const pg = checkPortgroupName(pgName);
+      const next = checkPortgroupName(name);
+      const vlan = checkVlan(vlanId);
+      const s = await sessions.get(hostId);
+      const { net, policies } = await readHostNetwork(s, ref);
+      const cur = net.portgroups.find((g) => g.name === pg);
+      if (!cur) throw new Error("groupe de ports introuvable");
+      if (next !== pg) {
+        if (net.portgroups.some((g) => g.name === next)) throw new Error("un groupe de ports porte deja ce nom");
+        if (cur.usedBy.length > 0) {
+          throw new Error(`renommage refuse, groupe utilise par : ${usersOf(cur)}`);
+        }
       }
-    }
-    await s.call(updatePortgroupBody(await networkSystemOf(s, ref), pg, next, cur.vswitch, vlan, policies.get(pg)));
-    refresh();
-  });
+      const vmks = cur.usedBy.filter((u) => !u.startsWith("VM "));
+      if (vlan !== cur.vlanId && vmks.length > 0 && confirmVmk !== true) {
+        throw new Error(
+          `changement de VLAN refuse, carte VMkernel sur ce groupe : ${vmks.join(", ")}, confirmation requise`,
+        );
+      }
+      await s.call(updatePortgroupBody(await networkSystemOf(s, ref), pg, next, cur.vswitch, vlan, policies.get(pg)));
+      refresh();
+    },
+  );
 
   on(IPC.portgroupRemove, async (hostId: string, hostRef: string, pgName: string) => {
     knownHost(hostId);

@@ -16,8 +16,8 @@ const PG_KEY = "key-vim.host.PortGroup-";
 
 /** Port group name: 1-80 characters, no control character, not blank. */
 export function checkPortgroupName(v: unknown): string {
-  if (typeof v !== "string" || v.length < 1 || v.length > MAX_PG_NAME || CONTROL.test(v) || v.trim() === "") {
-    throw new Error("nom de groupe de ports invalide, 1 a 80 caracteres");
+  if (typeof v !== "string" || v.length < 1 || v.length > MAX_PG_NAME || CONTROL.test(v) || v !== v.trim()) {
+    throw new Error("nom de groupe de ports invalide, 1 a 80 caracteres, sans espace en debut ni en fin");
   }
   return v;
 }
@@ -132,6 +132,15 @@ export function parseHostNetwork(props: Map<string, XmlNode>): Parsed {
   };
 }
 
+/** vCenter escapes %, / and \\ (and other characters) in the names of Network objects as %XX. */
+export function unescapeName(v: string): string {
+  try {
+    return decodeURIComponent(v);
+  } catch {
+    return v;
+  }
+}
+
 const objectsOf = (type: string, ids: string[]): string =>
   ids.map((id) => `<objectSet><obj type="${type}">${xmlEscape(id)}</obj><skip>false</skip></objectSet>`).join("");
 
@@ -186,8 +195,9 @@ export async function readHostNetwork(s: VimCaller, hostRef: string): Promise<Ho
   const used = new Map<string, string[]>();
   const wanted = new Set<string>();
   for (const m of nets.values()) {
-    const name = m.get("name")?.text.trim();
-    if (name === undefined) continue;
+    const raw = m.get("name")?.text.trim();
+    if (raw === undefined) continue;
+    const name = unescapeName(raw);
     const vms = refsOf(m.get("vm")).filter((v) => onHost.has(v));
     used.set(name, vms);
     for (const v of vms) wanted.add(v);
@@ -240,7 +250,7 @@ export function vlanText(spec: XmlNode | undefined): string | undefined {
       const b = num(r, "end");
       return a === b || b === undefined ? `${a}` : `${a}-${b}`;
     });
-    return `trunk ${ranges.join(", ")}`;
+    return ranges.length > 0 ? `trunk ${ranges.join(", ")}` : "trunk (tous)";
   }
   if (t.endsWith("PvlanSpec")) return `PVLAN ${text(spec, "pvlanId")?.trim() ?? "?"}`;
   const id = num(spec, "vlanId");
@@ -252,15 +262,19 @@ export function vlanText(spec: XmlNode | undefined): string | undefined {
 export async function readDvsInfo(s: VimCaller, ref: string): Promise<DvsInfo> {
   const distributed = ref.startsWith("dvportgroup-");
   const type = distributed ? "DistributedVirtualPortgroup" : "Network";
-  const paths = distributed
-    ? ["config.defaultPortConfig", "config.distributedVirtualSwitch", "config.uplink", "vm"]
-    : ["vm"];
+  const paths = distributed ? ["config.defaultPortConfig", "config.distributedVirtualSwitch", "vm"] : ["vm"];
   const props = await fetchPropNodes(s, type, ref, paths);
   const out: DvsInfo = { distributed, vms: [] };
   if (distributed) {
     const vlan = vlanText(sub(props.get("config.defaultPortConfig"), "vlan"));
     if (vlan !== undefined) out.vlan = vlan;
-    if (props.get("config.uplink")?.text.trim() === "true") out.uplink = true;
+    // Best effort: an API without the property must not take the VLAN and the VMs down with it.
+    try {
+      const u = await fetchPropNodes(s, type, ref, ["config.uplink"]);
+      if (u.get("config.uplink")?.text.trim() === "true") out.uplink = true;
+    } catch {
+      // uplink stays unknown
+    }
     const sw = props.get("config.distributedVirtualSwitch");
     const swId = sw?.text.trim();
     if (sw && swId && isMoRef(swId)) {

@@ -124,13 +124,27 @@ describe("network handlers", () => {
 
   it("updates the VLAN of a used group, keeps its policy, refuses renaming it", async () => {
     const t = setup(true);
-    await t.call(IPC.portgroupUpdate, "h1", "host-9", "Mgmt", "Mgmt", 20);
+    await expect(t.call(IPC.portgroupUpdate, "h1", "host-9", "Mgmt", "Mgmt", 20)).rejects.toThrow(
+      "carte VMkernel sur ce groupe : vmk0, confirmation requise",
+    );
+    await expect(t.call(IPC.portgroupUpdate, "h1", "host-9", "Mgmt", "Mgmt", 20, "true")).rejects.toThrow(
+      "confirmation",
+    );
+    expect(t.writes()).toHaveLength(0);
+    await t.call(IPC.portgroupUpdate, "h1", "host-9", "Mgmt", "Mgmt", 20, true);
     expect(t.writes()[0]).toContain("<pgName>Mgmt</pgName><portgrp><name>Mgmt</name><vlanId>20</vlanId>");
     expect(t.writes()[0]).toContain("<policy><nicTeaming><policy>x</policy></nicTeaming></policy>");
     await expect(t.call(IPC.portgroupUpdate, "h1", "host-9", "Mgmt", "Other", 20)).rejects.toThrow("renommage refuse");
     await expect(t.call(IPC.portgroupUpdate, "h1", "host-9", "VM Network", "Mgmt", 1)).rejects.toThrow("deja ce nom");
     await expect(t.call(IPC.portgroupUpdate, "h1", "host-9", "Mgmt", "Mgmt", -1)).rejects.toThrow("VLAN invalide");
     expect(t.writes()).toHaveLength(1);
+  });
+
+  it("needs no VMkernel confirmation when the VLAN is unchanged or no vmk is on the group", async () => {
+    const t = setup(true);
+    await t.call(IPC.portgroupUpdate, "h1", "host-9", "Mgmt", "Mgmt", 4095);
+    await t.call(IPC.portgroupUpdate, "h1", "host-9", "VM Network", "VM Network", 7);
+    expect(t.writes()).toHaveLength(2);
   });
 
   it("renames an unused group", async () => {
