@@ -21,6 +21,9 @@ import type { IpcLike, TypeFilter } from "../store";
 
 const { Button, Icon, Notifications, SearchInput, Spinner } = Renderer.Component;
 
+/** Below this width the table scrolls sideways instead of squeezing its columns. */
+const TABLE_MIN_WIDTH = 820;
+
 export interface VspherePageProps {
   ipc: IpcLike;
 }
@@ -242,12 +245,14 @@ export const VspherePage = observer(({ ipc }: VspherePageProps) => {
           )}
           {host && !admin && store.objects.length > 0 && (
             <div style={{ minWidth: 0, overflowX: "auto" }}>
-              <ResourceTable
-                objects={store.visibleObjects}
-                selectedId={store.selectedId}
-                locationOf={(id) => store.locationOf(id)}
-                onOpen={(o) => store.selectObject(o.id)}
-              />
+              <div style={{ minWidth: TABLE_MIN_WIDTH }}>
+                <ResourceTable
+                  objects={store.visibleObjects}
+                  selectedId={store.selectedId}
+                  locationOf={(id) => store.locationOf(id)}
+                  onOpen={(o) => store.selectObject(o.id)}
+                />
+              </div>
             </div>
           )}
         </div>

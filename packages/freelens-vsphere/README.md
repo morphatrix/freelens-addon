@@ -2,13 +2,14 @@
 
 Extension Freelens (API v2, Freelens 2.1.0) pour VMware vCenter.
 
-## Fonctionnalités 0.7.0
+## Fonctionnalités 0.7.1
 
 - Un ou plusieurs vCenter, avec arbre d'inventaire (datacenters, clusters, hôtes ESXi, VM) et tableau.
 - Métriques : CPU, mémoire, état, rafraîchis toutes les 5 s pour le vCenter sélectionné uniquement. Les autres vCenter ne sont interrogés que toutes les 30 s, pour leur seul état de connexion (`CurrentTime`), sans métriques.
 - Actions sur les VM : démarrer, arrêter (hard), suspendre, redémarrer (reset), arrêt et redémarrage de l'OS invité (VMware Tools requis). Confirmation demandée pour toutes sauf le démarrage.
 - Actions sur les hôtes : entrer en maintenance, quitter la maintenance (confirmation pour l'entrée).
 - Tâches récentes et événements.
+- Tableau utilisable tiroir ouvert : colonne État de largeur fixe, défilement horizontal en dessous de 820 px.
 - Fiche de détail (tiroir de 640 px) : en-tête avec état, grille d’informations compacte avec jauges CPU, mémoire et stockage, boutons d’action (rouges pour les suppressions), tableaux alignés (matériel, snapshots, groupes de ports, permissions) et formulaires aux champs bordés ; sections repliables (état mémorisé), seul « Cycle de vie » est ouvert au premier affichage.
 - Une action dont le privilège manque au compte est grisée.
 - Console des VM allumées : noVNC dans le panneau bas, console détachée dans sa propre fenêtre, ou console web du vCenter dans une fenêtre (voir Console).
@@ -153,4 +154,4 @@ pnpm build
 pnpm pack
 ```
 
-Produit `freelens-vsphere-0.7.0.tgz`. Dans Freelens, ouvrir Extensions, installer le tgz depuis son chemin, puis cliquer sur Enable (tarball local, sans checksum).
+Produit `freelens-vsphere-0.7.1.tgz`. Dans Freelens, ouvrir Extensions, installer le tgz depuis son chemin, puis cliquer sur Enable (tarball local, sans checksum).

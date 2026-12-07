@@ -27,6 +27,9 @@ const badge = {
   color: "var(--textColorSecondary)",
 } as const;
 
+/** Fixed width: the cell keeps its label whatever the room left beside the drawer. */
+const STATE_CELL = { flex: "0 0 130px" } as const;
+
 export const cpuText = (o: VsObject): string =>
   o.kind === "host"
     ? usage(formatMhz(o.cpuUsageMhz), o.cpuMhzTotal === undefined ? undefined : formatMhz(o.cpuMhzTotal))
@@ -52,7 +55,7 @@ export const ResourceTable = observer(({ objects, selectedId, locationOf, onOpen
       <TableCell>Type</TableCell>
       <TableCell style={{ flex: 2 }}>Nom</TableCell>
       <TableCell>Emplacement</TableCell>
-      <TableCell>État</TableCell>
+      <TableCell style={STATE_CELL}>État</TableCell>
       <TableCell>CPU</TableCell>
       <TableCell>Mémoire</TableCell>
       <TableCell>Stockage</TableCell>
@@ -79,7 +82,7 @@ export const ResourceTable = observer(({ objects, selectedId, locationOf, onOpen
             {o.template && <span style={badge}>modèle</span>}
           </TableCell>
           <TableCell>{locationOf(o.id) || "-"}</TableCell>
-          <TableCell>
+          <TableCell style={STATE_CELL}>
             <StatusPill label={state.label} color={state.color} />
           </TableCell>
           <TableCell>{cpuText(o)}</TableCell>
