@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { entriesFromResources } from "../common/search";
 import { IPC } from "../common/types";
 import { parseResources } from "../common/validate";
-import { HostWatcher, INDEX_INTERVAL_MS } from "./watcher";
+import { HostWatcher, INDEX_INTERVAL_MS, MAINTAIN_INTERVAL_MS } from "./watcher";
 
 import type { HostConfig, HostState, PveResource, PveTask } from "../common/types";
 import type { PveTransport } from "./pve/client";
@@ -449,6 +449,115 @@ describe("HostWatcher search index", () => {
     await flush();
     const reads = b.calls.filter((c) => c.path === "/cluster/resources");
     expect(reads).toHaveLength(2);
+    w.stop();
+  });
+});
+
+describe("HostWatcher fallback maintenance", () => {
+  const FP = Array.from({ length: 32 }, () => "AB").join(":");
+
+  function maintainSetup(
+    hosts: HostConfig[],
+    transports: Record<string, PveTransport>,
+    via?: () => string | undefined,
+  ) {
+    const clock = { now: 1_000_000 };
+    const maintain = vi.fn(async (_id: string) => undefined);
+    const index = { set: vi.fn(), drop: vi.fn(), indexedAt: vi.fn(() => clock.now) };
+    const transport = vi.fn(async (id: string) => transports[id]!);
+    const w = new HostWatcher({
+      hosts: () => hosts,
+      transport,
+      emit: () => undefined,
+      index,
+      now: () => clock.now,
+      maintain,
+      ...(via ? { via } : {}),
+    });
+    return { w, clock, maintain, index, transport };
+  }
+
+  it("calls maintain after the first successful poll and then every 5 min", async () => {
+    const a = table(selectedAnswers);
+    const { w, clock, maintain } = maintainSetup([host("a")], { a: a.t });
+    w.start();
+    w.select("a");
+    await flush();
+    expect(maintain).toHaveBeenCalledTimes(1);
+    expect(maintain).toHaveBeenCalledWith("a");
+    for (let i = 0; i < 59; i++) {
+      clock.now += 5000;
+      await vi.advanceTimersByTimeAsync(5000);
+    }
+    expect(maintain).toHaveBeenCalledTimes(1);
+    clock.now += 5000;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(clock.now - 1_000_000).toBe(MAINTAIN_INTERVAL_MS);
+    expect(maintain).toHaveBeenCalledTimes(2);
+    w.stop();
+  });
+
+  it("does not call maintain after a failed poll", async () => {
+    const a = table({
+      "/version": () => {
+        throw new Error("down");
+      },
+    });
+    const { w, maintain } = maintainSetup([host("a")], { a: a.t });
+    w.start();
+    await flush();
+    expect(w.states()[0]).toMatchObject({ status: "down" });
+    expect(maintain).not.toHaveBeenCalled();
+    w.stop();
+  });
+
+  it("a failing maintain does not mark the host down", async () => {
+    const a = table(selectedAnswers);
+    const { w, maintain } = maintainSetup([host("a")], { a: a.t });
+    maintain.mockRejectedValue(new Error("boom"));
+    w.start();
+    w.select("a");
+    await flush();
+    expect(maintain).toHaveBeenCalledTimes(1);
+    expect(w.states()[0]).toMatchObject({ status: "up" });
+    w.stop();
+  });
+
+  it("learned fallbacks do not restart the host", async () => {
+    const a = table(selectedAnswers);
+    const hosts = [host("a")];
+    const { w, index } = maintainSetup(hosts, { a: a.t });
+    w.start();
+    w.select("a");
+    await flush();
+    expect(w.states()[0]).toMatchObject({ status: "up" });
+    const reads = a.seen.length;
+    hosts[0] = {
+      ...host("a"),
+      primaryNode: "pve1",
+      fallbacks: [{ node: "pve2", address: "10.0.0.2", fingerprint: FP }],
+    };
+    const done = w.refresh();
+    expect(w.states()[0]).toMatchObject({ status: "up", version: "8.2" });
+    await done;
+    await flush();
+    expect(index.drop).not.toHaveBeenCalled();
+    expect(w.states()[0]).toMatchObject({ status: "up", version: "8.2" });
+    expect(a.seen.length).toBeGreaterThan(reads);
+    w.stop();
+  });
+
+  it("reports via when a fallback is active", async () => {
+    const a = table(selectedAnswers);
+    let via: string | undefined = "pve2";
+    const { w } = maintainSetup([host("a")], { a: a.t }, () => via);
+    w.start();
+    w.select("a");
+    await flush();
+    expect(w.states()[0]).toEqual({ hostId: "a", status: "up", version: "8.2", via: "pve2" });
+    via = undefined;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(w.states()[0]).toEqual({ hostId: "a", status: "up", version: "8.2" });
     w.stop();
   });
 });

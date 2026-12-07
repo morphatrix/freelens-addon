@@ -14,12 +14,17 @@ export interface HostWatcherDeps {
   clearTimer?(handle: unknown): void;
   index?: Pick<SearchIndex, "set" | "drop" | "indexedAt">;
   now?(): number;
+  /** Learns the cluster nodes, or tries the entered node while a fallback serves the host. Never rejects in practice. */
+  maintain?(hostId: string): Promise<void>;
+  /** Name of the fallback node serving the host, undefined on the entered node. */
+  via?(hostId: string): string | undefined;
 }
 
 const SELECTED_INTERVAL_MS = 5000;
 const OTHER_INTERVAL_MS = 30000;
 const MAX_TASKS = 50;
 export const INDEX_INTERVAL_MS = 300_000;
+export const MAINTAIN_INTERVAL_MS = 300_000;
 
 interface Runtime {
   host: HostConfig;
@@ -32,10 +37,17 @@ interface Runtime {
   /** Bumped at each force request, to tell a request made during a read from the one that read serves. */
   forceSeq: number;
   indexTriedAt?: number;
+  maintainedAt?: number;
   timer?: unknown;
 }
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** The fields whose change restarts the host: the learned cluster nodes are left out. */
+const changeKey = (host: HostConfig): string => {
+  const { fallbacks: _f, primaryNode: _p, ...rest } = host;
+  return JSON.stringify(rest);
+};
 
 /** Defensive parse of /cluster/tasks: entries without a valid UPID are skipped. Newest first, 50 at most. */
 function parseTasks(raw: unknown): PveTask[] {
@@ -146,7 +158,7 @@ export class HostWatcher {
       changed = true;
     }
     for (const host of hosts) {
-      const key = JSON.stringify(host);
+      const key = changeKey(host);
       const rt = this.runtimes.get(host.id);
       if (!rt) {
         const created: Runtime = {
@@ -166,6 +178,7 @@ export class HostWatcher {
         rt.host = host;
         rt.key = key;
         rt.gen++;
+        rt.maintainedAt = undefined;
         this.forceIndex(rt);
         this.deps.index?.drop(host.id);
         rt.state = { hostId: host.id, status: "connecting" };
@@ -242,7 +255,12 @@ export class HostWatcher {
         }
         version = await this.readVersion(t, true);
       }
-      if (this.current(rt, gen)) this.setState(rt, { hostId: id, status: "up", ...(version ? { version } : {}) });
+      if (!this.current(rt, gen)) return;
+      this.setUp(rt, version);
+      // After the reads, so the state is not held back; the active node may change, so via is read again.
+      if (await this.maintain(rt)) {
+        if (this.current(rt, gen) && rt.state.status === "up") this.setUp(rt, version);
+      }
     } catch (e) {
       if (this.current(rt, gen)) this.setState(rt, { hostId: id, status: "down", error: messageOf(e) });
     } finally {
@@ -252,6 +270,26 @@ export class HostWatcher {
         if (this.running && this.runtimes.get(id) === rt) void this.poll(rt);
       }
     }
+  }
+
+  private setUp(rt: Runtime, version: string | undefined): void {
+    const id = rt.host.id;
+    const via = this.deps.via?.(id);
+    this.setState(rt, { hostId: id, status: "up", ...(version ? { version } : {}), ...(via ? { via } : {}) });
+  }
+
+  /** Runs the maintenance when due (first success, then every 5 min). True when it ran. Never throws. */
+  private async maintain(rt: Runtime): Promise<boolean> {
+    const maintain = this.deps.maintain;
+    if (!maintain) return false;
+    if (rt.maintainedAt !== undefined && this.now() - rt.maintainedAt < MAINTAIN_INTERVAL_MS) return false;
+    rt.maintainedAt = this.now();
+    try {
+      await maintain(rt.host.id);
+    } catch {
+      // The next due poll tries again; the host state is not affected.
+    }
+    return true;
   }
 
   private forceIndex(rt: Runtime): void {

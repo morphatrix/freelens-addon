@@ -1,5 +1,6 @@
 import { Common } from "@freelensapp/extensions";
 import { describe, expect, it, vi } from "vitest";
+import { IPC_STORAGE } from "../common/ipc-storage";
 import { IPC } from "../common/types";
 import { createTransports, registerHandlers } from "./ipc";
 import { PveError } from "./pve/client";
@@ -23,11 +24,13 @@ const tlsOk = (over: Partial<TlsProbe> = {}): TlsProbe => ({
   ...over,
 });
 
-function harness(opts: { probe?: TlsProbe | Error; request?: (m: string, p: string, q?: unknown) => unknown } = {}) {
+function harness(
+  opts: { probe?: TlsProbe | Error; request?: (m: string, p: string, q?: unknown, address?: string) => unknown } = {},
+) {
   const handlers = new Map<string, (e: unknown, ...a: unknown[]) => unknown>();
   const hosts = new Map<string, HostConfig>();
   const secrets = new Map<string, string>();
-  const requests: { m: string; p: string; q?: unknown; secret: string }[] = [];
+  const requests: { m: string; p: string; q?: unknown; secret: string; address?: string }[] = [];
   const created: { secret: string; fp?: string }[] = [];
   const consoles = {
     startTerm: vi.fn(async () => undefined),
@@ -52,6 +55,13 @@ function harness(opts: { probe?: TlsProbe | Error; request?: (m: string, p: stri
     get: (id: string) => hosts.get(id),
     save: async (h: HostConfig) => void hosts.set(h.id, h),
     delete: async (id: string) => void hosts.delete(id),
+    setLearned: vi.fn(async (id: string, primaryNode: string | undefined, fallbacks: HostConfig["fallbacks"]) => {
+      const h = hosts.get(id);
+      if (!h) return false;
+      const { fallbacks: _f, primaryNode: _p, ...rest } = h;
+      hosts.set(id, { ...rest, ...(primaryNode ? { primaryNode } : {}), ...(fallbacks?.length ? { fallbacks } : {}) });
+      return true;
+    }),
   } as unknown as IpcDeps["registry"];
   const secretStore = {
     getTokenSecret: async (id: string) => {
@@ -64,25 +74,31 @@ function harness(opts: { probe?: TlsProbe | Error; request?: (m: string, p: stri
   } as unknown as IpcDeps["secrets"];
   const createTransport: IpcDeps["createTransport"] = (o) => {
     created.push({ secret: o.secret, fp: o.tlsFingerprint });
+    const answer = async (m: string, p: string, q?: unknown) => {
+      requests.push({ m, p, q, secret: o.secret, address: o.address });
+      return opts.request ? opts.request(m, p, q, o.address) : { version: "8.2" };
+    };
     const t: PveTransport = {
       openWebSocket: () => Promise.reject(new Error("not implemented")),
-      requestRaw: () => Promise.reject(new Error("not implemented")),
+      async requestRaw<T>(m: string, p: string, q?: unknown) {
+        return { data: (await answer(m, p, q)) as T, extra: {} };
+      },
       upload: () => Promise.reject(new Error("not implemented")),
       async request<T>(m: string, p: string, q?: unknown) {
-        requests.push({ m, p, q, secret: o.secret });
-        return (opts.request ? opts.request(m, p, q) : { version: "8.2" }) as T;
+        return (await answer(m, p, q)) as T;
       },
     };
     return t;
   };
   const closeDetachedConsoles = vi.fn();
   const consoleDetach = vi.fn(async () => undefined);
+  const transports = createTransports(registry, secretStore, createTransport);
   const deps: IpcDeps = {
     closeDetachedConsoles,
     consoleDetach,
     registry,
     secrets: secretStore,
-    transports: createTransports(registry, secretStore, createTransport),
+    transports,
     watcher: watcher as unknown as IpcDeps["watcher"],
     index: { query: index.query } as unknown as IpcDeps["index"],
     consoles,
@@ -109,6 +125,8 @@ function harness(opts: { probe?: TlsProbe | Error; request?: (m: string, p: stri
     consoles,
     closeDetachedConsoles,
     consoleDetach,
+    registry,
+    transports,
   };
 }
 
@@ -1310,5 +1328,138 @@ describe("create, clone, template, destroy, migrate", () => {
     await expect(h.call(IPC.guestMigrate, "gen-id", "pve1", "qemu", 100, "pve2", "yes")).rejects.toThrow();
     await expect(h.call(IPC.guestMigrate, "gen-id", "pve1", "qemu", 100, "pve1", false)).rejects.toThrow();
     expect(h.requests).toHaveLength(3);
+  });
+});
+
+describe("failover wiring", () => {
+  const PVE2 = { node: "pve2", address: "10.0.0.21", fingerprint: FP2 };
+  const down = () => {
+    throw new PveError("connect ECONNREFUSED", undefined, "connect");
+  };
+
+  it("hostsSave keeps learned fallbacks on a name change", async () => {
+    const h = harness();
+    await h.call(IPC.hostsSave, draft());
+    h.hosts.set("gen-id", { ...h.hosts.get("gen-id")!, primaryNode: "pve1", fallbacks: [PVE2] });
+    const saved = (await h.call(
+      IPC.hostsSave,
+      draft({ id: "gen-id", name: "Renamed", tokenSecret: "" }),
+    )) as HostConfig;
+    expect(saved).toMatchObject({ name: "Renamed", primaryNode: "pve1", fallbacks: [PVE2] });
+    expect(h.hosts.get("gen-id")).toMatchObject({ name: "Renamed", primaryNode: "pve1", fallbacks: [PVE2] });
+    await h.call(IPC.hostsSave, draft({ id: "gen-id", name: "Renamed", tokenSecret: "", tlsFingerprint: FP }));
+    expect(h.hosts.get("gen-id")).toMatchObject({ tlsFingerprint: FP, primaryNode: "pve1", fallbacks: [PVE2] });
+  });
+
+  it("hostsSave drops learned fallbacks on an address change", async () => {
+    const h = harness();
+    await h.call(IPC.hostsSave, draft());
+    for (const over of [{ address: "10.0.0.30" }, { port: 8007 }, { tokenId: "other@pam!x" }]) {
+      h.hosts.set("gen-id", { ...h.hosts.get("gen-id")!, primaryNode: "pve1", fallbacks: [PVE2] });
+      await h.call(IPC.hostsSave, draft({ id: "gen-id", tokenSecret: "new", ...over }));
+      const saved = h.hosts.get("gen-id")!;
+      expect(saved).not.toHaveProperty("fallbacks");
+      expect(saved).not.toHaveProperty("primaryNode");
+    }
+  });
+
+  it("maintain learns on the entered node and tries the entered node on a fallback", async () => {
+    let primaryUp = true;
+    const h = harness({
+      request: (_m, p, _q, address) => {
+        if (address === "10.0.0.20" && !primaryUp) down();
+        if (p === "/cluster/status") {
+          return [
+            { type: "cluster", name: "c" },
+            { type: "node", name: "pve1", ip: "10.0.0.20", online: 1, local: 1 },
+            { type: "node", name: "pve2", ip: "10.0.0.21", online: 1, local: 0 },
+          ];
+        }
+        if (p === "/nodes/pve2/certificates/info") return [{ filename: "pve-ssl.pem", fingerprint: FP2 }];
+        return { version: "8.2" };
+      },
+    });
+    await h.call(IPC.hostsSave, draft());
+    expect(h.transports.active("gen-id")).toBeUndefined();
+    await h.transports.maintain("gen-id");
+    expect(h.registry.setLearned).toHaveBeenCalledWith("gen-id", "pve1", [PVE2]);
+    expect(h.hosts.get("gen-id")).toMatchObject({ primaryNode: "pve1", fallbacks: [PVE2] });
+    expect(h.transports.active("gen-id")).toMatchObject({ address: "10.0.0.20", primary: true });
+
+    // The entered node dies: the cached transport moves to pve2, learned without a rebuild.
+    primaryUp = false;
+    const t = await h.transports.get("gen-id");
+    await t.request("GET", "/version");
+    expect(h.transports.active("gen-id")).toEqual({ node: "pve2", address: "10.0.0.21", primary: false });
+
+    // On a fallback, maintain does not learn, it tries the entered node.
+    const learned = vi.mocked(h.registry.setLearned).mock.calls.length;
+    h.requests.length = 0;
+    await h.transports.maintain("gen-id");
+    expect(h.requests.some((r) => r.p === "/cluster/status")).toBe(false);
+    expect(h.requests.some((r) => r.address === "10.0.0.20" && r.p === "/version")).toBe(true);
+    expect(vi.mocked(h.registry.setLearned).mock.calls.length).toBe(learned);
+    expect(h.transports.active("gen-id")?.primary).toBe(false);
+
+    primaryUp = true;
+    await h.transports.maintain("gen-id");
+    expect(h.transports.active("gen-id")).toMatchObject({ address: "10.0.0.20", primary: true });
+  });
+
+  it("maintain runs once at a time per host and swallows errors", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let statusReads = 0;
+    const h = harness({
+      request: async (_m, p) => {
+        if (p === "/cluster/status") {
+          statusReads++;
+          await gate;
+          throw new Error("boom");
+        }
+        return { version: "8.2" };
+      },
+    });
+    await h.call(IPC.hostsSave, draft());
+    const a = h.transports.maintain("gen-id");
+    const b = h.transports.maintain("gen-id");
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    release();
+    await expect(Promise.all([a, b])).resolves.toEqual([undefined, undefined]);
+    expect(statusReads).toBe(1);
+    await expect(h.transports.maintain("unknown")).resolves.toBeUndefined();
+  });
+
+  it("hostAddress follows the active node", async () => {
+    let primaryUp = true;
+    const h = harness({
+      request: (_m, p, _q, address) => {
+        if (address === "10.0.0.20" && !primaryUp) down();
+        if (p === "/nodes/pve1/network") return [];
+        return { version: "8.2" };
+      },
+    });
+    await h.call(IPC.hostsSave, draft());
+    h.hosts.set("gen-id", { ...h.hosts.get("gen-id")!, primaryNode: "pve1", fallbacks: [PVE2] });
+    h.transports.invalidate("gen-id");
+    const ips = async () => ((await h.call(IPC_STORAGE.netList, "gen-id", "pve1")) as { hostIps: string[] }).hostIps;
+    expect(await ips()).toEqual(["10.0.0.20"]);
+    primaryUp = false;
+    await (await h.transports.get("gen-id")).request("GET", "/version");
+    expect(await ips()).toEqual(["10.0.0.21"]);
+  });
+
+  it("hostsTest uses a plain transport on the entered address", async () => {
+    const h = harness({
+      request: (_m, _p, _q, address) => {
+        if (address === "10.0.0.20") down();
+        return { version: "8.2" };
+      },
+    });
+    await h.call(IPC.hostsSave, draft());
+    h.hosts.set("gen-id", { ...h.hosts.get("gen-id")!, primaryNode: "pve1", fallbacks: [PVE2] });
+    const r = (await h.call(IPC.hostsTest, draft({ id: "gen-id", tokenSecret: "" }))) as { ok: boolean };
+    expect(r.ok).toBe(false);
+    expect(h.requests.every((q) => q.address === "10.0.0.20")).toBe(true);
   });
 });

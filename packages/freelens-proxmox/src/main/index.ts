@@ -56,7 +56,17 @@ export default class ProxmoxMain extends Main.LensExtension {
     const secrets = new HostSecrets(Common.Credentials.forExtension(this));
     const transports = createTransports(registry, secrets);
     const index = new SearchIndex();
-    const watcher = new HostWatcher({ hosts: () => registry.list(), transport: transports.get, emit, index });
+    const watcher = new HostWatcher({
+      hosts: () => registry.list(),
+      transport: transports.get,
+      emit,
+      index,
+      maintain: transports.maintain,
+      via: (id) => {
+        const a = transports.active(id);
+        return a && !a.primary ? (a.node ?? a.address) : undefined;
+      },
+    });
     this.watcher = watcher;
     const consoles = new ConsoleManager({ transport: transports.get, emit });
     this.consoles = consoles;

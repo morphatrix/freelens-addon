@@ -48,6 +48,8 @@ import { SESSION_ID_RE } from "./consoles";
 import { registerAdminHandlers } from "./ipc-admin";
 import { registerStorageHandlers } from "./ipc-storage";
 import { createHttpsTransport } from "./pve/client";
+import { learnFallbacks } from "./pve/cluster-nodes";
+import { createFailoverTransport } from "./pve/failover";
 import { normalizeFingerprint, probeTls } from "./pve/tls";
 
 import type {
@@ -63,6 +65,7 @@ import type {
   GuestConfig,
   HostConfig,
   HostDraft,
+  HostFallback,
   HostState,
   NodeCaps,
   RestoreOptions,
@@ -77,6 +80,7 @@ import type { ConsoleManager, ConsoleOwner } from "./consoles";
 import type { HostRegistry } from "./hosts/registry";
 import type { HostSecrets } from "./hosts/secrets";
 import type { HttpsTransportOptions, PveTransport } from "./pve/client";
+import type { ActiveNode, FailoverTransport, NodeEndpoint } from "./pve/failover";
 import type { SearchIndex } from "./search-index";
 import type { HostWatcher } from "./watcher";
 
@@ -117,27 +121,38 @@ const isSize = (n: unknown): n is number => Number.isInteger(n) && (n as number)
 
 export type Transports = ReturnType<typeof createTransports>;
 
-/** Transports built on demand from the registry and the secret store, one per host id. */
+/** Transports built on demand from the registry and the secret store, one failover transport per host id. */
 export function createTransports(
   registry: HostRegistry,
   secrets: HostSecrets,
   create: (opts: HttpsTransportOptions) => PveTransport = createHttpsTransport,
 ) {
-  const cache = new Map<string, Promise<PveTransport>>();
-  const get = (hostId: string): Promise<PveTransport> => {
+  const cache = new Map<string, Promise<FailoverTransport>>();
+  /** The built transports, for the synchronous active() read. */
+  const ready = new Map<string, FailoverTransport>();
+  const maintaining = new Map<string, Promise<void>>();
+
+  const get = (hostId: string): Promise<FailoverTransport> => {
     const cached = cache.get(hostId);
     if (cached) return cached;
     const host = registry.get(hostId);
     if (!host) return Promise.reject(new Error(`hote inconnu: ${hostId}`));
-    const built = secrets.getTokenSecret(hostId).then((secret) =>
-      create({
-        address: host.address,
+    const built: Promise<FailoverTransport> = secrets.getTokenSecret(hostId).then((secret) => {
+      const t = createFailoverTransport({
+        primary: {
+          address: host.address,
+          ...(host.primaryNode ? { node: host.primaryNode } : {}),
+          ...(host.tlsFingerprint ? { tlsFingerprint: host.tlsFingerprint } : {}),
+        },
+        fallbacks: (host.fallbacks ?? []).map(toEndpoint),
         port: host.port,
         tokenId: host.tokenId,
         secret,
-        ...(host.tlsFingerprint ? { tlsFingerprint: host.tlsFingerprint } : {}),
-      }),
-    );
+        create,
+      });
+      if (cache.get(hostId) === built) ready.set(hostId, t);
+      return t;
+    });
     // A failed build is not cached: the next call retries.
     built.catch(() => {
       if (cache.get(hostId) === built) cache.delete(hostId);
@@ -145,8 +160,57 @@ export function createTransports(
     cache.set(hostId, built);
     return built;
   };
-  return { get, invalidate: (hostId: string) => void cache.delete(hostId) };
+
+  const invalidate = (hostId: string) => {
+    cache.delete(hostId);
+    ready.delete(hostId);
+  };
+
+  /** Learns the cluster nodes while the entered node is active; on a fallback, tries the entered node instead. */
+  const runMaintain = async (hostId: string): Promise<void> => {
+    const host = registry.get(hostId);
+    if (!host) return;
+    const t = await get(hostId);
+    if (!t.active().primary) {
+      await t.tryPrimary();
+      return;
+    }
+    const learned = await learnFallbacks(t, host.fallbacks ?? []);
+    // Learning only from the entered node, and only for the endpoint it was read for.
+    if (!learned || !t.active().primary) return;
+    const now = registry.get(hostId);
+    if (!now || !sameEndpoint(now, host)) return;
+    await registry.setLearned(hostId, learned.primaryNode, learned.fallbacks);
+    ready.get(hostId)?.setFallbacks(learned.fallbacks.map(toEndpoint));
+  };
+
+  /** One maintenance at a time per host; errors are swallowed. */
+  const maintain = (hostId: string): Promise<void> => {
+    const running = maintaining.get(hostId);
+    if (running) return running;
+    const run = runMaintain(hostId)
+      .catch(() => undefined)
+      .finally(() => {
+        if (maintaining.get(hostId) === run) maintaining.delete(hostId);
+      });
+    maintaining.set(hostId, run);
+    return run;
+  };
+
+  return {
+    get,
+    invalidate,
+    /** The node serving the host; undefined until its transport is built. */
+    active: (hostId: string): ActiveNode | undefined => ready.get(hostId)?.active(),
+    maintain,
+  };
 }
+
+const toEndpoint = (f: HostFallback): NodeEndpoint => ({
+  node: f.node,
+  address: f.address,
+  tlsFingerprint: f.fingerprint,
+});
 
 const sameEndpoint = (a: Omit<HostConfig, "id">, b: Omit<HostConfig, "id">): boolean =>
   a.address === b.address && a.port === b.port && a.tokenId === b.tokenId;
@@ -231,7 +295,15 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     if (!existing && !secret) throw new Error("secret du jeton requis");
     // The stored secret stays bound to the endpoint and token id it was given for.
     if (existing && !secret && !sameEndpoint(existing, fields)) throw new Error("secret du jeton requis");
-    const host: HostConfig = { id: existing?.id ?? newId(), ...fields };
+    // Learned cluster nodes stay with the endpoint they were learned from.
+    const learned =
+      existing && sameEndpoint(existing, fields)
+        ? {
+            ...(existing.fallbacks ? { fallbacks: existing.fallbacks } : {}),
+            ...(existing.primaryNode ? { primaryNode: existing.primaryNode } : {}),
+          }
+        : {};
+    const host: HostConfig = { id: existing?.id ?? newId(), ...fields, ...learned };
     let previous: string | undefined;
     if (secret && existing) previous = await secrets.getTokenSecret(host.id).catch(() => undefined);
     if (secret) await secrets.setTokenSecret(host.id, secret);
@@ -898,7 +970,7 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
     expectUpid,
     transport,
     emit: deps.emit ?? (() => undefined),
-    hostAddress: (id) => registry.get(id)?.address,
+    hostAddress: (id) => deps.transports.active(id)?.address ?? registry.get(id)?.address,
   });
 
   on(IPC.consoleInput, (id: string, data: string): void => {
