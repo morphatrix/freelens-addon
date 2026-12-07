@@ -73,6 +73,7 @@ Limite : les fonctions de la 0.4 (cycle de vie, matériel, clonage, migration, c
 ## Navigateur de datastore
 
 - Parcourir, créer un dossier, supprimer (confirmation ; refusé pour tout fichier d'une VM enregistrée), téléverser, télécharger avec progression et annulation. La liste des transferts est conservée.
+- Sur un datastore vSAN ou vVol, les VM sont nommées par UUID de namespace : la correspondance avec les VM enregistrées ne peut pas se faire. La suppression d'un dossier à la racine, ou d'un dossier contenant un `.vmx`, y est donc refusée (supprimer depuis le vSphere Client). Un dossier de VM imbriqué plus profondément n'est pas détecté.
 - Écraser un fichier existant au téléversement demande une confirmation liée au fichier choisi (jeton à usage unique).
 - Les transferts passent par le cookie de session vim25 en HTTPS, avec la même vérification TLS que le reste ; le cookie n'est jamais exposé à l'interface. Les fichiers `.part` sont créés en exclusif, mode 0600. Les transferts sont annulés à la désactivation de l'extension ou au changement d'hôte.
 - Un téléversement interrompu peut laisser un fichier partiel sur le datastore.

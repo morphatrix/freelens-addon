@@ -42,6 +42,8 @@ export interface DatastoreInfo {
   browser: string;
   /** First parent: a Folder, a StoragePod or the Datacenter. */
   parent: string | undefined;
+  /** summary.type: VMFS, NFS, vsan, VVOL... Absent when vCenter does not answer it. */
+  type?: string;
 }
 
 export interface DatastoreInDc extends DatastoreInfo {
@@ -51,14 +53,14 @@ export interface DatastoreInDc extends DatastoreInfo {
 /** Name and browser of a datastore, read from vCenter: all that browsing needs. */
 export async function fetchDatastore(s: VimCaller, dsId: unknown): Promise<DatastoreInfo> {
   if (!isMoRef(dsId) || moRefType(dsId) !== "Datastore") throw new Error("identifiant de datastore invalide");
-  const props = await fetchProps(s, "Datastore", dsId, ["name", "browser", "parent"]);
+  const props = await fetchProps(s, "Datastore", dsId, ["name", "browser", "parent", "summary.type"]);
   const name = props.get("name");
   const browser = props.get("browser");
   if (!name || name.includes("]") || CONTROL.test(name)) throw new Error("datastore introuvable");
   if (!browser || !/^[A-Za-z0-9_.:-]{1,80}$/.test(browser)) {
     throw new Error("navigateur de datastore introuvable");
   }
-  return { name, browser, parent: props.get("parent") };
+  return { name, browser, parent: props.get("parent"), type: props.get("summary.type") };
 }
 
 /** Datacenter above the datastore, through folders and datastore clusters (StoragePod); needed by the file actions only. */
@@ -218,6 +220,28 @@ export const holdsRegisteredVm = (files: string[], dsName: string, rel: string):
     return f === target || f.startsWith(`${target}/`);
   });
 };
+
+/**
+ * vSAN and vVol name a VM folder by namespace UUID in vmPathName and layoutEx, so holdsRegisteredVm cannot match the
+ * friendly folder names the browser lists. Fails closed there: no folder at the root, no folder holding a .vmx.
+ */
+export async function assertDeletableOnNamespaceDatastore(s: VimCaller, ds: DatastoreInfo, rel: string): Promise<void> {
+  if (!/^(vsan|vvol)$/i.test(ds.type ?? "")) return;
+  const refuse = () => {
+    throw new Error("suppression de dossier de VM refusee sur un datastore vSAN ou vVol");
+  };
+  const cut = rel.lastIndexOf("/");
+  const parent = await browseDatastore(s, ds, cut < 0 ? "" : rel.slice(0, cut));
+  const entry = parent.entries.find((e) => e.name === rel.slice(cut + 1));
+  if (!entry) {
+    if (parent.truncated) refuse();
+    return;
+  }
+  if (entry.kind !== "folder") return;
+  if (cut < 0) refuse();
+  const inside = await browseDatastore(s, ds, rel);
+  if (inside.truncated || inside.entries.some((e) => e.kind === "vmx" || /\.vmx$/i.test(e.name))) refuse();
+}
 
 const fileManager = async (s: VimCaller): Promise<string> => {
   const fm = (await s.serviceContent()).fileManager;

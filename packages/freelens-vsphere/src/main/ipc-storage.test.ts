@@ -12,13 +12,29 @@ const REF = "session[52cfaaf0-5333-e9e8-21da-97d2f902b71f]5204d5ea-9786-6cc9-61f
 const RP = (inner: string) =>
   `<RetrievePropertiesExResponse><returnval>${inner}</returnval></RetrievePropertiesExResponse>`;
 
-function setup(vmx: string[] = [], tr?: Partial<StorageTransfers> & { started?: unknown[]; address?: string }) {
+interface DsOpts {
+  dsType?: string;
+  /** Files xml answered for a browsed datastore path such as [Datastore] a/b. */
+  listing?: (path: string) => string | undefined;
+  /** What the vm property answers: absent means the property is missing from the propSet. */
+  noVmProp?: boolean;
+}
+
+function setup(
+  vmx: string[] = [],
+  tr?: Partial<StorageTransfers> & { started?: unknown[]; address?: string },
+  opts: DsOpts = {},
+) {
+  let lastSearch = "";
   const handlers = new Map<string, (...a: any[]) => Promise<unknown>>();
   const clock = { t: 0 };
   const owners = [{ send: () => undefined }, { send: () => undefined }];
   let who = 0;
   const bodies: string[] = [];
   const answer = (b: string): string => {
+    if (b.startsWith("<SearchDatastore_Task>")) {
+      lastSearch = /<datastorePath>([^<]*)<\/datastorePath>/.exec(b)?.[1] ?? "";
+    }
     if (b.startsWith("<SearchDatastore_Task>")) return `<R><returnval type="Task">${REF}</returnval></R>`;
     if (b.startsWith("<DeleteDatastoreFile_Task>")) return `<R><returnval type="Task">task-7</returnval></R>`;
     if (b.startsWith("<MakeDirectory>")) return "<R/>";
@@ -26,10 +42,14 @@ function setup(vmx: string[] = [], tr?: Partial<StorageTransfers> & { started?: 
       return RP(
         `<objects><obj type="Task">${REF}</obj><propSet><name>info.state</name><val>success</val></propSet>` +
           `<propSet><name>info.result</name><val xsi:type="HostDatastoreBrowserSearchResults"><folderPath>[Datastore]</folderPath>` +
-          `<file xsi:type="FolderFileInfo"><path>test</path><fileSize>1</fileSize></file></val></propSet></objects>`,
+          `${opts.listing?.(lastSearch) ?? `<file xsi:type="FolderFileInfo"><path>test</path><fileSize>1</fileSize></file>`}</val></propSet></objects>`,
       );
     }
     if (b.includes("<type>Datastore</type>") && b.includes("<pathSet>vm</pathSet>")) {
+      if (opts.noVmProp)
+        return RP(
+          `<objects><obj type="Datastore">datastore-13</obj><missingSet><path>vm</path><fault><faultstring>NoPermission</faultstring></fault></missingSet></objects>`,
+        );
       return RP(
         `<objects><obj type="Datastore">datastore-13</obj><propSet><name>vm</name><val xsi:type="ArrayOfManagedObjectReference">` +
           vmx
@@ -42,7 +62,9 @@ function setup(vmx: string[] = [], tr?: Partial<StorageTransfers> & { started?: 
       return RP(
         `<objects><obj type="Datastore">datastore-13</obj><propSet><name>name</name><val>Datastore</val></propSet>` +
           `<propSet><name>browser</name><val>datastoreBrowser-datastore-13</val></propSet>` +
-          `<propSet><name>parent</name><val>group-s6</val></propSet></objects>`,
+          `<propSet><name>parent</name><val>group-s6</val></propSet>` +
+          (opts.dsType ? `<propSet><name>summary.type</name><val>${opts.dsType}</val></propSet>` : "") +
+          `</objects>`,
       );
     }
     if (b.includes("<type>Datacenter</type>")) {
@@ -148,6 +170,31 @@ describe("storage handlers", () => {
     );
   });
 
+  it("vSAN and vVol: refuses root folders and folders holding a vmx, deletes the rest", async () => {
+    const f = (name: string, kind = "FolderFileInfo") => `<file xsi:type="${kind}"><path>${name}</path></file>`;
+    for (const dsType of ["vsan", "VVOL"]) {
+      const listing = (p: string) =>
+        p === "[Datastore]"
+          ? f("vm") + f("iso") + f("notes.txt", "FileInfo")
+          : p === "[Datastore] vm"
+            ? f("vm.vmx", "VmConfigFileInfo")
+            : p === "[Datastore] iso/sub"
+              ? f("vm.vmx", "VmConfigFileInfo")
+              : p === "[Datastore] iso"
+                ? f("a.iso", "IsoImageFileInfo") + f("sub") + f("x.vmx", "FileInfo")
+                : f("a.iso", "IsoImageFileInfo");
+      const t = setup([], undefined, { dsType, listing });
+      const msg = "datastore vSAN ou vVol";
+      await expect(t.call(IPC.dsDelete, "h1", "datastore-13", "vm")).rejects.toThrow(msg);
+      await expect(t.call(IPC.dsDelete, "h1", "datastore-13", "iso")).rejects.toThrow(msg);
+      await expect(t.call(IPC.dsDelete, "h1", "datastore-13", "iso/sub")).rejects.toThrow(msg);
+      expect(t.bodies.some((b) => b.startsWith("<DeleteDatastoreFile_Task>"))).toBe(false);
+      expect(await t.call(IPC.dsDelete, "h1", "datastore-13", "notes.txt")).toBe("task-7");
+    }
+    const t = setup([], undefined, { dsType: "VMFS" });
+    expect(await t.call(IPC.dsDelete, "h1", "datastore-13", "other")).toBe("task-7");
+  });
+
   it("refuses to delete a folder holding a registered VM, deletes any other", async () => {
     const t = setup(["[Datastore] test/test.vmx"]);
     await expect(t.call(IPC.dsDelete, "h1", "datastore-13", "test")).rejects.toThrow("une VM enregistree");
@@ -159,6 +206,10 @@ describe("storage handlers", () => {
     expect(t.bodies.at(-1)).toContain("<name>[Datastore] iso/old.iso</name>");
   });
 });
+
+const FILE_TEST = {
+  listing: () => `<file xsi:type="FileInfo"><path>test</path><fileSize>1</fileSize></file>`,
+};
 
 describe("transfer handlers", () => {
   it("upload: existing name returns a token, confirming starts that exact file without a second dialog", async () => {
@@ -174,7 +225,7 @@ describe("transfer handlers", () => {
       },
       save: async () => undefined,
     };
-    const t = setup([], { started, dialogs: dialogs as never });
+    const t = setup([], { started, dialogs: dialogs as never }, FILE_TEST);
     expect(await t.call(IPC.dsUpload, "h1", "datastore-13", "")).toEqual({ exists: "test", token: "tid" });
     expect(started).toHaveLength(0);
     expect(await t.call(IPC.dsUploadConfirm, "tid")).toEqual({ id: "tid", name: "test" });
@@ -197,7 +248,7 @@ describe("transfer handlers", () => {
     fs.writeFileSync(f, "x");
     const started: any[] = [];
     const dialogs = { open: async () => f, save: async () => undefined };
-    const t = setup([], { started, dialogs: dialogs as never });
+    const t = setup([], { started, dialogs: dialogs as never }, FILE_TEST);
     await t.call(IPC.dsUpload, "h1", "datastore-13", "");
     t.clock.t = 2 * 60_000 + 1;
     await expect(t.call(IPC.dsUploadConfirm, "tid")).rejects.toThrow("confirmation expiree");
@@ -258,7 +309,7 @@ describe("transfer handlers", () => {
     // Confirm path: token issued for a clean name, then the VM registers that file meanwhile.
     f = mk("test");
     const vms: string[] = [];
-    const t2 = setup(vms, { started, dialogs: dialogs as never });
+    const t2 = setup(vms, { started, dialogs: dialogs as never }, FILE_TEST);
     expect(await t2.call(IPC.dsUpload, "h1", "datastore-13", "")).toEqual({ exists: "test", token: "tid" });
     vms.push("[Datastore] test");
     await expect(t2.call(IPC.dsUploadConfirm, "tid")).rejects.toThrow("une VM enregistree");

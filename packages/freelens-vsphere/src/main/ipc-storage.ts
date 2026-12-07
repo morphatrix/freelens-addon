@@ -3,6 +3,7 @@ import { statSync } from "node:fs";
 import { basename } from "node:path";
 import { IPC } from "../common/types";
 import {
+  assertDeletableOnNamespaceDatastore,
   browseDatastore,
   deleteDatastoreFile,
   fetchDatastore,
@@ -79,6 +80,7 @@ export function registerStorageHandlers(deps: StorageDeps): void {
     if (holdsRegisteredVm(await registeredVmFiles(s, dsId), ds.name, rel)) {
       throw new Error("suppression refusee: une VM enregistree utilise ce fichier ou ce dossier");
     }
+    await assertDeletableOnNamespaceDatastore(s, ds, rel);
     return deleteDatastoreFile(s, ds, rel);
   });
   if (!transfers) return;

@@ -207,6 +207,9 @@ const UI_ERRORS: Record<string, string> = {
   "televersement refuse: une VM enregistree utilise ce fichier":
     "Téléversement refusé : une VM enregistrée utilise ce fichier.",
   "nom de fichier reserve aux VM": "Nom de fichier réservé aux VM.",
+  "suppression de dossier de VM refusee sur un datastore vSAN ou vVol":
+    "Suppression de dossier de VM refusée sur un datastore vSAN ou vVol.",
+    "Suppression refusée : la liste des VM du datastore est illisible.",
   "fichier introuvable": "Fichier introuvable.",
   "un dossier ne se telecharge pas": "Un dossier ne se télécharge pas.",
   "dossier trop volumineux pour verifier l existence du fichier":
