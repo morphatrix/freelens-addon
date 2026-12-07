@@ -194,7 +194,6 @@ export const VspherePage = observer(({ ipc }: VspherePageProps) => {
             {host && (
               <Button
                 primary={admin}
-                outlined={!admin}
                 label="Administration"
                 onClick={() => setAdmin((a) => !a)}
                 tooltip="Rôles, permissions, alarmes, licences, santé"
@@ -202,13 +201,7 @@ export const VspherePage = observer(({ ipc }: VspherePageProps) => {
             )}
             {!admin &&
               TYPE_FILTERS.map(([t, label]) => (
-                <Button
-                  key={t}
-                  primary={store.typeFilter === t}
-                  outlined={store.typeFilter !== t}
-                  label={label}
-                  onClick={() => store.setTypeFilter(t)}
-                />
+                <Button key={t} primary={store.typeFilter === t} label={label} onClick={() => store.setTypeFilter(t)} />
               ))}
             {!admin && (
               <div style={{ flex: "0 1 220px", minWidth: 120 }}>
@@ -216,7 +209,6 @@ export const VspherePage = observer(({ ipc }: VspherePageProps) => {
               </div>
             )}
             <Button
-              outlined
               label="Nouvelle VM"
               disabled={newVmOff !== undefined}
               tooltip={newVmOff}

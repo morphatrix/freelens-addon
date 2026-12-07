@@ -12,13 +12,15 @@ import { HostNetworkSection, NetworkInfoSection } from "./host-network";
 import { memText, storageText } from "./resource-table";
 import { SnapshotsSection } from "./snapshots-section";
 import { EventList } from "./tasks-panel";
+import { Gauge, InfoGrid, StatusPill, UiScope } from "./ui";
 import { VmHardwareSection } from "./vm-hardware";
 import { VmLifecycleSection } from "./vm-lifecycle-section";
 
 import type { HostAction, VmAction, VsObject } from "../../common/types";
 import type { IpcLike, VsphereStore } from "../store";
+import type { InfoItem } from "./ui";
 
-const { Button, Drawer, DrawerItem, Notifications } = Renderer.Component;
+const { Button, Drawer, Notifications } = Renderer.Component;
 
 type Act = VmAction | HostAction;
 
@@ -46,6 +48,43 @@ function cpuDetail(o: VsObject): string {
   }
   const count = o.cpuCount === undefined ? "" : ` (${o.cpuCount} vCPU)`;
   return `${formatMhz(o.cpuUsageMhz)}${count}`;
+}
+
+const pair = (text: string, used: number | undefined, total: number | undefined): InfoItem["value"] => (
+  <>
+    {text}
+    <Gauge used={used} total={total} />
+  </>
+);
+
+/** Cells of the info grid: those that mean something for the kind of object. */
+function infoItems(o: VsObject, hostName: string | undefined): InfoItem[] {
+  const items: InfoItem[] = [{ label: "Identifiant", value: o.id }];
+  if (o.kind === "vm") {
+    items.push(
+      { label: "Hôte", value: hostName ?? "-" },
+      { label: "Adresse IP", value: o.ip ?? "-" },
+      { label: "Système invité", value: o.guestOs ?? "-" },
+      { label: "VMware Tools", value: o.toolsStatus === undefined ? "-" : (TOOLS[o.toolsStatus] ?? o.toolsStatus) },
+    );
+  }
+  if (o.kind === "vm" || o.kind === "host") {
+    items.push(
+      { label: "CPU", value: pair(cpuDetail(o), o.cpuUsageMhz, o.cpuMhzTotal), title: cpuDetail(o) },
+      { label: "Mémoire", value: pair(memText(o), o.memUsedMiB, o.memTotalMiB), title: memText(o) },
+    );
+  }
+  if (o.kind === "vm" || o.kind === "datastore") {
+    const text = `${storageText(o)}${o.dsType ? ` (${o.dsType})` : ""}`;
+    items.push({ label: "Stockage", value: pair(text, o.storageUsed, o.storageTotal), title: text });
+  }
+  if (o.kind === "network") {
+    items.push({
+      label: "Réseau",
+      value: o.netKind === "distributed" ? "Groupe de ports distribué" : "Standard",
+    });
+  }
+  return items;
 }
 
 export const ResourceDetails = observer(({ store, ipc, onTask, onClose }: ResourceDetailsProps) => {
@@ -105,162 +144,138 @@ export const ResourceDetails = observer(({ store, ipc, onTask, onClose }: Resour
   const hostOf = o?.kind === "vm" && o.host !== undefined ? store.byId.get(o.host) : undefined;
 
   return (
-    <Drawer open={o !== undefined} title={o?.name ?? ""} onClose={onClose} size="520px">
+    <Drawer open={o !== undefined} title={o?.name ?? ""} onClose={onClose} size="640px">
       {o && (
-        <div style={{ padding: "var(--padding)" }}>
-          {actions.length > 0 && (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
-              {actions.map((a) => {
-                const missing = store.missingPrivilege(o.id, a);
-                return (
-                  <Button
-                    key={a}
-                    primary={isPrimary(a)}
-                    outlined={!isPrimary(a)}
-                    label={actionLabel(a)}
-                    disabled={busy || missing !== undefined}
-                    // Native title: a disabled button gets no mouse events, so the host tooltip would not show.
-                    title={missing !== undefined ? `droit manquant : ${missing}` : undefined}
-                    onClick={() => trigger(o, a)}
-                  />
-                );
-              })}
+        <UiScope>
+          <div style={{ padding: "var(--padding)" }}>
+            {actions.length > 0 && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
+                {actions.map((a) => {
+                  const missing = store.missingPrivilege(o.id, a);
+                  return (
+                    <Button
+                      key={a}
+                      primary={isPrimary(a)}
+                      label={actionLabel(a)}
+                      disabled={busy || missing !== undefined}
+                      // Native title: a disabled button gets no mouse events, so the host tooltip would not show.
+                      title={missing !== undefined ? `droit manquant : ${missing}` : undefined}
+                      onClick={() => trigger(o, a)}
+                    />
+                  );
+                })}
+              </div>
+            )}
+            {o.kind === "vm" && hostId !== null && !o.template && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
+                <Button
+                  label="Console"
+                  disabled={consoleOff !== undefined}
+                  title={consoleOff}
+                  onClick={() => store.openConsole(hostId, o)}
+                />
+                <Button
+                  label="Console vCenter"
+                  disabled={consoleOff !== undefined}
+                  title={consoleOff}
+                  onClick={() => openVcenterConsole(hostId, o)}
+                />
+              </div>
+            )}
+            <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>
+              <StatusPill label={`${state?.label ?? "-"}${o.template ? " (modèle)" : ""}`} color={state?.color} />
+              <span style={{ color: "var(--textColorSecondary)" }}>{KIND_LABEL[o.kind]}</span>
             </div>
-          )}
-          {o.kind === "vm" && hostId !== null && !o.template && (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
-              <Button
-                outlined
-                label="Console"
-                disabled={consoleOff !== undefined}
-                title={consoleOff}
-                onClick={() => store.openConsole(hostId, o)}
-              />
-              <Button
-                outlined
-                label="Console vCenter"
-                disabled={consoleOff !== undefined}
-                title={consoleOff}
-                onClick={() => openVcenterConsole(hostId, o)}
-              />
-            </div>
-          )}
-          <DrawerItem name="Type">{KIND_LABEL[o.kind]}</DrawerItem>
-          <DrawerItem name="État">
-            <span style={{ color: state?.color }}>{state?.label}</span>
-            {o.template ? " (modèle)" : ""}
-          </DrawerItem>
-          <DrawerItem name="Identifiant">{o.id}</DrawerItem>
-          {o.kind === "vm" && <DrawerItem name="Hôte">{hostOf?.name ?? o.host ?? "-"}</DrawerItem>}
-          {o.kind === "vm" && <DrawerItem name="Système invité">{o.guestOs ?? "-"}</DrawerItem>}
-          {o.kind === "vm" && (
-            <DrawerItem name="VMware Tools">
-              {o.toolsStatus === undefined ? "-" : (TOOLS[o.toolsStatus] ?? o.toolsStatus)}
-            </DrawerItem>
-          )}
-          {o.kind === "vm" && <DrawerItem name="Adresse IP">{o.ip ?? "-"}</DrawerItem>}
-          {(o.kind === "vm" || o.kind === "host") && <DrawerItem name="CPU">{cpuDetail(o)}</DrawerItem>}
-          {(o.kind === "vm" || o.kind === "host") && <DrawerItem name="Mémoire">{memText(o)}</DrawerItem>}
-          {(o.kind === "vm" || o.kind === "datastore") && (
-            <DrawerItem name="Stockage">
-              {storageText(o)}
-              {o.dsType ? ` (${o.dsType})` : ""}
-            </DrawerItem>
-          )}
-          {o.kind === "network" && (
-            <DrawerItem name="Réseau">
-              {o.netKind === "distributed" ? "Groupe de ports distribué" : "Standard"}
-            </DrawerItem>
-          )}
-          {o.kind === "host" && hostId !== null && (
-            <>
-              <CollapsibleSection id="network" title="Réseau">
-                <HostNetworkSection key={`${hostId}/${o.id}`} store={store} ipc={ipc} hostId={hostId} host={o} />
-              </CollapsibleSection>
-            </>
-          )}
-          {o.kind === "network" && hostId !== null && (
-            <NetworkInfoSection key={`${hostId}/${o.id}`} ipc={ipc} hostId={hostId} net={o} />
-          )}
-          {o.kind === "datastore" && hostId !== null && (
-            <>
-              <CollapsibleSection id="files" title="Fichiers">
-                <div style={{ marginBottom: 8 }}>
-                  <Button
-                    outlined
-                    label={browsing === `${hostId}/${o.id}` ? "Fermer" : "Parcourir"}
-                    onClick={() => setBrowsing(browsing === `${hostId}/${o.id}` ? null : `${hostId}/${o.id}`)}
+            <InfoGrid items={infoItems(o, hostOf?.name ?? o.host)} />
+            {o.kind === "host" && hostId !== null && (
+              <>
+                <CollapsibleSection id="network" title="Réseau">
+                  <HostNetworkSection key={`${hostId}/${o.id}`} store={store} ipc={ipc} hostId={hostId} host={o} />
+                </CollapsibleSection>
+              </>
+            )}
+            {o.kind === "network" && hostId !== null && (
+              <NetworkInfoSection key={`${hostId}/${o.id}`} ipc={ipc} hostId={hostId} net={o} />
+            )}
+            {o.kind === "datastore" && hostId !== null && (
+              <>
+                <CollapsibleSection id="files" title="Fichiers">
+                  <div style={{ marginBottom: 8 }}>
+                    <Button
+                      label={browsing === `${hostId}/${o.id}` ? "Fermer" : "Parcourir"}
+                      onClick={() => setBrowsing(browsing === `${hostId}/${o.id}` ? null : `${hostId}/${o.id}`)}
+                    />
+                  </div>
+                  {browsing === `${hostId}/${o.id}` && (
+                    <DatastoreBrowser key={`${hostId}/${o.id}`} ipc={ipc} hostId={hostId} ds={o} onTask={onTask} />
+                  )}
+                </CollapsibleSection>
+              </>
+            )}
+            {o.kind === "vm" && hostId !== null && (
+              <>
+                <CollapsibleSection id="lifecycle" title="Cycle de vie" defaultOpen>
+                  <VmLifecycleSection
+                    key={`${hostId}/${o.id}`}
+                    store={store}
+                    ipc={ipc}
+                    hostId={hostId}
+                    vm={o}
+                    onTask={onTask}
                   />
-                </div>
-                {browsing === `${hostId}/${o.id}` && (
-                  <DatastoreBrowser key={`${hostId}/${o.id}`} ipc={ipc} hostId={hostId} ds={o} onTask={onTask} />
-                )}
-              </CollapsibleSection>
-            </>
-          )}
-          {o.kind === "vm" && hostId !== null && (
-            <>
-              <CollapsibleSection id="lifecycle" title="Cycle de vie" defaultOpen>
-                <VmLifecycleSection
-                  key={`${hostId}/${o.id}`}
-                  store={store}
-                  ipc={ipc}
-                  hostId={hostId}
-                  vm={o}
-                  onTask={onTask}
-                />
-              </CollapsibleSection>
-            </>
-          )}
-          {o.kind === "vm" && hostId !== null && (
-            <>
-              <CollapsibleSection id="hardware" title="Matériel">
-                <VmHardwareSection
-                  key={`${hostId}/${o.id}`}
-                  store={store}
-                  ipc={ipc}
-                  hostId={hostId}
-                  vm={o}
-                  onTask={onTask}
-                />
-              </CollapsibleSection>
-            </>
-          )}
-          {o.kind === "vm" && hostId !== null && !o.template && (
-            <>
-              <CollapsibleSection id="snapshots" title="Snapshots">
-                <SnapshotsSection
-                  key={`${hostId}/${o.id}`}
-                  store={store}
-                  ipc={ipc}
-                  hostId={hostId}
-                  vm={o}
-                  onTask={onTask}
-                />
-              </CollapsibleSection>
-            </>
-          )}
-          {hostId !== null && (
-            <>
-              <CollapsibleSection id="permissions" title="Permissions">
-                <PermissionsSection
-                  key={`${hostId}/${o.id}`}
-                  store={store}
-                  ipc={ipc}
-                  hostId={hostId}
-                  entity={{ id: o.id, name: o.name }}
-                />
-              </CollapsibleSection>
-            </>
-          )}
-          {hostId !== null && (
-            <>
-              <CollapsibleSection id="events" title="Événements">
-                <EventList key={`${hostId}/${o.id}`} ipc={ipc} hostId={hostId} entityId={o.id} />
-              </CollapsibleSection>
-            </>
-          )}
-        </div>
+                </CollapsibleSection>
+              </>
+            )}
+            {o.kind === "vm" && hostId !== null && (
+              <>
+                <CollapsibleSection id="hardware" title="Matériel">
+                  <VmHardwareSection
+                    key={`${hostId}/${o.id}`}
+                    store={store}
+                    ipc={ipc}
+                    hostId={hostId}
+                    vm={o}
+                    onTask={onTask}
+                  />
+                </CollapsibleSection>
+              </>
+            )}
+            {o.kind === "vm" && hostId !== null && !o.template && (
+              <>
+                <CollapsibleSection id="snapshots" title="Snapshots">
+                  <SnapshotsSection
+                    key={`${hostId}/${o.id}`}
+                    store={store}
+                    ipc={ipc}
+                    hostId={hostId}
+                    vm={o}
+                    onTask={onTask}
+                  />
+                </CollapsibleSection>
+              </>
+            )}
+            {hostId !== null && (
+              <>
+                <CollapsibleSection id="permissions" title="Permissions">
+                  <PermissionsSection
+                    key={`${hostId}/${o.id}`}
+                    store={store}
+                    ipc={ipc}
+                    hostId={hostId}
+                    entity={{ id: o.id, name: o.name }}
+                  />
+                </CollapsibleSection>
+              </>
+            )}
+            {hostId !== null && (
+              <>
+                <CollapsibleSection id="events" title="Événements">
+                  <EventList key={`${hostId}/${o.id}`} ipc={ipc} hostId={hostId} entityId={o.id} />
+                </CollapsibleSection>
+              </>
+            )}
+          </div>
+        </UiScope>
       )}
     </Drawer>
   );

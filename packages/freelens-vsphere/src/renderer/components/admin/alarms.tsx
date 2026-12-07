@@ -126,7 +126,7 @@ export const AlarmsSection = observer(
               setLimit(PAGE);
             }}
           />
-          <Button outlined label="Actualiser" disabled={busy} onClick={() => setTick((n) => n + 1)} />
+          <Button label="Actualiser" disabled={busy} onClick={() => setTick((n) => n + 1)} />
         </div>
         <table style={{ width: "100%", marginBottom: 12 }} data-testid="alarms-table">
           <thead>
@@ -153,14 +153,12 @@ export const AlarmsSection = observer(
                   <td style={cell}>
                     <span style={{ display: "inline-flex", gap: 4 }}>
                       <Button
-                        outlined
                         label="Acquitter"
                         disabled={busy || a.acknowledged || noAck !== undefined}
                         title={noAck}
                         onClick={() => void run(`Alarme « ${a.alarmName} » acquittée`, IPC.alarmAcknowledge, a)}
                       />
                       <Button
-                        outlined
                         label="Remettre au vert"
                         disabled={busy || noReset !== undefined}
                         title={noReset}
@@ -181,11 +179,7 @@ export const AlarmsSection = observer(
           </tbody>
         </table>
         {rows.length > shown.length && (
-          <Button
-            outlined
-            label={`Afficher plus (${rows.length - shown.length})`}
-            onClick={() => setLimit((n) => n + PAGE)}
-          />
+          <Button label={`Afficher plus (${rows.length - shown.length})`} onClick={() => setLimit((n) => n + PAGE)} />
         )}
       </div>
     );

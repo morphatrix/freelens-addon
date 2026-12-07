@@ -6,7 +6,7 @@ import type { TreeNode } from "../../common/types";
 
 const { Icon } = Renderer.Component;
 
-const KIND_ICON: Record<TreeNode["kind"], string> = {
+export const KIND_ICON: Record<TreeNode["kind"], string> = {
   datacenter: "domain",
   folder: "folder",
   cluster: "hub",

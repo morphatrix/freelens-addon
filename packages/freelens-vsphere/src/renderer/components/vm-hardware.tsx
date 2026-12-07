@@ -6,6 +6,7 @@ import { isIsoPath } from "../../common/validate";
 import { uiError } from "../format";
 import { confirmText } from "./confirm";
 import { IsoPicker } from "./datastore-browser";
+import { FormActions, FormRow, ItemRow, ItemTable } from "./ui";
 
 import type { ReactNode } from "react";
 
@@ -51,8 +52,8 @@ const gib = (kb: number): string => {
   return `${Number.isInteger(g) ? g : g.toFixed(1)} Gio`;
 };
 
-const fieldStyle = { display: "flex", flexDirection: "column", gap: 4, marginBottom: 8 } as const;
-const rowStyle = { display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 6 } as const;
+const addRowStyle = { margin: "4px 0 8px" } as const;
+const titleStyle = { fontWeight: "bold", margin: "12px 0 4px" } as const;
 
 function MiniForm({
   label,
@@ -81,24 +82,23 @@ function MiniForm({
       }}
     >
       {children}
-      <div style={{ display: "flex", gap: 8 }}>
-        <button type="submit" disabled={!ok || busy}>
-          {submitLabel}
-        </button>
+      <FormActions>
         <button type="button" onClick={onCancel}>
           Annuler
         </button>
-      </div>
+        <button type="submit" disabled={!ok || busy}>
+          {submitLabel}
+        </button>
+      </FormActions>
     </form>
   );
 }
 
 function NumberField({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   return (
-    <label style={fieldStyle}>
-      {label}
+    <FormRow label={label}>
       <input inputMode="numeric" value={value} onChange={(e) => onChange(e.target.value)} />
-    </label>
+    </FormRow>
   );
 }
 
@@ -215,7 +215,6 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
     const reason = hw?.template === true ? "modèle : convertir en VM d’abord" : off;
     return (
       <Button
-        outlined={!/^(Retirer|Supprimer|Tout supprimer|Désenregistrer)/.test(label)}
         accent={/^(Retirer|Supprimer|Tout supprimer|Désenregistrer)/.test(label)}
         label={label}
         disabled={busy || m !== undefined || reason !== undefined}
@@ -285,8 +284,7 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
       onSubmit={() => send(f1)}
       onCancel={close}
     >
-      <label style={fieldStyle}>
-        Réseau
+      <FormRow label="Réseau">
         <select value={f1} onChange={(e) => setF1(e.target.value)}>
           <option value="">Choisir un réseau</option>
           {nicNetworks.map((o) => (
@@ -296,23 +294,30 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
             </option>
           ))}
         </select>
-      </label>
+      </FormRow>
     </MiniForm>
   );
 
+  const muted = (t: string) => <span style={{ color: "var(--textColorSecondary)" }}>{t}</span>;
+
   const cd = (c: VmCdrom) => (
-    <div key={c.key}>
-      <div style={rowStyle}>
-        <span>
+    <ItemRow
+      key={c.key}
+      main={
+        <>
           {c.label} : {c.iso ?? "aucun"}
-        </span>
-        {btn("Monter un ISO", VM_PRIVILEGE.setCdMedia, () => open({ k: "iso", key: c.key }, c.iso ?? ""))}
-        {c.iso !== undefined &&
-          btn("Éjecter", VM_PRIVILEGE.setCdMedia, () => void apply("Éjecter", { kind: "cdEject", key: c.key }))}
-        {hw.poweredOn && (
-          <span style={{ color: "var(--textColorSecondary)" }}>VM allumée : l’invité peut verrouiller le lecteur</span>
-        )}
-      </div>
+        </>
+      }
+      title={`${c.label} : ${c.iso ?? "aucun"}`}
+      actions={
+        <>
+          {btn("Monter un ISO", VM_PRIVILEGE.setCdMedia, () => open({ k: "iso", key: c.key }, c.iso ?? ""))}
+          {c.iso !== undefined &&
+            btn("Éjecter", VM_PRIVILEGE.setCdMedia, () => void apply("Éjecter", { kind: "cdEject", key: c.key }))}
+        </>
+      }
+    >
+      {hw.poweredOn && muted("VM allumée : l’invité peut verrouiller le lecteur")}
       {mode.k === "iso" && mode.key === c.key && (
         <MiniForm
           label="Monter un ISO"
@@ -322,17 +327,16 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
           onSubmit={() => void apply("Monter l’ISO", { kind: "cdIso", key: c.key, iso: f1.trim() })}
           onCancel={close}
         >
-          <label style={fieldStyle}>
-            Chemin de l’ISO
+          <FormRow label="Chemin de l’ISO">
             <input placeholder="[datastore] chemin/fichier.iso" value={f1} onChange={(e) => setF1(e.target.value)} />
-          </label>
+          </FormRow>
           {f1.trim() !== "" && !isIsoPath(f1.trim()) && (
             <div style={{ color: "var(--colorWarning)", marginBottom: 8 }}>
               Chemin refusé : il doit être de la forme [datastore] dossier/fichier.iso, sans « .. » ni caractère de
               contrôle.
             </div>
           )}
-          <div style={rowStyle}>
+          <div style={{ marginBottom: 8 }}>
             <button type="button" disabled={busy} onClick={() => setBrowsing((b) => !b)}>
               {browsing ? "Fermer le navigateur" : "Parcourir…"}
             </button>
@@ -351,7 +355,7 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
           )}
         </MiniForm>
       )}
-    </div>
+    </ItemRow>
   );
 
   return (
@@ -364,86 +368,113 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
           Client.
         </div>
       )}
-      <div style={rowStyle}>
-        <span>
-          CPU : {hw.numCPU} vCPU (
-          {hw.coresPerSocket === 0
-            ? "cœurs par socket : auto"
-            : `${hw.coresPerSocket} cœur${hw.coresPerSocket > 1 ? "s" : ""} par socket`}
-          )
-        </span>
-        {cpuOff !== undefined && <span style={{ color: "var(--textColorSecondary)" }}>{cpuOff}</span>}
-        {btn(
-          "Modifier le CPU",
-          VM_PRIVILEGE.cpu,
-          () => open({ k: "cpu" }, String(hw.numCPU), coresText(hw.coresPerSocket)),
-          cpuOff,
-        )}
-      </div>
-      {mode.k === "cpu" && (
-        <MiniForm
-          label="Modifier le CPU"
-          ok={
-            validCpu(num(f1), coresOf(f2)) &&
-            cpuHint === undefined &&
-            (num(f1) !== hw.numCPU || coresOf(f2) !== hw.coresPerSocket)
+      <ItemTable>
+        <ItemRow
+          main={
+            <>
+              CPU : {hw.numCPU} vCPU (
+              {hw.coresPerSocket === 0
+                ? "cœurs par socket : auto"
+                : `${hw.coresPerSocket} cœur${hw.coresPerSocket > 1 ? "s" : ""} par socket`}
+              )
+            </>
           }
-          busy={busy}
-          submitLabel="Appliquer"
-          onSubmit={() => void apply("CPU", { kind: "cpu", numCPU: num(f1), coresPerSocket: coresOf(f2) })}
-          onCancel={close}
+          actions={
+            <>
+              {cpuOff !== undefined && muted(cpuOff)}
+              {btn(
+                "Modifier le CPU",
+                VM_PRIVILEGE.cpu,
+                () => open({ k: "cpu" }, String(hw.numCPU), coresText(hw.coresPerSocket)),
+                cpuOff,
+              )}
+            </>
+          }
         >
-          <NumberField label="vCPU (1 à 128)" value={f1} onChange={setF1} />
-          <NumberField label="Cœurs par socket (diviseur du nombre de vCPU, ou auto)" value={f2} onChange={setF2} />
-          {cpuHint !== undefined && <div style={{ color: "var(--colorWarning)", marginBottom: 8 }}>{cpuHint}</div>}
-        </MiniForm>
-      )}
-      <div style={rowStyle}>
-        <span>Mémoire : {hw.memoryMB} Mio</span>
-        {memOff !== undefined && <span style={{ color: "var(--textColorSecondary)" }}>{memOff}</span>}
-        {btn("Modifier la mémoire", VM_PRIVILEGE.memory, () => open({ k: "mem" }, String(hw.memoryMB)), memOff)}
-      </div>
-      {mode.k === "mem" && (
-        <MiniForm
-          label="Modifier la mémoire"
-          ok={validMemory(num(f1)) && memHint === undefined && num(f1) !== hw.memoryMB}
-          busy={busy}
-          submitLabel="Appliquer"
-          onSubmit={() => void apply("Mémoire", { kind: "memory", memoryMB: num(f1) })}
-          onCancel={close}
+          {mode.k === "cpu" && (
+            <MiniForm
+              label="Modifier le CPU"
+              ok={
+                validCpu(num(f1), coresOf(f2)) &&
+                cpuHint === undefined &&
+                (num(f1) !== hw.numCPU || coresOf(f2) !== hw.coresPerSocket)
+              }
+              busy={busy}
+              submitLabel="Appliquer"
+              onSubmit={() => void apply("CPU", { kind: "cpu", numCPU: num(f1), coresPerSocket: coresOf(f2) })}
+              onCancel={close}
+            >
+              <NumberField label="vCPU (1 à 128)" value={f1} onChange={setF1} />
+              <NumberField label="Cœurs par socket (diviseur du nombre de vCPU, ou auto)" value={f2} onChange={setF2} />
+              {cpuHint !== undefined && <div style={{ color: "var(--colorWarning)", marginBottom: 8 }}>{cpuHint}</div>}
+            </MiniForm>
+          )}
+        </ItemRow>
+        <ItemRow
+          main={<>Mémoire : {hw.memoryMB} Mio</>}
+          actions={
+            <>
+              {memOff !== undefined && muted(memOff)}
+              {btn("Modifier la mémoire", VM_PRIVILEGE.memory, () => open({ k: "mem" }, String(hw.memoryMB)), memOff)}
+            </>
+          }
         >
-          <NumberField label="Mémoire (Mio, multiple de 4, 128 à 1048576)" value={f1} onChange={setF1} />
-          {memHint !== undefined && <div style={{ color: "var(--colorWarning)", marginBottom: 8 }}>{memHint}</div>}
-        </MiniForm>
-      )}
+          {mode.k === "mem" && (
+            <MiniForm
+              label="Modifier la mémoire"
+              ok={validMemory(num(f1)) && memHint === undefined && num(f1) !== hw.memoryMB}
+              busy={busy}
+              submitLabel="Appliquer"
+              onSubmit={() => void apply("Mémoire", { kind: "memory", memoryMB: num(f1) })}
+              onCancel={close}
+            >
+              <NumberField label="Mémoire (Mio, multiple de 4, 128 à 1048576)" value={f1} onChange={setF1} />
+              {memHint !== undefined && <div style={{ color: "var(--colorWarning)", marginBottom: 8 }}>{memHint}</div>}
+            </MiniForm>
+          )}
+        </ItemRow>
+      </ItemTable>
 
-      <div style={{ fontWeight: "bold", margin: "8px 0 4px" }}>Disques</div>
-      {hw.disks.length === 0 && <div style={{ color: "var(--textColorSecondary)" }}>Aucun disque</div>}
-      {hw.disks.map((d) => (
-        <div key={d.key}>
-          <div style={rowStyle}>
-            <span>
-              {d.label} : {gib(d.capacityKB)} ({d.fileName})
-            </span>
-            {btn(
-              "Agrandir",
-              VM_PRIVILEGE.diskExtend,
-              () => open({ k: "grow", key: d.key }, String(Math.floor(d.capacityKB / KB_PER_GB) + 1)),
-              d.hasSnapshots ? "disque avec snapshots : supprimer les snapshots d’abord" : undefined,
-            )}
-            {btn("Retirer", VM_PRIVILEGE.diskRemove, () => removeDisk(d))}
-          </div>
-          {mode.k === "grow" &&
-            mode.key === d.key &&
-            diskForm(
-              `Agrandir ${d.label}`,
-              Math.floor(d.capacityKB / KB_PER_GB) + 1,
-              "Agrandir",
-              (gb) => void apply("Agrandir le disque", { kind: "diskGrow", key: d.key, capacityGB: gb }),
-            )}
-        </div>
-      ))}
-      <div style={rowStyle}>{btn("Ajouter un disque", VM_PRIVILEGE.diskAdd, () => open({ k: "addDisk" }, "10"))}</div>
+      <div style={titleStyle}>Disques</div>
+      {hw.disks.length === 0 && muted("Aucun disque")}
+      {hw.disks.length > 0 && (
+        <ItemTable>
+          {hw.disks.map((d) => (
+            <ItemRow
+              key={d.key}
+              main={
+                <>
+                  {d.label} : {gib(d.capacityKB)} ({d.fileName})
+                </>
+              }
+              title={`${d.label} : ${gib(d.capacityKB)} (${d.fileName})`}
+              actions={
+                <>
+                  {btn(
+                    "Agrandir",
+                    VM_PRIVILEGE.diskExtend,
+                    () => open({ k: "grow", key: d.key }, String(Math.floor(d.capacityKB / KB_PER_GB) + 1)),
+                    d.hasSnapshots ? "disque avec snapshots : supprimer les snapshots d’abord" : undefined,
+                  )}
+                  {btn("Retirer", VM_PRIVILEGE.diskRemove, () => removeDisk(d))}
+                </>
+              }
+            >
+              {mode.k === "grow" &&
+                mode.key === d.key &&
+                diskForm(
+                  `Agrandir ${d.label}`,
+                  Math.floor(d.capacityKB / KB_PER_GB) + 1,
+                  "Agrandir",
+                  (gb) => void apply("Agrandir le disque", { kind: "diskGrow", key: d.key, capacityGB: gb }),
+                )}
+            </ItemRow>
+          ))}
+        </ItemTable>
+      )}
+      <div style={addRowStyle}>
+        {btn("+ Ajouter un disque", VM_PRIVILEGE.diskAdd, () => open({ k: "addDisk" }, "10"))}
+      </div>
       {mode.k === "addDisk" &&
         diskForm(
           "Ajouter un disque",
@@ -452,28 +483,41 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
           (gb) => void apply("Ajouter un disque", { kind: "diskAdd", capacityGB: gb }),
         )}
 
-      <div style={{ fontWeight: "bold", margin: "8px 0 4px" }}>Cartes réseau</div>
-      {hw.nics.length === 0 && <div style={{ color: "var(--textColorSecondary)" }}>Aucune carte réseau</div>}
-      {hw.nics.map((n) => (
-        <div key={n.key}>
-          <div style={rowStyle}>
-            <span>
-              {n.label} : {n.network.name} ({n.connected ? "connectée" : "déconnectée"})
-            </span>
-            {btn("Changer de réseau", VM_PRIVILEGE.deviceEdit, () => open({ k: "nicNet", key: n.key }, n.network.ref))}
-            {btn("Retirer", VM_PRIVILEGE.deviceAddRemove, () => removeNic(n))}
-          </div>
-          {mode.k === "nicNet" &&
-            mode.key === n.key &&
-            netForm(
-              `Changer le réseau de ${n.label}`,
-              n.network.ref,
-              (ref) => void apply("Changer de réseau", { kind: "nicNetwork", key: n.key, network: ref }),
-            )}
-        </div>
-      ))}
-      <div style={rowStyle}>
-        {btn("Ajouter une carte réseau", VM_PRIVILEGE.deviceAddRemove, () => open({ k: "addNic" }))}
+      <div style={titleStyle}>Cartes réseau</div>
+      {hw.nics.length === 0 && muted("Aucune carte réseau")}
+      {hw.nics.length > 0 && (
+        <ItemTable>
+          {hw.nics.map((n) => (
+            <ItemRow
+              key={n.key}
+              main={
+                <>
+                  {n.label} : {n.network.name} ({n.connected ? "connectée" : "déconnectée"})
+                </>
+              }
+              title={`${n.label} : ${n.network.name} (${n.connected ? "connectée" : "déconnectée"})`}
+              actions={
+                <>
+                  {btn("Changer de réseau", VM_PRIVILEGE.deviceEdit, () =>
+                    open({ k: "nicNet", key: n.key }, n.network.ref),
+                  )}
+                  {btn("Retirer", VM_PRIVILEGE.deviceAddRemove, () => removeNic(n))}
+                </>
+              }
+            >
+              {mode.k === "nicNet" &&
+                mode.key === n.key &&
+                netForm(
+                  `Changer le réseau de ${n.label}`,
+                  n.network.ref,
+                  (ref) => void apply("Changer de réseau", { kind: "nicNetwork", key: n.key, network: ref }),
+                )}
+            </ItemRow>
+          ))}
+        </ItemTable>
+      )}
+      <div style={addRowStyle}>
+        {btn("+ Ajouter une carte réseau", VM_PRIVILEGE.deviceAddRemove, () => open({ k: "addNic" }))}
       </div>
       {mode.k === "addNic" &&
         netForm(
@@ -482,9 +526,9 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
           (ref) => void apply("Ajouter une carte réseau", { kind: "nicAdd", network: ref }),
         )}
 
-      <div style={{ fontWeight: "bold", margin: "8px 0 4px" }}>Lecteur CD</div>
-      {hw.cdroms.length === 0 && <div style={{ color: "var(--textColorSecondary)" }}>Aucun lecteur CD</div>}
-      {hw.cdroms.map(cd)}
+      <div style={titleStyle}>Lecteur CD</div>
+      {hw.cdroms.length === 0 && muted("Aucun lecteur CD")}
+      {hw.cdroms.length > 0 && <ItemTable>{hw.cdroms.map(cd)}</ItemTable>}
     </div>
   );
 });

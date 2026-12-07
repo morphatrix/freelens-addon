@@ -54,7 +54,7 @@ export const LicensesSection = observer(({ ipc, hostId }: { store: VsphereStore;
       {error !== null && <div style={{ color: "var(--colorError)", marginBottom: 8 }}>{error}</div>}
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
         <strong>Licences ({data.licenses.length})</strong>
-        <Button outlined label="Actualiser" onClick={() => setTick((n) => n + 1)} />
+        <Button label="Actualiser" onClick={() => setTick((n) => n + 1)} />
       </div>
       {data.evaluationHours !== undefined && data.licenses.some(isEvalLicense) && (
         <div

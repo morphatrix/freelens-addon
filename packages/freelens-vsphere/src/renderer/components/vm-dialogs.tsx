@@ -1,11 +1,10 @@
 import { useState } from "react";
+import { FormActions, FormRow } from "./ui";
 
 import type { VmCloneRequest, VmMigrateRequest, VsObject } from "../../common/types";
 
 export const MAX_VM_NAME = 80;
 export const MAX_NOTES = 4096;
-
-const fieldStyle = { display: "flex", flexDirection: "column", gap: 4, marginBottom: 8 } as const;
 
 /** Same rules as main: required once trimmed, 80 characters at most, no control character. */
 export function validVmName(name: string): boolean {
@@ -39,18 +38,17 @@ export function RenameVmForm({
         if (ok && !busy) onSubmit(name.trim());
       }}
     >
-      <label style={fieldStyle}>
-        Nom
+      <FormRow label="Nom">
         <input value={name} maxLength={MAX_VM_NAME} onChange={(e) => setName(e.target.value)} />
-      </label>
-      <div style={{ display: "flex", gap: 8 }}>
-        <button type="submit" disabled={!ok || busy}>
-          Renommer
-        </button>
+      </FormRow>
+      <FormActions>
         <button type="button" onClick={onCancel}>
           Annuler
         </button>
-      </div>
+        <button type="submit" disabled={!ok || busy}>
+          Renommer
+        </button>
+      </FormActions>
     </form>
   );
 }
@@ -76,18 +74,17 @@ export function NotesForm({
         if (ok && !busy) onSubmit(notes);
       }}
     >
-      <label style={fieldStyle}>
-        Notes
+      <FormRow label="Notes">
         <textarea rows={6} value={notes} maxLength={MAX_NOTES} onChange={(e) => setNotes(e.target.value)} />
-      </label>
-      <div style={{ display: "flex", gap: 8 }}>
-        <button type="submit" disabled={!ok || busy}>
-          Enregistrer
-        </button>
+      </FormRow>
+      <FormActions>
         <button type="button" onClick={onCancel}>
           Annuler
         </button>
-      </div>
+        <button type="submit" disabled={!ok || busy}>
+          Enregistrer
+        </button>
+      </FormActions>
     </form>
   );
 }
@@ -117,18 +114,17 @@ export function DeleteVmForm({
       <div style={{ color: "var(--colorWarning)", marginBottom: 8 }}>
         Supprimer la VM « {name} » et ses disques est définitif. Saisir son nom pour confirmer.
       </div>
-      <label style={fieldStyle}>
-        Nom de la VM
+      <FormRow label="Nom de la VM">
         <input value={typed} onChange={(e) => setTyped(e.target.value)} />
-      </label>
-      <div style={{ display: "flex", gap: 8 }}>
-        <button type="submit" disabled={!ok || busy}>
-          Supprimer
-        </button>
+      </FormRow>
+      <FormActions>
         <button type="button" onClick={onCancel}>
           Annuler
         </button>
-      </div>
+        <button type="submit" disabled={!ok || busy}>
+          Supprimer
+        </button>
+      </FormActions>
     </form>
   );
 }
@@ -149,8 +145,7 @@ function Choice({
   keep: string;
 }) {
   return (
-    <label style={fieldStyle}>
-      {label}
+    <FormRow label={label}>
       <select value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">{keep}</option>
         {options.map((o) => (
@@ -159,7 +154,7 @@ function Choice({
           </option>
         ))}
       </select>
-    </label>
+    </FormRow>
   );
 }
 
@@ -202,10 +197,9 @@ export function CloneVmForm({
         });
       }}
     >
-      <label style={fieldStyle}>
-        Nom du clone
+      <FormRow label="Nom du clone">
         <input value={name} maxLength={MAX_VM_NAME} onChange={(e) => setName(e.target.value)} />
-      </label>
+      </FormRow>
       <Choice
         label="Hôte"
         value={host}
@@ -229,14 +223,14 @@ export function CloneVmForm({
           modèle
         </label>
       )}
-      <div style={{ display: "flex", gap: 8 }}>
-        <button type="submit" disabled={!ok || busy}>
-          {template ? "Déployer" : "Cloner"}
-        </button>
+      <FormActions>
         <button type="button" onClick={onCancel}>
           Annuler
         </button>
-      </div>
+        <button type="submit" disabled={!ok || busy}>
+          {template ? "Déployer" : "Cloner"}
+        </button>
+      </FormActions>
     </form>
   );
 }
@@ -274,14 +268,14 @@ export function MigrateVmForm({
     >
       <Choice label="Hôte cible" value={host} onChange={setHost} options={hosts} keep={sameLabel} />
       <Choice label="Datastore cible" value={ds} onChange={setDs} options={datastores} keep={sameLabel} />
-      <div style={{ display: "flex", gap: 8 }}>
-        <button type="submit" disabled={!ok || busy}>
-          Migrer
-        </button>
+      <FormActions>
         <button type="button" onClick={onCancel}>
           Annuler
         </button>
-      </div>
+        <button type="submit" disabled={!ok || busy}>
+          Migrer
+        </button>
+      </FormActions>
     </form>
   );
 }

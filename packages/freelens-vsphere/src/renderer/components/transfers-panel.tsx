@@ -42,7 +42,6 @@ export const TransfersPanel = observer(({ ipc }: { ipc: IpcLike }) => {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <b>Transferts</b>
         <Button
-          outlined
           label="Effacer les terminés"
           disabled={!list.some((t) => t.state !== "running")}
           onClick={() => clearFinishedTransfers()}
@@ -61,7 +60,7 @@ export const TransfersPanel = observer(({ ipc }: { ipc: IpcLike }) => {
               {formatBytes(t.done)}
               {t.total > 0 ? ` / ${formatBytes(t.total)}` : ""}
             </span>
-            {t.state === "running" && <Button outlined label="Annuler" onClick={() => cancel(t.id)} />}
+            {t.state === "running" && <Button label="Annuler" onClick={() => cancel(t.id)} />}
             {t.error !== undefined && <span style={{ flex: 2, color: "var(--colorError)" }}>{uiError(t.error)}</span>}
           </div>
         );

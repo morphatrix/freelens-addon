@@ -2,6 +2,7 @@ import { Renderer } from "@freelensapp/extensions";
 import { useState } from "react";
 import { DEFAULT_VC_PORT, IPC } from "../../common/types";
 import { uiError } from "../format";
+import { FormRow, UiScope } from "./ui";
 
 import type { ReactNode } from "react";
 
@@ -32,12 +33,7 @@ const column = { display: "flex", flexDirection: "column", gap: 12 } as const;
 const code = { fontFamily: "var(--font-monospace)", wordBreak: "break-all" } as const;
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-      <span style={{ color: "var(--textColorSecondary)" }}>{label}</span>
-      {children}
-    </label>
-  );
+  return <FormRow label={label}>{children}</FormRow>;
 }
 
 /** What the test result is valid for: any edit of one of these invalidates it. */
@@ -149,130 +145,128 @@ export function HostForm({ ipc, host, onClose, onSaved }: HostFormProps) {
 
   return (
     <Dialog isOpen close={onClose} modal>
-      <div style={{ width: 560, maxWidth: "90vw" }}>
-        <Wizard
-          header={<h5 style={{ margin: 0 }}>{host ? `Modifier ${host.name}` : "Ajouter un vCenter"}</h5>}
-          done={onClose}
-        >
-          <WizardStep
-            title="vCenter"
-            prevLabel="Annuler"
-            nextLabel="Enregistrer"
-            disabledNext={!canSave}
-            waiting={saving}
-            next={() => {
-              if (canSave) void save();
-              // The form closes itself once saved: the wizard must not close it on a failure.
-              return false;
-            }}
-            moreButtons={
-              <Button
-                outlined
-                label="Tester"
-                waiting={testing}
-                disabled={!complete || busy}
-                onClick={() => void runTest(f)}
-              />
-            }
+      <UiScope>
+        <div style={{ width: 560, maxWidth: "90vw" }}>
+          <Wizard
+            header={<h5 style={{ margin: 0 }}>{host ? `Modifier ${host.name}` : "Ajouter un vCenter"}</h5>}
+            done={onClose}
           >
-            <div style={column}>
-              <Field label="Nom">
-                <Input autoFocus value={f.name} onChange={(v) => update({ name: v })} />
-              </Field>
-              <Field label="Adresse">
-                <Input
-                  required
-                  value={f.address}
-                  onChange={(v) => update({ address: v })}
-                  placeholder="vcenter.example.lan"
-                />
-              </Field>
-              <Field label="Port">
-                <Input required type="number" value={f.port} onChange={(v) => update({ port: v })} />
-              </Field>
-              {!portOk && <div style={{ color: "var(--colorError)" }}>Port invalide (1 à 65535).</div>}
-              <Field label="Utilisateur">
-                <Input
-                  required
-                  value={f.username}
-                  onChange={(v) => update({ username: v })}
-                  placeholder="utilisateur@domaine ou DOMAINE\utilisateur"
-                />
-              </Field>
-              <Field label="Mot de passe">
-                <Input
-                  required={needsPassword(f, host)}
-                  type="password"
-                  autoComplete="new-password"
-                  value={f.password}
-                  onChange={(v) => update({ password: v })}
-                  placeholder={host && !needsPassword(f, host) ? "inchangé" : ""}
-                />
-              </Field>
-              {host && passwordMissing && (
-                <div style={{ color: "var(--textColorSecondary)" }}>
-                  L’adresse, le port ou l’utilisateur a changé : saisissez le mot de passe.
-                </div>
-              )}
-              {result?.ok && (
-                <div style={{ color: "var(--colorSuccess)" }}>
-                  Connexion réussie
-                  {result.version ? ` (vCenter ${result.version}${result.build ? ` build ${result.build}` : ""})` : ""}
-                </div>
-              )}
-              {result && !result.ok && result.authRefused && (
-                <div style={{ color: "var(--colorError)" }}>Échec : identifiants refusés</div>
-              )}
-              {result && !result.ok && !result.authRefused && result.error !== undefined && (
-                <div style={{ color: "var(--colorError)" }}>Échec : {uiError(result.error)}</div>
-              )}
-              {tls && !tls.trusted && (
-                <div style={column}>
-                  <div>Certificat non reconnu.</div>
-                  <div>Sujet : {tls.subject}</div>
-                  <div>Émetteur : {tls.issuer}</div>
-                  <div>Expiration : {tls.validTo}</div>
-                  <div>
-                    Empreinte : <span style={code}>{tls.fingerprint}</span>
+            <WizardStep
+              title="vCenter"
+              prevLabel="Annuler"
+              nextLabel="Enregistrer"
+              disabledNext={!canSave}
+              waiting={saving}
+              next={() => {
+                if (canSave) void save();
+                // The form closes itself once saved: the wizard must not close it on a failure.
+                return false;
+              }}
+              moreButtons={
+                <Button label="Tester" waiting={testing} disabled={!complete || busy} onClick={() => void runTest(f)} />
+              }
+            >
+              <div style={column}>
+                <Field label="Nom">
+                  <Input autoFocus value={f.name} onChange={(v) => update({ name: v })} />
+                </Field>
+                <Field label="Adresse">
+                  <Input
+                    required
+                    value={f.address}
+                    onChange={(v) => update({ address: v })}
+                    placeholder="vcenter.example.lan"
+                  />
+                </Field>
+                <Field label="Port">
+                  <Input required type="number" value={f.port} onChange={(v) => update({ port: v })} />
+                </Field>
+                {!portOk && <div style={{ color: "var(--colorError)" }}>Port invalide (1 à 65535).</div>}
+                <Field label="Utilisateur">
+                  <Input
+                    required
+                    value={f.username}
+                    onChange={(v) => update({ username: v })}
+                    placeholder="utilisateur@domaine ou DOMAINE\utilisateur"
+                  />
+                </Field>
+                <Field label="Mot de passe">
+                  <Input
+                    required={needsPassword(f, host)}
+                    type="password"
+                    autoComplete="new-password"
+                    value={f.password}
+                    onChange={(v) => update({ password: v })}
+                    placeholder={host && !needsPassword(f, host) ? "inchangé" : ""}
+                  />
+                </Field>
+                {host && passwordMissing && (
+                  <div style={{ color: "var(--textColorSecondary)" }}>
+                    L’adresse, le port ou l’utilisateur a changé : saisissez le mot de passe.
                   </div>
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                    <Button
-                      primary
-                      label="Faire confiance à l’autorité du vCenter"
-                      waiting={trusting}
-                      disabled={busy}
-                      onClick={() => void trustVmca()}
-                    />
-                    {!pinned && <Button outlined label="Épingler ce certificat" disabled={busy} onClick={pin} />}
+                )}
+                {result?.ok && (
+                  <div style={{ color: "var(--colorSuccess)" }}>
+                    Connexion réussie
+                    {result.version
+                      ? ` (vCenter ${result.version}${result.build ? ` build ${result.build}` : ""})`
+                      : ""}
                   </div>
-                </div>
-              )}
-              {f.extraCa !== "" && (
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span style={{ flex: 1 }}>Autorité du vCenter approuvée pour cet hôte.</span>
-                  <Button accent label="Retirer l’autorité" disabled={busy} onClick={() => update({ extraCa: "" })} />
-                </div>
-              )}
-              {pinned && (
-                <div style={column}>
-                  <div>
-                    Certificat épinglé : <span style={code}>{f.tlsFingerprint}</span>
+                )}
+                {result && !result.ok && result.authRefused && (
+                  <div style={{ color: "var(--colorError)" }}>Échec : identifiants refusés</div>
+                )}
+                {result && !result.ok && !result.authRefused && result.error !== undefined && (
+                  <div style={{ color: "var(--colorError)" }}>Échec : {uiError(result.error)}</div>
+                )}
+                {tls && !tls.trusted && (
+                  <div style={column}>
+                    <div>Certificat non reconnu.</div>
+                    <div>Sujet : {tls.subject}</div>
+                    <div>Émetteur : {tls.issuer}</div>
+                    <div>Expiration : {tls.validTo}</div>
+                    <div>
+                      Empreinte : <span style={code}>{tls.fingerprint}</span>
+                    </div>
+                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                      <Button
+                        primary
+                        label="Faire confiance à l’autorité du vCenter"
+                        waiting={trusting}
+                        disabled={busy}
+                        onClick={() => void trustVmca()}
+                      />
+                      {!pinned && <Button label="Épingler ce certificat" disabled={busy} onClick={pin} />}
+                    </div>
                   </div>
-                  <div>
-                    <Button
-                      accent
-                      label="Retirer l’épinglage"
-                      disabled={busy}
-                      onClick={() => update({ tlsFingerprint: "" })}
-                    />
+                )}
+                {f.extraCa !== "" && (
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span style={{ flex: 1 }}>Autorité du vCenter approuvée pour cet hôte.</span>
+                    <Button accent label="Retirer l’autorité" disabled={busy} onClick={() => update({ extraCa: "" })} />
                   </div>
-                </div>
-              )}
-              {error !== null && <div style={{ color: "var(--colorError)" }}>{error}</div>}
-            </div>
-          </WizardStep>
-        </Wizard>
-      </div>
+                )}
+                {pinned && (
+                  <div style={column}>
+                    <div>
+                      Certificat épinglé : <span style={code}>{f.tlsFingerprint}</span>
+                    </div>
+                    <div>
+                      <Button
+                        accent
+                        label="Retirer l’épinglage"
+                        disabled={busy}
+                        onClick={() => update({ tlsFingerprint: "" })}
+                      />
+                    </div>
+                  </div>
+                )}
+                {error !== null && <div style={{ color: "var(--colorError)" }}>{error}</div>}
+              </div>
+            </WizardStep>
+          </Wizard>
+        </div>
+      </UiScope>
     </Dialog>
   );
 }

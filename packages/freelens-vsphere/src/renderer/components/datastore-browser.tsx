@@ -5,6 +5,7 @@ import { isDsSegment } from "../../common/validate";
 import { formatBytes, formatDate, uiError } from "../format";
 import { findTransfer, onTransferDone } from "../transfers-store";
 import { confirmText } from "./confirm";
+import { FormActions, FormRow } from "./ui";
 
 import type {
   DsEntry,
@@ -214,7 +215,6 @@ export function DatastoreBrowser({ ipc, hostId, ds, onPick, onTask }: DatastoreB
 
   const btn = (label: string, onClick: () => void, priv: string) => (
     <Button
-      outlined={!/^(Retirer|Supprimer|Tout supprimer|Désenregistrer)/.test(label)}
       accent={/^(Retirer|Supprimer|Tout supprimer|Désenregistrer)/.test(label)}
       label={label}
       disabled={busy || missing(priv) !== undefined}
@@ -239,7 +239,7 @@ export function DatastoreBrowser({ ipc, hostId, ds, onPick, onTask }: DatastoreB
         ))}
       </nav>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
-        <Button outlined label="Rafraîchir" disabled={busy} onClick={() => setTick((n) => n + 1)} />
+        <Button label="Rafraîchir" disabled={busy} onClick={() => setTick((n) => n + 1)} />
         {!pick && btn("Nouveau dossier", () => setNewName(""), DS_PRIVILEGE.fileManagement)}
         {!pick && btn("Téléverser", () => void upload(), DS_PRIVILEGE.fileManagement)}
       </div>
@@ -252,23 +252,22 @@ export function DatastoreBrowser({ ipc, hostId, ds, onPick, onTask }: DatastoreB
             if (nameOk && !busy) mkdir();
           }}
         >
-          <label style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 8 }}>
-            Nom du dossier
+          <FormRow label="Nom du dossier">
             <input value={newName} onChange={(ev) => setNewName(ev.target.value)} />
-          </label>
+          </FormRow>
           {newName !== "" && !nameOk && (
             <div style={{ color: "var(--colorWarning)", marginBottom: 8 }}>
               Nom invalide : sans « / » ni « \ », sans caractère de contrôle, 255 caractères au plus.
             </div>
           )}
-          <div style={{ display: "flex", gap: 8 }}>
-            <button type="submit" disabled={!nameOk || busy}>
-              Créer
-            </button>
+          <FormActions>
             <button type="button" onClick={() => setNewName(null)}>
               Annuler
             </button>
-          </div>
+            <button type="submit" disabled={!nameOk || busy}>
+              Créer
+            </button>
+          </FormActions>
         </form>
       )}
       {error !== null && <div style={{ color: "var(--colorError)", marginBottom: 8 }}>{error}</div>}
@@ -300,10 +299,10 @@ export function DatastoreBrowser({ ipc, hostId, ds, onPick, onTask }: DatastoreB
                 <td style={cellStyle}>{KIND_LABEL[e.kind]}</td>
                 <td style={cellStyle}>{e.kind === "folder" ? "-" : formatBytes(e.size)}</td>
                 <td style={cellStyle}>{formatDate(e.modified)}</td>
-                <td style={{ ...cellStyle, display: "flex", gap: 4 }}>
-                  {e.kind === "folder" && <Button outlined label="Ouvrir" disabled={busy} onClick={() => go(e.path)} />}
+                <td style={{ ...cellStyle, whiteSpace: "nowrap", textAlign: "right" }}>
+                  {e.kind === "folder" && <Button label="Ouvrir" disabled={busy} onClick={() => go(e.path)} />}
                   {pick && e.kind === "iso" && (
-                    <Button outlined label="Choisir" onClick={() => onPick(isoPathOf(ds.name, e.path))} />
+                    <Button label="Choisir" onClick={() => onPick(isoPathOf(ds.name, e.path))} />
                   )}
                   {!pick && e.kind !== "folder" && btn("Télécharger", () => void download(e), DS_PRIVILEGE.browse)}
                   {!pick && btn("Supprimer", () => remove(e), DS_PRIVILEGE.fileManagement)}
@@ -373,8 +372,7 @@ export function IsoPicker({
         <div style={{ color: "var(--textColorSecondary)" }}>Aucun datastore visible par l’hôte</div>
       )}
       {choices.length > 0 && (
-        <label style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 8 }}>
-          Datastore
+        <FormRow label="Datastore">
           <select value={dsId} onChange={(e) => setDsId(e.target.value)}>
             <option value="">Choisir un datastore</option>
             {choices.map((d) => (
@@ -383,7 +381,7 @@ export function IsoPicker({
               </option>
             ))}
           </select>
-        </label>
+        </FormRow>
       )}
       {chosen !== undefined && (
         <DatastoreBrowser key={chosen.id} ipc={ipc} hostId={hostId} ds={chosen} onPick={onPick} />

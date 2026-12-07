@@ -1,5 +1,6 @@
 import { observer } from "mobx-react";
 import { useState } from "react";
+import { UiScope } from "../ui";
 import { AlarmsSection } from "./alarms";
 import { HealthSection } from "./health";
 import { LicensesSection } from "./licenses";
@@ -30,22 +31,24 @@ export const AdminPage = observer(({ store, ipc, hostId }: AdminTabProps) => {
   const [tab, setTab] = useState(ADMIN_TABS[0]?.id ?? "");
   const active = ADMIN_TABS.find((t) => t.id === tab) ?? ADMIN_TABS[0];
   return (
-    <div data-testid="admin-page">
-      <div role="tablist" style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-        {ADMIN_TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            aria-selected={t.id === active?.id}
-            style={{ fontWeight: t.id === active?.id ? "bold" : undefined }}
-            onClick={() => setTab(t.id)}
-          >
-            {t.label}
-          </button>
-        ))}
+    <UiScope>
+      <div data-testid="admin-page">
+        <div role="tablist" style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+          {ADMIN_TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={t.id === active?.id}
+              style={{ fontWeight: t.id === active?.id ? "bold" : undefined }}
+              onClick={() => setTab(t.id)}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        {active?.render({ store, ipc, hostId })}
       </div>
-      {active?.render({ store, ipc, hostId })}
-    </div>
+    </UiScope>
   );
 });

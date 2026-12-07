@@ -94,8 +94,8 @@ describe("SnapshotsSection", () => {
     setup(list());
     await screen.findByText("base");
     const child = screen.getByTestId("snap-snapshot-2");
-    expect(child.style.paddingLeft).toBe("16px");
-    expect(screen.getByTestId("snap-snapshot-1").style.paddingLeft).toBe("0px");
+    expect(child.style.paddingLeft).toBe("24px");
+    expect(screen.getByTestId("snap-snapshot-1").style.paddingLeft).toBe("8px");
     expect(child.textContent).toContain("(courant)");
     expect(screen.getByTestId("snap-snapshot-1").textContent).not.toContain("(courant)");
   });
@@ -213,8 +213,8 @@ describe("SnapshotsSection", () => {
     for (let i = 14; i >= 1; i--) node = snap(`snapshot-${i}`, `n${i}`, [node]);
     setup(list({ ...info, roots: [node] }));
     await screen.findByText("n15");
-    expect(screen.getByTestId("snap-snapshot-11").style.paddingLeft).toBe("160px");
-    expect(screen.getByTestId("snap-snapshot-15").style.paddingLeft).toBe("160px");
+    expect(screen.getByTestId("snap-snapshot-11").style.paddingLeft).toBe("168px");
+    expect(screen.getByTestId("snap-snapshot-15").style.paddingLeft).toBe("168px");
   });
 
   it("prefills the rename description with one main accepts", async () => {

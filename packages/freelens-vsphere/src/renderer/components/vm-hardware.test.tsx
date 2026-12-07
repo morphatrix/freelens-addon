@@ -215,8 +215,8 @@ describe("VmHardwareSection", () => {
 
   it("adds a disk", async () => {
     const { invoke } = setup();
-    await screen.findByText("Ajouter un disque");
-    fireEvent.click(button("Ajouter un disque"));
+    await screen.findByText("+ Ajouter un disque");
+    fireEvent.click(button("+ Ajouter un disque"));
     fireEvent.change(screen.getByLabelText("Taille (Gio), 1 au minimum"), { target: { value: "5" } });
     fireEvent.click(submit("Ajouter"));
     await waitFor(() =>
@@ -260,8 +260,8 @@ describe("VmHardwareSection", () => {
 
   it("adds and removes a network card (removal confirmed)", async () => {
     const { invoke } = setup();
-    await screen.findByText("Ajouter une carte réseau");
-    fireEvent.click(button("Ajouter une carte réseau"));
+    await screen.findByText("+ Ajouter une carte réseau");
+    fireEvent.click(button("+ Ajouter une carte réseau"));
     fireEvent.change(screen.getByLabelText("Réseau"), { target: { value: "network-1" } });
     fireEvent.click(submit("Appliquer"));
     await waitFor(() =>
@@ -299,10 +299,10 @@ describe("VmHardwareSection", () => {
   it("disables buttons without privilege, with the tooltip", async () => {
     const { store } = setup();
     runInAction(() => (store.privileges = { "vm-1": { [VM_PRIVILEGE.diskAdd]: false } }));
-    await screen.findByText("Ajouter un disque");
+    await screen.findByText("+ Ajouter un disque");
     await waitFor(() => {
-      expect(button("Ajouter un disque").disabled).toBe(true);
-      expect(button("Ajouter un disque").title).toBe(`droit manquant : ${VM_PRIVILEGE.diskAdd}`);
+      expect(button("+ Ajouter un disque").disabled).toBe(true);
+      expect(button("+ Ajouter un disque").title).toBe(`droit manquant : ${VM_PRIVILEGE.diskAdd}`);
     });
   });
 
@@ -318,9 +318,9 @@ describe("VmHardwareSection", () => {
       "Modifier le CPU",
       "Modifier la mémoire",
       "Agrandir",
-      "Ajouter un disque",
+      "+ Ajouter un disque",
       "Changer de réseau",
-      "Ajouter une carte réseau",
+      "+ Ajouter une carte réseau",
       "Monter un ISO",
     ]) {
       expect(button(l).disabled).toBe(true);
@@ -380,7 +380,7 @@ describe("VmHardwareSection", () => {
     );
     await screen.findByText("Mémoire : 2048 Mio");
     fail = true;
-    fireEvent.click(button("Ajouter un disque"));
+    fireEvent.click(button("+ Ajouter un disque"));
     fireEvent.change(screen.getByLabelText("Taille (Gio), 1 au minimum"), { target: { value: "5" } });
     runInAction(() => (store.tasks = [{ key: "t9", descriptionId: "x", entityId: "vm-1", state: "success" } as never]));
     expect(await screen.findByText(/boom/)).toBeTruthy();

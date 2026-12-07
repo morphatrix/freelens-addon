@@ -1,9 +1,8 @@
 import { useState } from "react";
+import { FormActions, FormRow } from "./ui";
 
 const MAX_NAME = 80;
 const MAX_DESCRIPTION = 512;
-
-const fieldStyle = { display: "flex", flexDirection: "column", gap: 4, marginBottom: 8 } as const;
 
 export interface CreateValues {
   name: string;
@@ -52,14 +51,12 @@ export function CreateSnapshotForm({
         });
       }}
     >
-      <label style={fieldStyle}>
-        Nom
+      <FormRow label="Nom">
         <input value={name} maxLength={MAX_NAME} onChange={(e) => setName(e.target.value)} />
-      </label>
-      <label style={fieldStyle}>
-        Description
+      </FormRow>
+      <FormRow label="Description">
         <textarea value={description} maxLength={MAX_DESCRIPTION} onChange={(e) => setDescription(e.target.value)} />
-      </label>
+      </FormRow>
       {poweredOn && (
         <label style={{ display: "block" }}>
           <input
@@ -84,14 +81,14 @@ export function CreateSnapshotForm({
           Mettre au repos l’invité (quiesce)
         </label>
       )}
-      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-        <button type="submit" disabled={!ok || busy}>
-          Créer
-        </button>
+      <FormActions>
         <button type="button" onClick={onCancel}>
           Annuler
         </button>
-      </div>
+        <button type="submit" disabled={!ok || busy}>
+          Créer
+        </button>
+      </FormActions>
     </form>
   );
 }
@@ -122,22 +119,20 @@ export function RenameSnapshotForm({
         if (ok && !busy) onSubmit(name.trim(), description);
       }}
     >
-      <label style={fieldStyle}>
-        Nom
+      <FormRow label="Nom">
         <input value={name} maxLength={MAX_NAME} onChange={(e) => setName(e.target.value)} />
-      </label>
-      <label style={fieldStyle}>
-        Description
+      </FormRow>
+      <FormRow label="Description">
         <textarea value={description} maxLength={MAX_DESCRIPTION} onChange={(e) => setDescription(e.target.value)} />
-      </label>
-      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-        <button type="submit" disabled={!ok || busy}>
-          Renommer
-        </button>
+      </FormRow>
+      <FormActions>
         <button type="button" onClick={onCancel}>
           Annuler
         </button>
-      </div>
+        <button type="submit" disabled={!ok || busy}>
+          Renommer
+        </button>
+      </FormActions>
     </form>
   );
 }

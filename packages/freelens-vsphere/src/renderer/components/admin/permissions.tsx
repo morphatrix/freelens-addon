@@ -5,6 +5,7 @@ import { isServiceAccount, lockoutRisk, sameAccount } from "../../../common/perm
 import { IPC, PERMISSION_PRIVILEGE } from "../../../common/types";
 import { errorMessage, uiError } from "../../format";
 import { confirmText } from "../confirm";
+import { FormActions, FormRow } from "../ui";
 
 import type { LockoutRisk } from "../../../common/permissions";
 import type { Privileges, VsPermission, VsRole } from "../../../common/types";
@@ -228,7 +229,6 @@ export const PermissionsSection = observer(({ store, ipc, hostId, entity }: Perm
           </label>
         )}
         <Button
-          outlined
           label="Ajouter"
           disabled={busy || addMissing !== undefined || roles.length === 0}
           title={addMissing}
@@ -269,7 +269,6 @@ export const PermissionsSection = observer(({ store, ipc, hostId, entity }: Perm
                   {!p.inherited && (
                     <span style={{ display: "inline-flex", gap: 4 }}>
                       <Button
-                        outlined
                         label="Modifier"
                         disabled={busy || miss !== undefined}
                         title={miss}
@@ -307,11 +306,7 @@ export const PermissionsSection = observer(({ store, ipc, hostId, entity }: Perm
         </tbody>
       </table>
       {rows.length > shown.length && (
-        <Button
-          outlined
-          label={`Afficher plus (${rows.length - shown.length})`}
-          onClick={() => setLimit((n) => n + PAGE)}
-        />
+        <Button label={`Afficher plus (${rows.length - shown.length})`} onClick={() => setLimit((n) => n + PAGE)} />
       )}
       {form && (
         <form
@@ -321,15 +316,14 @@ export const PermissionsSection = observer(({ store, ipc, hostId, entity }: Perm
             if (formOk) save();
           }}
         >
-          <label style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 8 }}>
-            Utilisateur ou groupe (DOMAINE\nom ou nom@domaine)
+          <FormRow label="Utilisateur ou groupe (DOMAINE\nom ou nom@domaine)">
             <input
               value={form.principal}
               maxLength={256}
               readOnly={form.mode === "edit"}
               onChange={(e) => setForm({ ...form, principal: e.target.value })}
             />
-          </label>
+          </FormRow>
           {form.principal !== "" && !validPrincipal(form.principal) && (
             <div style={{ color: "var(--colorError)" }}>Utilisateur ou groupe invalide</div>
           )}
@@ -342,8 +336,7 @@ export const PermissionsSection = observer(({ store, ipc, hostId, entity }: Perm
             />{" "}
             Groupe
           </label>
-          <label style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 8 }}>
-            Rôle
+          <FormRow label="Rôle">
             <select value={form.roleId} onChange={(e) => setForm({ ...form, roleId: Number(e.target.value) })}>
               {roles.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -351,7 +344,7 @@ export const PermissionsSection = observer(({ store, ipc, hostId, entity }: Perm
                 </option>
               ))}
             </select>
-          </label>
+          </FormRow>
           <label style={{ display: "block", marginBottom: 8 }}>
             <input
               type="checkbox"
@@ -360,14 +353,14 @@ export const PermissionsSection = observer(({ store, ipc, hostId, entity }: Perm
             />{" "}
             Propager aux enfants
           </label>
-          <div style={{ display: "flex", gap: 8 }}>
-            <button type="submit" disabled={!formOk || busy}>
-              Enregistrer
-            </button>
+          <FormActions>
             <button type="button" onClick={() => setForm(null)}>
               Annuler
             </button>
-          </div>
+            <button type="submit" disabled={!formOk || busy}>
+              Enregistrer
+            </button>
+          </FormActions>
         </form>
       )}
     </div>

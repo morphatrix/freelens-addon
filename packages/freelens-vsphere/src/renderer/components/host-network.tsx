@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { IPC, NET_PRIVILEGE } from "../../common/types";
 import { uiError } from "../format";
 import { confirmText } from "./confirm";
+import { FormActions, FormRow } from "./ui";
 
 import type { DvsInfo, HostNetwork, VsObject } from "../../common/types";
 import type { IpcLike, VsphereStore } from "../store";
@@ -13,7 +14,6 @@ const { Button, Notifications } = Renderer.Component;
 const MAX_NAME = 80;
 const TRUNK = 4095;
 const cell = { padding: "2px 8px", textAlign: "left", verticalAlign: "top" } as const;
-const fieldStyle = { display: "flex", flexDirection: "column", gap: 4, marginBottom: 8 } as const;
 
 /** VLAN as shown: 4095 is the trunk of an ESXi standard port group (all VLANs). */
 export const vlanLabel = (id: number): string =>
@@ -65,8 +65,7 @@ function PortgroupForm({
         if (ok && !busy) onSubmit({ name, vswitch, vlan: Number(vlan) });
       }}
     >
-      <label style={fieldStyle}>
-        Nom
+      <FormRow label="Nom">
         <input
           value={name}
           maxLength={MAX_NAME}
@@ -74,11 +73,10 @@ function PortgroupForm({
           title={renameLocked ? "Groupe utilisé : le renommer casserait ses connexions" : undefined}
           onChange={(e) => setName(e.target.value)}
         />
-      </label>
+      </FormRow>
       {name !== "" && !validName(name) && <div style={{ color: "var(--colorError)" }}>{NAME_ERROR}</div>}
       {dup && <div style={{ color: "var(--colorError)" }}>Un groupe de ports porte déjà ce nom</div>}
-      <label style={fieldStyle}>
-        Commutateur virtuel
+      <FormRow label="Commutateur virtuel">
         <select value={vswitch} disabled={initial !== null} onChange={(e) => setVswitch(e.target.value)}>
           {switches.map((s) => (
             <option key={s} value={s}>
@@ -86,19 +84,18 @@ function PortgroupForm({
             </option>
           ))}
         </select>
-      </label>
-      <label style={fieldStyle}>
-        VLAN (0 à 4095, 4095 = trunk)
+      </FormRow>
+      <FormRow label="VLAN (0 à 4095, 4095 = trunk)">
         <input value={vlan} inputMode="numeric" onChange={(e) => setVlan(e.target.value)} />
-      </label>
-      <div style={{ display: "flex", gap: 8 }}>
-        <button type="submit" disabled={!ok || busy}>
-          {initial ? "Enregistrer" : "Ajouter"}
-        </button>
+      </FormRow>
+      <FormActions>
         <button type="button" onClick={onCancel}>
           Annuler
         </button>
-      </div>
+        <button type="submit" disabled={!ok || busy}>
+          {initial ? "Enregistrer" : "Ajouter"}
+        </button>
+      </FormActions>
     </form>
   );
 }
@@ -221,7 +218,6 @@ export const HostNetworkSection = observer(({ store, ipc, hostId, host }: HostNe
       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
         <strong>Groupes de ports</strong>
         <Button
-          outlined
           label="Ajouter"
           disabled={busy || missing !== undefined || net.vswitches.length === 0}
           title={title}
@@ -272,7 +268,6 @@ export const HostNetworkSection = observer(({ store, ipc, hostId, host }: HostNe
               <td style={cell}>{g.usedBy.length > 0 ? g.usedBy.join(", ") : "-"}</td>
               <td style={{ ...cell, whiteSpace: "nowrap" }}>
                 <Button
-                  outlined
                   label="Modifier"
                   disabled={busy || missing !== undefined}
                   title={title}

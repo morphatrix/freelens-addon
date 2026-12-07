@@ -1,0 +1,246 @@
+.scope {
+  font-size: var(--font-size);
+
+  button:not([class]) {
+    box-sizing: border-box;
+    padding: 6px 14px;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    background: var(--buttonDefaultBackground, var(--inputControlBackground));
+    color: var(--textColorAccent);
+    font: inherit;
+    cursor: pointer;
+    white-space: nowrap;
+
+    &:hover:not(:disabled) {
+      filter: brightness(1.15);
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 1px;
+    }
+
+    &:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    &[type="submit"] {
+      background: var(--primary);
+      color: var(--textColorAccent);
+    }
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    box-sizing: border-box;
+    max-width: 100%;
+    padding: 4px 8px;
+    border: 1px solid var(--borderColor);
+    border-radius: 4px;
+    background: var(--inputControlBackground);
+    color: var(--textColorPrimary);
+    font: inherit;
+
+    &:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 1px var(--primary);
+    }
+
+    &:disabled,
+    &[readonly] {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+  }
+
+  textarea {
+    resize: vertical;
+  }
+
+  input[type="checkbox"] {
+    vertical-align: middle;
+    accent-color: var(--primary);
+  }
+
+  table {
+    width: 100%;
+    table-layout: auto;
+    border-collapse: collapse;
+    margin-bottom: 8px;
+
+    th {
+      color: var(--textColorSecondary);
+      font-weight: normal;
+    }
+
+    th,
+    td {
+      padding: 4px 8px;
+      text-align: left;
+      vertical-align: top;
+      overflow-wrap: anywhere;
+    }
+
+    tbody tr {
+      border-top: 1px solid var(--borderFaintColor);
+    }
+  }
+}
+
+.infoGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+}
+
+.infoCell {
+  min-width: 0;
+}
+
+.infoLabel {
+  color: var(--textColorSecondary);
+  font-size: 0.85em;
+}
+
+.infoValue {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--textColorSecondary);
+}
+
+.pillLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gauge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gaugeTrack {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--borderFaintColor);
+  overflow: hidden;
+}
+
+.gaugeFill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--colorSuccess);
+}
+
+.gaugeWarn {
+  background: var(--colorWarning);
+}
+
+.gaugeCrit {
+  background: var(--colorError);
+}
+
+.gaugePercent {
+  min-width: 3em;
+  text-align: right;
+  color: var(--textColorSecondary);
+  font-size: 0.85em;
+}
+
+.itemTable {
+  margin-bottom: 8px;
+  border: 1px solid var(--borderFaintColor);
+  border-radius: 4px;
+}
+
+.itemRow {
+  padding: 4px 8px;
+  border-top: 1px solid var(--borderFaintColor);
+
+  &:first-child {
+    border-top: none;
+  }
+}
+
+.itemLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.itemMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.itemText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.itemActions {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.itemExtra {
+  padding: 4px 0;
+}
+
+.formRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+  width: 100%;
+  max-width: 480px;
+}
+
+.formLabel {
+  color: var(--textColorSecondary);
+  font-size: 0.9em;
+}
+
+.formActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+  max-width: 480px;
+}
+
+.denseRow > * {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}

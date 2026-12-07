@@ -5,6 +5,7 @@ import { IPC, SNAPSHOT_PRIVILEGE } from "../../common/types";
 import { formatDate, uiError } from "../format";
 import { confirmText } from "./confirm";
 import { CreateSnapshotForm, RenameSnapshotForm } from "./snapshot-dialogs";
+import { ItemRow, ItemTable } from "./ui";
 
 import type { SnapshotInfo, VsObject, VsSnapshot } from "../../common/types";
 import type { IpcLike, VsphereStore } from "../store";
@@ -120,7 +121,6 @@ export const SnapshotsSection = observer(({ store, ipc, hostId, vm, onTask }: Sn
     const m = missing(priv);
     return (
       <Button
-        outlined={!/^(Retirer|Supprimer|Tout supprimer|Désenregistrer)/.test(label)}
         accent={/^(Retirer|Supprimer|Tout supprimer|Désenregistrer)/.test(label)}
         label={label}
         disabled={busy || m !== undefined}
@@ -132,7 +132,7 @@ export const SnapshotsSection = observer(({ store, ipc, hostId, vm, onTask }: Sn
 
   return (
     <div style={{ marginBottom: 16 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
         {btn("Créer un snapshot", SNAPSHOT_PRIVILEGE.create, () => setMode({ kind: "create" }))}
         {rows.length > 0 &&
           btn("Tout supprimer", SNAPSHOT_PRIVILEGE.remove, () =>
@@ -179,46 +179,55 @@ export const SnapshotsSection = observer(({ store, ipc, hostId, vm, onTask }: Sn
       {info !== null && rows.length === 0 && error === null && (
         <div style={{ color: "var(--textColorSecondary)" }}>Aucun snapshot</div>
       )}
-      {rows.map(({ snap, depth }) => (
-        <div
-          key={snap.id}
-          data-testid={`snap-${snap.id}`}
-          style={{ paddingLeft: Math.min(depth, MAX_INDENT) * 16, marginBottom: 8 }}
-        >
-          <div>
-            <b>{snap.name}</b>
-            {snap.id === info?.current && <span style={{ color: "var(--colorSuccess)" }}> (courant)</span>}
-          </div>
-          <div style={{ color: "var(--textColorSecondary)" }}>
-            {formatDate(snap.createTime)}
-            {STATE_LABEL[snap.state] !== undefined ? ` · VM ${STATE_LABEL[snap.state]}` : ""}
-            {snap.memory ? " · avec mémoire" : ""}
-            {snap.quiesced ? " · repos invité" : ""}
-          </div>
-          {snap.description !== "" && <div>{snap.description}</div>}
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-            {btn("Revenir", SNAPSHOT_PRIVILEGE.revert, () =>
-              ask(`Revenir au snapshot « ${snap.name} » de la VM « ${vm.name} » ?`, "Revenir", () =>
-                call("Revenir", IPC.snapshotRevert, snap.id),
-              ),
-            )}
-            {btn("Renommer", SNAPSHOT_PRIVILEGE.rename, () => setMode({ kind: "rename", snap }))}
-            {btn("Supprimer", SNAPSHOT_PRIVILEGE.remove, () =>
-              ask(`Supprimer le snapshot « ${snap.name} » de la VM « ${vm.name} » ?`, "Supprimer", () =>
-                call("Supprimer", IPC.snapshotRemove, snap.id, false),
-              ),
-            )}
-            {snap.children.length > 0 &&
-              btn("Supprimer avec les enfants", SNAPSHOT_PRIVILEGE.remove, () =>
-                ask(
-                  `Supprimer le snapshot « ${snap.name} » et ses enfants de la VM « ${vm.name} » ?`,
-                  "Supprimer",
-                  () => call("Supprimer", IPC.snapshotRemove, snap.id, true),
-                ),
-              )}
-          </div>
-        </div>
-      ))}
+      {rows.length > 0 && (
+        <ItemTable>
+          {rows.map(({ snap, depth }) => (
+            <ItemRow
+              key={snap.id}
+              testId={`snap-${snap.id}`}
+              indent={Math.min(depth, MAX_INDENT) * 16}
+              title={snap.name}
+              main={
+                <>
+                  <b>{snap.name}</b>
+                  {snap.id === info?.current && <span style={{ color: "var(--colorSuccess)" }}> (courant)</span>}
+                </>
+              }
+              actions={
+                <>
+                  {btn("Revenir", SNAPSHOT_PRIVILEGE.revert, () =>
+                    ask(`Revenir au snapshot « ${snap.name} » de la VM « ${vm.name} » ?`, "Revenir", () =>
+                      call("Revenir", IPC.snapshotRevert, snap.id),
+                    ),
+                  )}
+                  {btn("Renommer", SNAPSHOT_PRIVILEGE.rename, () => setMode({ kind: "rename", snap }))}
+                  {btn("Supprimer", SNAPSHOT_PRIVILEGE.remove, () =>
+                    ask(`Supprimer le snapshot « ${snap.name} » de la VM « ${vm.name} » ?`, "Supprimer", () =>
+                      call("Supprimer", IPC.snapshotRemove, snap.id, false),
+                    ),
+                  )}
+                  {snap.children.length > 0 &&
+                    btn("Supprimer avec les enfants", SNAPSHOT_PRIVILEGE.remove, () =>
+                      ask(
+                        `Supprimer le snapshot « ${snap.name} » et ses enfants de la VM « ${vm.name} » ?`,
+                        "Supprimer",
+                        () => call("Supprimer", IPC.snapshotRemove, snap.id, true),
+                      ),
+                    )}
+                </>
+              }
+            >
+              <div style={{ color: "var(--textColorSecondary)", overflowWrap: "anywhere" }}>
+                {formatDate(snap.createTime)}
+                {STATE_LABEL[snap.state] !== undefined ? ` · VM ${STATE_LABEL[snap.state]}` : ""}
+                {snap.memory ? " · avec mémoire" : ""}
+                {snap.quiesced ? " · repos invité" : ""}
+              </div>
+              {snap.description !== "" && <div style={{ overflowWrap: "anywhere" }}>{snap.description}</div>}
+            </ItemRow>
+          ))}
+        </ItemTable>
+      )}
     </div>
   );
 });

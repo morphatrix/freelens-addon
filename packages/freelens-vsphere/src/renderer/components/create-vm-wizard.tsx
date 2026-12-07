@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { GUEST_OS, IPC } from "../../common/types";
 import { isIsoPath } from "../../common/validate";
 import { uiError } from "../format";
+import { FormRow, UiScope } from "./ui";
 import { MAX_VM_NAME, validVmName } from "./vm-dialogs";
 
 import type { HostVisible, VmCreateRequest, VsObject } from "../../common/types";
@@ -106,8 +107,6 @@ export function toRequest(d: CreateDraft): VmCreateRequest {
   };
 }
 
-const field = { display: "flex", flexDirection: "column", gap: 4, marginBottom: 8 } as const;
-
 function Pick({
   label,
   value,
@@ -122,8 +121,7 @@ function Pick({
   empty?: string;
 }) {
   return (
-    <label style={field}>
-      {label}
+    <FormRow label={label}>
       <select value={value} onChange={(e) => onChange(e.target.value)}>
         {empty !== undefined ? <option value="">{empty}</option> : <option value="">(choisir)</option>}
         {options.map((o) => (
@@ -132,16 +130,15 @@ function Pick({
           </option>
         ))}
       </select>
-    </label>
+    </FormRow>
   );
 }
 
 function Num({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   return (
-    <label style={field}>
-      {label}
+    <FormRow label={label}>
       <input inputMode="numeric" value={value} onChange={(e) => onChange(e.target.value)} />
-    </label>
+    </FormRow>
   );
 }
 
@@ -210,102 +207,103 @@ export function CreateVmWizard({ store, ipc, hostId, dcId, dcName, onClose, onTa
 
   return (
     <Dialog isOpen close={onClose} modal>
-      <form
-        aria-label="Nouvelle VM"
-        style={{ minWidth: 420, display: "flex", flexDirection: "column", gap: 8 }}
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (last && !busy) void submit();
-        }}
-      >
-        <h3 style={{ margin: 0 }}>
-          Nouvelle VM : {STEPS[step]} ({step + 1}/{STEPS.length})
-        </h3>
-        {step === 0 && (
-          <>
-            <label style={field}>
-              Nom
-              <input value={d.name} maxLength={MAX_VM_NAME} onChange={(e) => set({ name: e.target.value })} />
-            </label>
-            <label style={field}>
-              Système invité
-              <select value={d.guestId} onChange={(e) => set({ guestId: e.target.value })}>
-                {GUEST_OS.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </>
-        )}
-        {step === 1 && (
-          <Pick
-            label="Hôte"
-            value={d.hostRef}
-            // A new host may not see the datastore or network already chosen.
-            onChange={(v) => set({ hostRef: v, datastoreRef: "", networkRef: "" })}
-            options={hosts}
-          />
-        )}
-        {step === 2 && (
-          <>
-            <Pick
-              label="Datastore"
-              value={d.datastoreRef}
-              onChange={(v) => set({ datastoreRef: v })}
-              options={datastores}
-            />
-            {visible === null && visibleError === null && <div>Lecture des datastores de l’hôte…</div>}
-            {visibleError !== null && <div style={{ color: "var(--colorError)" }}>{visibleError}</div>}
-          </>
-        )}
-        {step === 3 && (
-          <>
-            <Num label="CPU" value={d.cpus} onChange={(v) => set({ cpus: v })} />
-            <Num label="Cœurs par socket" value={d.coresPerSocket} onChange={(v) => set({ coresPerSocket: v })} />
-            <Num label="Mémoire (Mio)" value={d.memoryMB} onChange={(v) => set({ memoryMB: v })} />
-            <Num label="Disque (Gio, allocation dynamique)" value={d.diskGB} onChange={(v) => set({ diskGB: v })} />
-            <Pick
-              label="Réseau"
-              value={d.networkRef}
-              onChange={(v) => set({ networkRef: v })}
-              options={networks}
-              empty="(aucune carte réseau)"
-            />
-            <label style={field}>
-              ISO (optionnel)
-              <input
-                placeholder="[datastore] dossier/image.iso"
-                value={d.iso}
-                onChange={(e) => set({ iso: e.target.value })}
-              />
-            </label>
-          </>
-        )}
-        {last && (
-          <table aria-label="Résumé">
-            <tbody>
-              {summary.map(([k, v]) => (
-                <tr key={k}>
-                  <th style={{ textAlign: "left", paddingRight: 12 }}>{k}</th>
-                  <td>{v}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        {!last && error !== undefined && step > 0 && <div style={{ color: "var(--textColorSecondary)" }}>{error}</div>}
-        <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-          <Button outlined label="Annuler" onClick={onClose} />
-          <Button outlined label="Précédent" disabled={step === 0 || busy} onClick={() => setStep(step - 1)} />
-          {last ? (
-            <Button primary label="Créer" disabled={busy} onClick={() => void submit()} />
-          ) : (
-            <Button primary label="Suivant" disabled={error !== undefined} onClick={() => setStep(step + 1)} />
+      <UiScope>
+        <form
+          aria-label="Nouvelle VM"
+          style={{ minWidth: 420, display: "flex", flexDirection: "column", gap: 8 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (last && !busy) void submit();
+          }}
+        >
+          <h3 style={{ margin: 0 }}>
+            Nouvelle VM : {STEPS[step]} ({step + 1}/{STEPS.length})
+          </h3>
+          {step === 0 && (
+            <>
+              <FormRow label="Nom">
+                <input value={d.name} maxLength={MAX_VM_NAME} onChange={(e) => set({ name: e.target.value })} />
+              </FormRow>
+              <FormRow label="Système invité">
+                <select value={d.guestId} onChange={(e) => set({ guestId: e.target.value })}>
+                  {GUEST_OS.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.label}
+                    </option>
+                  ))}
+                </select>
+              </FormRow>
+            </>
           )}
-        </div>
-      </form>
+          {step === 1 && (
+            <Pick
+              label="Hôte"
+              value={d.hostRef}
+              // A new host may not see the datastore or network already chosen.
+              onChange={(v) => set({ hostRef: v, datastoreRef: "", networkRef: "" })}
+              options={hosts}
+            />
+          )}
+          {step === 2 && (
+            <>
+              <Pick
+                label="Datastore"
+                value={d.datastoreRef}
+                onChange={(v) => set({ datastoreRef: v })}
+                options={datastores}
+              />
+              {visible === null && visibleError === null && <div>Lecture des datastores de l’hôte…</div>}
+              {visibleError !== null && <div style={{ color: "var(--colorError)" }}>{visibleError}</div>}
+            </>
+          )}
+          {step === 3 && (
+            <>
+              <Num label="CPU" value={d.cpus} onChange={(v) => set({ cpus: v })} />
+              <Num label="Cœurs par socket" value={d.coresPerSocket} onChange={(v) => set({ coresPerSocket: v })} />
+              <Num label="Mémoire (Mio)" value={d.memoryMB} onChange={(v) => set({ memoryMB: v })} />
+              <Num label="Disque (Gio, allocation dynamique)" value={d.diskGB} onChange={(v) => set({ diskGB: v })} />
+              <Pick
+                label="Réseau"
+                value={d.networkRef}
+                onChange={(v) => set({ networkRef: v })}
+                options={networks}
+                empty="(aucune carte réseau)"
+              />
+              <FormRow label="ISO (optionnel)">
+                <input
+                  placeholder="[datastore] dossier/image.iso"
+                  value={d.iso}
+                  onChange={(e) => set({ iso: e.target.value })}
+                />
+              </FormRow>
+            </>
+          )}
+          {last && (
+            <table aria-label="Résumé">
+              <tbody>
+                {summary.map(([k, v]) => (
+                  <tr key={k}>
+                    <th style={{ textAlign: "left", paddingRight: 12 }}>{k}</th>
+                    <td>{v}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {!last && error !== undefined && step > 0 && (
+            <div style={{ color: "var(--textColorSecondary)" }}>{error}</div>
+          )}
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+            <Button label="Annuler" onClick={onClose} />
+            <Button label="Précédent" disabled={step === 0 || busy} onClick={() => setStep(step - 1)} />
+            {last ? (
+              <Button primary label="Créer" disabled={busy} onClick={() => void submit()} />
+            ) : (
+              <Button primary label="Suivant" disabled={error !== undefined} onClick={() => setStep(step + 1)} />
+            )}
+          </div>
+        </form>
+      </UiScope>
     </Dialog>
   );
 }

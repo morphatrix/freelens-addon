@@ -5,6 +5,7 @@ import { roleLosesAdmin } from "../../../common/permissions";
 import { ALWAYS_PRIVILEGES, IPC, ROLE_PRIVILEGE } from "../../../common/types";
 import { errorMessage, uiError } from "../../format";
 import { confirmText } from "../confirm";
+import { FormActions, FormRow } from "../ui";
 
 import type { Privileges, VsPrivilege, VsRole } from "../../../common/types";
 import type { IpcLike, VsphereStore } from "../../store";
@@ -313,13 +314,7 @@ export const RolesSection = observer(({ store, ipc, hostId }: RolesSectionProps)
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
-        <Button
-          outlined
-          label="Nouveau rôle"
-          disabled={busy || missing !== undefined}
-          title={title}
-          onClick={startCreate}
-        />
+        <Button label="Nouveau rôle" disabled={busy || missing !== undefined} title={title} onClick={startCreate} />
       </div>
       <table style={{ width: "100%", marginBottom: 12 }}>
         <thead>
@@ -359,17 +354,15 @@ export const RolesSection = observer(({ store, ipc, hostId }: RolesSectionProps)
             if (formOk) submit();
           }}
         >
-          <label style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 8 }}>
-            Nom
+          <FormRow label="Nom">
             <input value={name} maxLength={MAX_NAME} onChange={(e) => setName(e.target.value)} />
-          </label>
+          </FormRow>
           {name !== "" && !validRoleName(name) && (
             <div style={{ color: "var(--colorError)" }}>Nom de rôle invalide, 1 à 80 caractères</div>
           )}
           {dup && <div style={{ color: "var(--colorError)" }}>Un rôle porte déjà ce nom</div>}
           {mode.kind === "create" && (
-            <label style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 8 }}>
-              Copier les privilèges du rôle
+            <FormRow label="Copier les privilèges du rôle">
               <select value={mode.from} onChange={(e) => copyFrom(Number(e.target.value))}>
                 {roles.map((r) => (
                   <option key={r.id} value={r.id}>
@@ -377,17 +370,17 @@ export const RolesSection = observer(({ store, ipc, hostId }: RolesSectionProps)
                   </option>
                 ))}
               </select>
-            </label>
+            </FormRow>
           )}
           <PrivilegePicker groups={groups} selected={picked} readOnly={busy} onChange={setPicked} />
-          <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-            <button type="submit" disabled={!formOk || busy}>
-              {mode.kind === "create" ? "Créer" : "Enregistrer"} ({picked.size} privilèges)
-            </button>
+          <FormActions>
             <button type="button" onClick={() => setMode(current ? { kind: "view" } : { kind: "none" })}>
               Annuler
             </button>
-          </div>
+            <button type="submit" disabled={!formOk || busy}>
+              {mode.kind === "create" ? "Créer" : "Enregistrer"} ({picked.size} privilèges)
+            </button>
+          </FormActions>
         </form>
       )}
 
@@ -400,7 +393,6 @@ export const RolesSection = observer(({ store, ipc, hostId }: RolesSectionProps)
             ) : (
               <>
                 <Button
-                  outlined
                   label="Modifier"
                   disabled={busy || missing !== undefined}
                   title={title}

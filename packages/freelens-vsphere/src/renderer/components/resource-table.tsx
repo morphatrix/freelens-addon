@@ -1,12 +1,15 @@
 import { Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
 import { formatBytes, formatMhz, formatMiB, formatUptime, KIND_LABEL, objectState, usage } from "../format";
+import { KIND_ICON } from "./inventory-tree";
+import { StatusPill } from "./ui";
+import styles from "./ui.module.scss";
 
 import type { MouseEvent } from "react";
 
 import type { VsObject } from "../../common/types";
 
-const { Table, TableCell, TableHead, TableRow } = Renderer.Component;
+const { Icon, Table, TableCell, TableHead, TableRow } = Renderer.Component;
 
 export interface ResourceTableProps {
   objects: VsObject[];
@@ -64,15 +67,20 @@ export const ResourceTable = observer(({ objects, selectedId, locationOf, onOpen
       };
       const state = objectState(o);
       return (
-        <TableRow key={o.id} selected={o.id === selectedId} onClick={open}>
-          <TableCell>{KIND_LABEL[o.kind]}</TableCell>
+        <TableRow key={o.id} className={styles.denseRow} selected={o.id === selectedId} onClick={open}>
+          <TableCell>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <Icon material={KIND_ICON[o.kind] ?? "label"} size={14} />
+              {KIND_LABEL[o.kind]}
+            </span>
+          </TableCell>
           <TableCell style={{ flex: 2 }}>
             {o.name}
             {o.template && <span style={badge}>modèle</span>}
           </TableCell>
           <TableCell>{locationOf(o.id) || "-"}</TableCell>
           <TableCell>
-            <span style={{ color: state.color }}>{state.label}</span>
+            <StatusPill label={state.label} color={state.color} />
           </TableCell>
           <TableCell>{cpuText(o)}</TableCell>
           <TableCell>{memText(o)}</TableCell>
