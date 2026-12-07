@@ -6,6 +6,7 @@ import { fetchPropNodes, fetchProps } from "./vim/props";
 import {
   buildCreateSpec,
   buildReconfigSpec,
+  parseGuestDescriptors,
   parseVmChange,
   readVmHardware,
   readVmState,
@@ -289,9 +290,46 @@ const relocateBody = (datastore: string | undefined, pool: string | undefined, h
   (pool === undefined ? "" : `<pool type="ResourcePool">${xmlEscape(pool)}</pool>`) +
   (host === undefined ? "" : `<host type="HostSystem">${xmlEscape(host)}</host>`);
 
+type GuestTable = ReturnType<typeof parseGuestDescriptors>;
+
+/** Guest descriptors of the compute resource of a host (QueryConfigOption), empty when unreadable: the caller falls back to the table. */
+async function queryGuestDescriptors(
+  s: VimCaller,
+  host: string,
+): Promise<{ cr: string; table: GuestTable } | undefined> {
+  try {
+    const cr = (await fetchProps(s, "HostSystem", host, ["parent"])).get("parent");
+    const crType = isMoRef(cr) ? moRefType(cr) : undefined;
+    if (!cr || (crType !== "ClusterComputeResource" && crType !== "ComputeResource")) return undefined;
+    const eb = (await fetchProps(s, crType, cr, ["environmentBrowser"])).get("environmentBrowser");
+    if (!isMoRef(eb) || !/^envbrowser-\d+$/.test(eb)) return undefined;
+    const resp = await s.call(
+      `<QueryConfigOption><_this type="EnvironmentBrowser">${xmlEscape(eb)}</_this></QueryConfigOption>`,
+    );
+    return { cr, table: parseGuestDescriptors(resp) };
+  } catch {
+    return undefined;
+  }
+}
+
 /** Lifecycle of a VM: delete, rename, notes, conversion to and from a template. */
 export function registerVmHandlers(deps: VmDeps): void {
   const { on, knownHost, sessions, refresh, taskRefOf } = deps;
+  // Descriptor lists are large: kept per host entry and compute resource for the session.
+  const descriptors = new Map<string, GuestTable>();
+
+  const guestTableOf = async (s: VimCaller, hostId: string, host: string): Promise<GuestTable> => {
+    const cr = (await fetchProps(s, "HostSystem", host, ["parent"]).catch(() => new Map<string, string>())).get(
+      "parent",
+    );
+    const key = `${hostId}/${cr ?? host}`;
+    const hit = descriptors.get(key);
+    if (hit) return hit;
+    const got = await queryGuestDescriptors(s, host);
+    if (!got) return new Map();
+    descriptors.set(key, got.table);
+    return got.table;
+  };
 
   on(IPC.vmDelete, async (hostId: string, vmId: string): Promise<string> => {
     knownHost(hostId);
@@ -423,7 +461,9 @@ export function registerVmHandlers(deps: VmDeps): void {
     if (!datastoreName) throw new Error("datastore introuvable");
     const pool = await rootPoolOf(s, req.hostRef);
     const net = req.networkRef === undefined ? undefined : await resolveNetworkOnHost(s, req.hostRef, req.networkRef);
+    const guestTable = await guestTableOf(s, hostId, req.hostRef);
     const config = buildCreateSpec({
+      devices: guestTable.get(req.guestId) ?? {},
       name: req.name,
       guestId: req.guestId,
       datastoreName,

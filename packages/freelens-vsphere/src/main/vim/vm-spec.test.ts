@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
+import { MEASURED, QUERY_CONFIG_OPTION } from "../../../test/query-config-option";
 import { parseXml } from "../../common/xml";
 import {
   buildCreateSpec,
   buildReconfigSpec,
+  FALLBACK_GUEST_DEVICES,
+  guestDevicesOf,
   hardwareOf,
+  parseGuestDescriptors,
   parseVmChange,
   readVmHardware,
   readVmState,
@@ -462,16 +466,35 @@ describe("buildCreateSpec by guest family", () => {
     );
     expect(b).toContain(`xsi:type="VirtualVmxnet3"><key>-104</key>`);
   });
-  it("uses LSI Logic SAS and E1000e for Windows", () => {
-    for (const guestId of ["windows2019srvNext_64Guest", "windows9_64Guest"]) {
-      const b = buildCreateSpec({ ...base, guestId });
-      expect(b).toContain(
-        `<device xsi:type="VirtualLsiLogicSASController"><key>-100</key><busNumber>0</busNumber><sharedBus>noSharing</sharedBus>`,
-      );
-      expect(b).toContain(`xsi:type="VirtualE1000e"><key>-104</key>`);
-      expect(b).not.toContain("ParaVirtualSCSIController");
-      expect(b).not.toContain("VirtualVmxnet3");
-    }
+  it("follows the measured table when the descriptor is missing", () => {
+    const b = buildCreateSpec({ ...base, guestId: "windows9_64Guest" });
+    expect(b).toContain(
+      `<device xsi:type="VirtualLsiLogicSASController"><key>-100</key><busNumber>0</busNumber><sharedBus>noSharing</sharedBus>`,
+    );
+    expect(b).toContain(`xsi:type="VirtualE1000e"><key>-104</key>`);
+    const w = buildCreateSpec({ ...base, guestId: "windows2019srvNext_64Guest" });
+    expect(w).toContain(`xsi:type="ParaVirtualSCSIController"`);
+    expect(w).toContain(`xsi:type="VirtualVmxnet3"`);
+    expect(buildCreateSpec({ ...base, guestId: "otherGuest64" })).toContain(`xsi:type="VirtualLsiLogicController"`);
+  });
+  it("uses the vCenter recommendation when supported, the table otherwise", () => {
+    const b = buildCreateSpec({ ...base, devices: { scsi: "VirtualLsiLogicSASController", nic: "VirtualE1000" } });
+    expect(b).toContain(`xsi:type="VirtualLsiLogicSASController"`);
+    expect(b).toContain(`xsi:type="VirtualE1000"><key>-104</key>`);
+    expect(guestDevicesOf("debian12_64Guest", { scsi: "VirtualBusLogicController" as never })).toEqual({
+      scsi: "ParaVirtualSCSIController",
+      nic: "VirtualVmxnet3",
+    });
+  });
+  it("parses the guestOSDescriptor list of QueryConfigOption", () => {
+    const t = parseGuestDescriptors(parseXml(QUERY_CONFIG_OPTION));
+    expect(t.get("windows9_64Guest")).toEqual({ scsi: "VirtualLsiLogicSASController", nic: "VirtualE1000e" });
+    expect(t.get("windows2022srvNext_64Guest")).toEqual({ scsi: "ParaVirtualSCSIController", nic: "VirtualVmxnet3" });
+    expect(t.get("otherGuest64")).toEqual({ scsi: "VirtualLsiLogicController", nic: "VirtualE1000e" });
+    expect(t.size).toBe(MEASURED.length);
+  });
+  it("measured recommendations equal the fallback table", () => {
+    for (const [id, scsi, nic] of MEASURED) expect(FALLBACK_GUEST_DEVICES[id]).toEqual({ scsi, nic });
   });
 });
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { QUERY_CONFIG_OPTION } from "../../test/query-config-option";
 import { IPC } from "../common/types";
 import { parseXml } from "../common/xml";
 import { registerVmHandlers } from "./ipc-vm";
@@ -16,7 +17,7 @@ const INV: Record<string, Record<string, Val>> = {
   "host-9": { parent: "domain-c8", datastore: ["datastore-13", "datastore-14"], network: ["network-12"] },
   "host-10": { parent: "domain-c8", datastore: ["datastore-13"] },
   "host-50": { parent: "group-h51", datastore: ["datastore-60"] },
-  "domain-c8": { parent: "group-h5", resourcePool: "resgroup-11" },
+  "domain-c8": { parent: "group-h5", resourcePool: "resgroup-11", environmentBrowser: "envbrowser-1" },
   "group-h5": { parent: "datacenter-2" },
   "group-h51": { parent: "datacenter-9" },
   "datacenter-9": {},
@@ -36,6 +37,7 @@ function setup() {
     sessionKey: () => "k",
     call: async (b: string) => {
       bodies.push(b);
+      if (b.startsWith("<QueryConfigOption")) return parseXml(QUERY_CONFIG_OPTION);
       if (!b.startsWith("<RetrievePropertiesEx")) return parseXml(TASK);
       const id = /<obj type="[A-Za-z]+">([^<]+)<\/obj>/.exec(b)?.[1] ?? "";
       const paths = [...b.matchAll(/<pathSet>([^<]+)<\/pathSet>/g)].map((m) => m[1] as string);
@@ -65,8 +67,10 @@ function setup() {
     taskRefOf: () => "task-9",
   });
   const call = (ch: string, ...a: unknown[]) => handlers.get(ch)?.(...a) as Promise<unknown>;
-  const actions = () => bodies.filter((b) => !b.startsWith("<RetrievePropertiesEx"));
-  return { call, actions };
+  const actions = () =>
+    bodies.filter((b) => !b.startsWith("<RetrievePropertiesEx") && !b.startsWith("<QueryConfigOption"));
+  const queries = () => bodies.filter((b) => b.startsWith("<QueryConfigOption"));
+  return { call, actions, queries };
 }
 
 const spec = {
@@ -122,6 +126,23 @@ describe("create", () => {
     expect(body).toContain(`VirtualCdromRemotePassthroughBackingInfo`);
     expect(body).toContain(`<controllerKey>-102</controllerKey><unitNumber>0</unitNumber>`);
     expect(body).not.toContain("VirtualVmxnet3");
+  });
+
+  it("takes controller and NIC from the descriptors of the compute resource, queried once", async () => {
+    const t = setup();
+    await t.call(IPC.vmCreate, "h1", "datacenter-2", {
+      ...spec,
+      guestId: "windows9_64Guest",
+      networkRef: "network-12",
+    });
+    await t.call(IPC.vmCreate, "h1", "datacenter-2", { ...spec, guestId: "windows2019srvNext_64Guest" });
+    const [a, b] = t.actions();
+    expect(a).toContain(`xsi:type="VirtualLsiLogicSASController"`);
+    expect(a).toContain(`xsi:type="VirtualE1000e"><key>-104</key>`);
+    expect(b).toContain(`xsi:type="ParaVirtualSCSIController"`);
+    expect(t.queries()).toEqual([
+      `<QueryConfigOption><_this type="EnvironmentBrowser">envbrowser-1</_this></QueryConfigOption>`,
+    ]);
   });
 
   it("adds an ISO and a vmxnet3 on the network seen by the host", async () => {

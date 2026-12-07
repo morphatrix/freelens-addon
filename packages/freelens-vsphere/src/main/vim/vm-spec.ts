@@ -521,6 +521,67 @@ export function buildReconfigSpec(st: VmState, change: VmChange, net?: NetworkTa
   }
 }
 
+export type ScsiType = "ParaVirtualSCSIController" | "VirtualLsiLogicSASController" | "VirtualLsiLogicController";
+export type NicType = "VirtualVmxnet3" | "VirtualE1000e" | "VirtualE1000";
+export interface GuestDevices {
+  scsi: ScsiType;
+  nic: NicType;
+}
+const SUPPORTED_SCSI: ReadonlySet<string> = new Set([
+  "ParaVirtualSCSIController",
+  "VirtualLsiLogicSASController",
+  "VirtualLsiLogicController",
+]);
+const SUPPORTED_NIC: ReadonlySet<string> = new Set(["VirtualVmxnet3", "VirtualE1000e", "VirtualE1000"]);
+const PV: GuestDevices = { scsi: "ParaVirtualSCSIController", nic: "VirtualVmxnet3" };
+const LEGACY: GuestDevices = { scsi: "VirtualLsiLogicSASController", nic: "VirtualE1000e" };
+
+/** Recommendations measured on vCenter 8 (QueryConfigOption), used when the descriptor is missing or unsupported. */
+export const FALLBACK_GUEST_DEVICES: Readonly<Record<string, GuestDevices>> = {
+  windows2022srvNext_64Guest: PV,
+  windows2019srvNext_64Guest: PV,
+  windows2019srv_64Guest: LEGACY,
+  windows9_64Guest: LEGACY,
+  rhel9_64Guest: PV,
+  rhel8_64Guest: PV,
+  centos9_64Guest: PV,
+  ubuntu64Guest: PV,
+  other5xLinux64Guest: PV,
+  debian12_64Guest: PV,
+  debian11_64Guest: PV,
+  otherGuest64: { scsi: "VirtualLsiLogicController", nic: "VirtualE1000e" },
+};
+
+/** Controller and NIC for a guest: the vCenter recommendation when supported, else the measured table, else PVSCSI and vmxnet3. */
+export function guestDevicesOf(
+  guestId: string,
+  recommended?: Partial<GuestDevices> | Record<string, string>,
+): GuestDevices {
+  const fb = FALLBACK_GUEST_DEVICES[guestId] ?? PV;
+  const scsi = recommended?.scsi;
+  const nic = recommended?.nic;
+  return {
+    scsi: scsi && SUPPORTED_SCSI.has(scsi) ? (scsi as ScsiType) : fb.scsi,
+    nic: nic && SUPPORTED_NIC.has(nic) ? (nic as NicType) : fb.nic,
+  };
+}
+
+/** Recommended devices per guest id from the guestOSDescriptor list of a QueryConfigOption response. */
+export function parseGuestDescriptors(resp: XmlNode): Map<string, Partial<GuestDevices>> {
+  const out = new Map<string, Partial<GuestDevices>>();
+  for (const d of children(child(resp, "returnval") ?? resp, "guestOSDescriptor")) {
+    const id = text(d, "id")?.trim();
+    if (!id) continue;
+    const scsi = text(d, "recommendedSCSIController")?.trim();
+    const nic = text(d, "recommendedEthernetCard")?.trim();
+    out.set(id, {
+      ...(scsi && SUPPORTED_SCSI.has(scsi) && { scsi: scsi as ScsiType }),
+      ...(nic && SUPPORTED_NIC.has(nic) && { nic: nic as NicType }),
+    });
+  }
+  return out;
+}
+
 export interface CreateSpecInput {
   name: string;
   guestId: string;
@@ -531,21 +592,20 @@ export interface CreateSpecInput {
   diskGB: number;
   iso?: string;
   net?: NetworkTarget;
+  /** Controller and NIC recommended for the guest; defaults to the measured table. */
+  devices?: Partial<GuestDevices>;
 }
 
 /**
  * Body of the VirtualMachineConfigSpec of CreateVM_Task, children in WSDL order: name, guestId, files, CPU, memory,
- * devices. Temporary keys are negative: PVSCSI controller (LSI Logic SAS for a Windows guest) -100 with the thin disk -101 on unit 0, AHCI controller -102
- * with the CD -103 (ISO or remote passthrough), optional vmxnet3 (E1000e for Windows) -104.
+ * devices. Temporary keys are negative: SCSI controller (recommended for the guest, PVSCSI by default) -100 with the thin disk -101 on unit 0, AHCI controller -102
+ * with the CD -103 (ISO or remote passthrough), optional NIC (recommended for the guest) -104.
  */
 export function buildCreateSpec(i: CreateSpecInput): string {
   const cdBacking = i.iso
     ? `<backing xsi:type="VirtualCdromIsoBackingInfo"><fileName>${xmlEscape(i.iso)}</fileName></backing>`
     : `<backing xsi:type="VirtualCdromRemotePassthroughBackingInfo"><deviceName></deviceName><exclusive>false</exclusive></backing>`;
-  // Windows has no built-in pvscsi or vmxnet3 driver: LSI Logic SAS and E1000e let the installer see disk and network.
-  const windows = i.guestId.startsWith("windows");
-  const scsi = windows ? "VirtualLsiLogicSASController" : "ParaVirtualSCSIController";
-  const nic = windows ? "VirtualE1000e" : "VirtualVmxnet3";
+  const { scsi, nic } = guestDevicesOf(i.guestId, i.devices);
   const devices = [
     deviceChange(
       "add",
