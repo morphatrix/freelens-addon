@@ -98,7 +98,8 @@ export async function readVmState(s: VimCaller, vmId: string): Promise<VmState> 
     poweredOn: t("runtime.powerState") === "poweredOn",
     template: t("config.template") === "true",
     numCPU,
-    coresPerSocket: Number.parseInt(t("config.hardware.numCoresPerSocket"), 10) || 1,
+    // 0 means assigned automatically (vSphere 8, vmx-20 and later), kept as is.
+    coresPerSocket: Math.max(0, Number.parseInt(t("config.hardware.numCoresPerSocket"), 10) || 0),
     memoryMB,
     cpuHotAdd: t("config.cpuHotAddEnabled") === "true",
     memoryHotAdd: t("config.memoryHotAddEnabled") === "true",
@@ -223,8 +224,8 @@ export function parseVmChange(raw: unknown): VmChange {
     case "cpu":
       shape({ numCPU: "int", coresPerSocket: "int" });
       range("nombre de CPU", o.numCPU, 1, MAX_CPU);
-      range("coeurs par socket", o.coresPerSocket, 1, MAX_CPU);
-      if ((o.numCPU as number) % (o.coresPerSocket as number) !== 0) {
+      range("coeurs par socket", o.coresPerSocket, 0, MAX_CPU);
+      if ((o.coresPerSocket as number) > 0 && (o.numCPU as number) % (o.coresPerSocket as number) !== 0) {
         throw new Error("les coeurs par socket doivent diviser le nombre de CPU");
       }
       return { kind: "cpu", numCPU: o.numCPU as number, coresPerSocket: o.coresPerSocket as number };
@@ -423,7 +424,13 @@ export function buildReconfigSpec(st: VmState, change: VmChange, net?: NetworkTa
           throw new Error("CPU : coeurs par socket non modifiables VM allumee");
         }
       }
-      return `<numCPUs>${change.numCPU}</numCPUs><numCoresPerSocket>${change.coresPerSocket}</numCoresPerSocket>`;
+      // numCoresPerSocket is sent only when it changes: vCenter may refuse the field on a running VM.
+      return (
+        `<numCPUs>${change.numCPU}</numCPUs>` +
+        (change.coresPerSocket === st.coresPerSocket
+          ? ""
+          : `<numCoresPerSocket>${change.coresPerSocket}</numCoresPerSocket>`)
+      );
     }
     case "memory":
       requireHotAdd(st, "memoire", st.memoryHotAdd, change.memoryMB < st.memoryMB);

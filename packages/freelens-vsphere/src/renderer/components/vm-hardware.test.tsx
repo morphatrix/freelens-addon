@@ -138,11 +138,11 @@ describe("VmHardwareSection", () => {
     await screen.findByText("Modifier le CPU");
     fireEvent.click(button("Modifier le CPU"));
     fireEvent.change(screen.getByLabelText("vCPU (1 à 128)"), { target: { value: "4" } });
-    fireEvent.change(screen.getByLabelText("Cœurs par socket (diviseur du nombre de vCPU)"), {
+    fireEvent.change(screen.getByLabelText("Cœurs par socket (diviseur du nombre de vCPU, ou auto)"), {
       target: { value: "3" },
     });
     expect(submit("Appliquer").disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("Cœurs par socket (diviseur du nombre de vCPU)"), {
+    fireEvent.change(screen.getByLabelText("Cœurs par socket (diviseur du nombre de vCPU, ou auto)"), {
       target: { value: "2" },
     });
     fireEvent.click(submit("Appliquer"));
@@ -154,6 +154,23 @@ describe("VmHardwareSection", () => {
       }),
     );
     await waitFor(() => expect(onTask).toHaveBeenCalledWith("task-1"));
+  });
+
+  it("shows auto for 0 cores per socket and allows choosing it back", async () => {
+    const { invoke } = setup(hardware({ coresPerSocket: 0 }));
+    expect(await screen.findByText("CPU : 2 vCPU (cœurs par socket : auto)")).toBeTruthy();
+    fireEvent.click(button("Modifier le CPU"));
+    const cores = screen.getByLabelText("Cœurs par socket (diviseur du nombre de vCPU, ou auto)") as HTMLInputElement;
+    expect(cores.value).toBe("auto");
+    fireEvent.change(screen.getByLabelText("vCPU (1 à 128)"), { target: { value: "3" } });
+    fireEvent.click(submit("Appliquer"));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(IPC.vmReconfigure, "a", "vm-1", {
+        kind: "cpu",
+        numCPU: 3,
+        coresPerSocket: 0,
+      }),
+    );
   });
 
   it("edits the memory by multiples of 4 only", async () => {
@@ -320,12 +337,12 @@ describe("VmHardwareSection", () => {
     expect(screen.getByText("vCPU : réduction impossible à chaud")).toBeTruthy();
     expect(submit("Appliquer").disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("vCPU (1 à 128)"), { target: { value: "4" } });
-    fireEvent.change(screen.getByLabelText("Cœurs par socket (diviseur du nombre de vCPU)"), {
+    fireEvent.change(screen.getByLabelText("Cœurs par socket (diviseur du nombre de vCPU, ou auto)"), {
       target: { value: "2" },
     });
     expect(screen.getByText("cœurs par socket : modification impossible à chaud")).toBeTruthy();
     expect(submit("Appliquer").disabled).toBe(true);
-    fireEvent.change(screen.getByLabelText("Cœurs par socket (diviseur du nombre de vCPU)"), {
+    fireEvent.change(screen.getByLabelText("Cœurs par socket (diviseur du nombre de vCPU, ou auto)"), {
       target: { value: "1" },
     });
     expect(submit("Appliquer").disabled).toBe(false);

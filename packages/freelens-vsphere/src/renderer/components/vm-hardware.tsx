@@ -39,9 +39,9 @@ const MAX_MEM = 1048576;
 const MAX_DISK_GB = 16384;
 
 const isInt = (n: number) => Number.isInteger(n);
-/** Same rules as main: 1 to 128 vCPU, cores per socket a divisor of the count. */
+/** Same rules as main: 1 to 128 vCPU, cores per socket 0 (auto) or a divisor of the count. */
 export const validCpu = (n: number, cores: number): boolean =>
-  isInt(n) && isInt(cores) && n >= 1 && n <= MAX_CPU && cores >= 1 && cores <= n && n % cores === 0;
+  isInt(n) && isInt(cores) && n >= 1 && n <= MAX_CPU && (cores === 0 || (cores >= 1 && cores <= n && n % cores === 0));
 /** Same rules as main: 128 MiB to 1 TiB, multiple of 4. */
 export const validMemory = (mb: number): boolean => isInt(mb) && mb >= MIN_MEM && mb <= MAX_MEM && mb % 4 === 0;
 
@@ -102,6 +102,9 @@ function NumberField({ label, value, onChange }: { label: string; value: string;
 }
 
 const num = (s: string): number => (s.trim() === "" ? Number.NaN : Number(s));
+/** Cores per socket field: the word auto stands for 0. */
+const coresOf = (s: string): number => (s.trim().toLowerCase() === "auto" ? 0 : num(s));
+const coresText = (n: number): string => (n === 0 ? "auto" : String(n));
 
 /** Message of the disk removal confirmation: the checkbox changes the text and the choice is read back through `choice`. */
 function DiskRemoveMessage({ label, choice }: { label: string; choice: { deleteFile: boolean } }) {
@@ -244,7 +247,7 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
   const cpuHint =
     mode.k === "cpu" && hw.poweredOn
       ? (hotReason(hw.numCPU, num(f1), "vCPU") ??
-        (num(f2) !== hw.coresPerSocket ? "cœurs par socket : modification impossible à chaud" : undefined))
+        (coresOf(f2) !== hw.coresPerSocket ? "cœurs par socket : modification impossible à chaud" : undefined))
       : undefined;
   const memHint = mode.k === "mem" ? hotReason(hw.memoryMB, num(f1), "Mémoire") : undefined;
   const removeNic = (n: VmNic) =>
@@ -335,13 +338,17 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
       )}
       <div style={rowStyle}>
         <span>
-          CPU : {hw.numCPU} vCPU ({hw.coresPerSocket} cœur{hw.coresPerSocket > 1 ? "s" : ""} par socket)
+          CPU : {hw.numCPU} vCPU (
+          {hw.coresPerSocket === 0
+            ? "cœurs par socket : auto"
+            : `${hw.coresPerSocket} cœur${hw.coresPerSocket > 1 ? "s" : ""} par socket`}
+          )
         </span>
         {cpuOff !== undefined && <span style={{ color: "var(--textColorSecondary)" }}>{cpuOff}</span>}
         {btn(
           "Modifier le CPU",
           VM_PRIVILEGE.cpu,
-          () => open({ k: "cpu" }, String(hw.numCPU), String(hw.coresPerSocket)),
+          () => open({ k: "cpu" }, String(hw.numCPU), coresText(hw.coresPerSocket)),
           cpuOff,
         )}
       </div>
@@ -349,17 +356,17 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
         <MiniForm
           label="Modifier le CPU"
           ok={
-            validCpu(num(f1), num(f2)) &&
+            validCpu(num(f1), coresOf(f2)) &&
             cpuHint === undefined &&
-            (num(f1) !== hw.numCPU || num(f2) !== hw.coresPerSocket)
+            (num(f1) !== hw.numCPU || coresOf(f2) !== hw.coresPerSocket)
           }
           busy={busy}
           submitLabel="Appliquer"
-          onSubmit={() => void apply("CPU", { kind: "cpu", numCPU: num(f1), coresPerSocket: num(f2) })}
+          onSubmit={() => void apply("CPU", { kind: "cpu", numCPU: num(f1), coresPerSocket: coresOf(f2) })}
           onCancel={close}
         >
           <NumberField label="vCPU (1 à 128)" value={f1} onChange={setF1} />
-          <NumberField label="Cœurs par socket (diviseur du nombre de vCPU)" value={f2} onChange={setF2} />
+          <NumberField label="Cœurs par socket (diviseur du nombre de vCPU, ou auto)" value={f2} onChange={setF2} />
           {cpuHint !== undefined && <div style={{ color: "var(--colorWarning)", marginBottom: 8 }}>{cpuHint}</div>}
         </MiniForm>
       )}

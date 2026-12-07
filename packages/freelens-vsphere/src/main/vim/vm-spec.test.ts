@@ -191,8 +191,9 @@ describe("readVmState / readVmHardware", () => {
 
 describe("buildReconfigSpec", () => {
   it("cpu and memory when off", () => {
-    expect(buildReconfigSpec(state(), { kind: "cpu", numCPU: 4, coresPerSocket: 2 })).toBe(
-      "<numCPUs>4</numCPUs><numCoresPerSocket>2</numCoresPerSocket>",
+    expect(buildReconfigSpec(state(), { kind: "cpu", numCPU: 4, coresPerSocket: 2 })).toBe("<numCPUs>4</numCPUs>");
+    expect(buildReconfigSpec(state(), { kind: "cpu", numCPU: 4, coresPerSocket: 4 })).toBe(
+      "<numCPUs>4</numCPUs><numCoresPerSocket>4</numCoresPerSocket>",
     );
     expect(buildReconfigSpec(state(), { kind: "memory", memoryMB: 1024 })).toBe("<memoryMB>1024</memoryMB>");
   });
@@ -207,9 +208,39 @@ describe("buildReconfigSpec", () => {
     expect(() => buildReconfigSpec(state(hot), { kind: "cpu", numCPU: 4, coresPerSocket: 4 })).toThrow(
       /coeurs par socket/,
     );
-    expect(buildReconfigSpec(state(hot), { kind: "cpu", numCPU: 4, coresPerSocket: 2 })).toContain(
+    expect(buildReconfigSpec(state(hot), { kind: "cpu", numCPU: 4, coresPerSocket: 2 })).toBe("<numCPUs>4</numCPUs>");
+  });
+  it("keeps 0 cores per socket as auto: read as 0, sent only on change", () => {
+    expect(hardwareOf(state({ coresPerSocket: 0 })).coresPerSocket).toBe(0);
+    expect(buildReconfigSpec(state({ coresPerSocket: 0 }), { kind: "cpu", numCPU: 4, coresPerSocket: 0 })).toBe(
       "<numCPUs>4</numCPUs>",
     );
+    expect(buildReconfigSpec(state({ coresPerSocket: 2 }), { kind: "cpu", numCPU: 4, coresPerSocket: 0 })).toBe(
+      "<numCPUs>4</numCPUs><numCoresPerSocket>0</numCoresPerSocket>",
+    );
+    expect(parseVmChange({ kind: "cpu", numCPU: 3, coresPerSocket: 0 })).toEqual({
+      kind: "cpu",
+      numCPU: 3,
+      coresPerSocket: 0,
+    });
+    expect(() =>
+      buildReconfigSpec(state({ poweredOn: true, cpuHotAdd: true, coresPerSocket: 0 }), {
+        kind: "cpu",
+        numCPU: 4,
+        coresPerSocket: 2,
+      }),
+    ).toThrow(/coeurs par socket/);
+  });
+  it("reads a missing or 0 numCoresPerSocket as 0", async () => {
+    const p = {
+      "runtime.powerState": "poweredOff",
+      "config.template": "false",
+      "config.hardware.numCPU": "2",
+      "config.hardware.numCoresPerSocket": "0",
+      "config.hardware.memoryMB": "2048",
+      "config.hardware.device": DEVICES,
+    };
+    expect((await readVmState(sess(p), "vm-14")).coresPerSocket).toBe(0);
   });
   it("refuses a template", () => {
     expect(() => buildReconfigSpec(state({ template: true }), { kind: "memory", memoryMB: 4096 })).toThrow(/modele/);
