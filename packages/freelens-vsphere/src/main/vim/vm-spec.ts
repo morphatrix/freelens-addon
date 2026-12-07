@@ -3,7 +3,7 @@ import { isIsoPath, isMoRef } from "../../common/validate";
 import { child, children, text, xmlEscape } from "../../common/xml";
 import { fetchPropNodes, fetchProps } from "./props";
 
-import type { VmCdrom, VmChange, VmDisk, VmHardware, VmNic, VmNicNetwork } from "../../common/types";
+import type { VmCdrom, VmChange, VmDisk, VmHardware, VmNic, VmNicNetwork, VmQuestion } from "../../common/types";
 import type { XmlNode } from "../../common/xml";
 import type { VimCaller } from "./inventory";
 
@@ -17,6 +17,8 @@ export interface VmState {
   cpuHotAdd: boolean;
   memoryHotAdd: boolean;
   devices: XmlNode[];
+  /** runtime.question, when the VM waits for an answer. */
+  question?: VmQuestion;
 }
 
 /** A network resolved in vCenter and checked visible to the host of the VM. */
@@ -69,11 +71,20 @@ const STATE_PROPS = [
   "config.cpuHotAddEnabled",
   "config.memoryHotAddEnabled",
   "config.hardware.device",
+  "runtime.question",
 ];
 
 const xsiOf = (d: XmlNode): string => d.attrs.xsiType ?? "";
 const int = (n: XmlNode, name: string): number => Number.parseInt(text(n, name) ?? "", 10);
 const isTrue = (n: XmlNode | undefined, name: string): boolean => (n ? text(n, name)?.trim() === "true" : false);
+
+function questionOf(n: XmlNode | undefined): VmQuestion | undefined {
+  if (!n) return undefined;
+  const id = text(n, "id")?.trim();
+  if (!id) return undefined;
+  const choices = children(child(n, "choice") ?? n, "choiceInfo").map((c) => (text(c, "label") ?? "").trim());
+  return { id, text: (text(n, "text") ?? "").trim(), choices: choices.filter((c) => c !== "") };
+}
 
 /** Reads CPU, memory, hot-add flags, power state and the device list of a VM. */
 export async function readVmState(s: VimCaller, vmId: string): Promise<VmState> {
@@ -82,6 +93,7 @@ export async function readVmState(s: VimCaller, vmId: string): Promise<VmState> 
   const numCPU = Number.parseInt(t("config.hardware.numCPU"), 10);
   const memoryMB = Number.parseInt(t("config.hardware.memoryMB"), 10);
   if (!Number.isFinite(numCPU) || !Number.isFinite(memoryMB)) throw new Error("materiel de la VM illisible");
+  const question = questionOf(p.get("runtime.question"));
   return {
     poweredOn: t("runtime.powerState") === "poweredOn",
     template: t("config.template") === "true",
@@ -91,6 +103,7 @@ export async function readVmState(s: VimCaller, vmId: string): Promise<VmState> 
     cpuHotAdd: t("config.cpuHotAddEnabled") === "true",
     memoryHotAdd: t("config.memoryHotAddEnabled") === "true",
     devices: p.get("config.hardware.device")?.children ?? [],
+    ...(question ? { question } : {}),
   };
 }
 
@@ -152,6 +165,7 @@ export function hardwareOf(st: VmState): VmHardware {
     disks,
     nics,
     cdroms,
+    ...(st.question ? { question: st.question } : {}),
   };
 }
 

@@ -301,6 +301,9 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
         {btn("Monter un ISO", VM_PRIVILEGE.setCdMedia, () => open({ k: "iso", key: c.key }, c.iso ?? ""))}
         {c.iso !== undefined &&
           btn("Éjecter", VM_PRIVILEGE.setCdMedia, () => void apply("Éjecter", { kind: "cdEject", key: c.key }))}
+        {hw.poweredOn && (
+          <span style={{ color: "var(--textColorSecondary)" }}>VM allumée : l’invité peut verrouiller le lecteur</span>
+        )}
       </div>
       {mode.k === "iso" && mode.key === c.key && (
         <MiniForm
@@ -323,6 +326,13 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
   return (
     <div style={{ marginBottom: 16 }}>
       {error !== null && <div style={{ color: "var(--colorError)", marginBottom: 8 }}>{error}</div>}
+      {hw.question !== undefined && (
+        <div role="alert" style={{ color: "var(--colorWarning)", marginBottom: 8 }}>
+          La VM attend une réponse : {hw.question.text}
+          {hw.question.choices.length > 0 ? ` (${hw.question.choices.join(" / ")})` : ""} ; répondez dans le vSphere
+          Client.
+        </div>
+      )}
       <div style={rowStyle}>
         <span>
           CPU : {hw.numCPU} vCPU ({hw.coresPerSocket} cœur{hw.coresPerSocket > 1 ? "s" : ""} par socket)

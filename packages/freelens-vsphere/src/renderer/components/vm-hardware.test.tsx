@@ -96,6 +96,25 @@ const submit = (label: string) =>
   screen.getAllByText(label).find((b) => (b as HTMLButtonElement).type === "submit") as HTMLButtonElement;
 
 describe("VmHardwareSection", () => {
+  it("warns about a pending VM question and the locked CD hint when powered on", async () => {
+    setup(
+      hardware({
+        poweredOn: true,
+        question: { id: "7", text: "CD door locked", choices: ["Cancel", "Yes"] },
+        cdroms: [{ key: 16000, label: "CD/DVD drive 1", iso: "[ds] a/x.iso", connected: true }],
+      }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /La VM attend une réponse : CD door locked.*vSphere/,
+    );
+    expect(screen.getByText(/l’invité peut verrouiller le lecteur/)).toBeTruthy();
+  });
+  it("shows no CD hint and no warning when powered off", async () => {
+    setup(hardware({ cdroms: [{ key: 16000, label: "CD/DVD drive 1", connected: false }] }));
+    await screen.findByText(/CD\/DVD drive 1/);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/verrouiller le lecteur/)).toBeNull();
+  });
   it("shows the hardware read from main", async () => {
     setup();
     expect(await screen.findByText("CPU : 2 vCPU (1 cœur par socket)")).toBeTruthy();

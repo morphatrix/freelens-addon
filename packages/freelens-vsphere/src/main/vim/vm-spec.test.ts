@@ -428,3 +428,26 @@ describe("buildCreateSpec by guest family", () => {
     }
   });
 });
+
+describe("runtime.question", () => {
+  const props = {
+    "runtime.powerState": "poweredOn",
+    "config.template": "false",
+    "config.hardware.numCPU": "2",
+    "config.hardware.numCoresPerSocket": "2",
+    "config.hardware.memoryMB": "2048",
+    "config.cpuHotAddEnabled": "false",
+    "config.memoryHotAddEnabled": "false",
+    "config.hardware.device": DEVICES,
+  };
+  const q =
+    `<id>7</id><text>The guest has locked the CD-ROM door</text><choice><choiceInfo><key>0</key><label>Cancel</label></choiceInfo>` +
+    `<choiceInfo><key>1</key><label>Yes</label></choiceInfo><defaultIndex>0</defaultIndex></choice>`;
+  it("is read with the hardware", async () => {
+    const hw = await readVmHardware(sess({ ...props, "runtime.question": q }), "vm-14");
+    expect(hw.question).toEqual({ id: "7", text: "The guest has locked the CD-ROM door", choices: ["Cancel", "Yes"] });
+  });
+  it("is absent without a question", async () => {
+    expect((await readVmHardware(sess(props), "vm-14")).question).toBeUndefined();
+  });
+});

@@ -232,6 +232,12 @@ export interface VmCdrom {
   iso?: string;
   connected: boolean;
 }
+/** Question the VM waits an answer for (runtime.question), such as a locked CD door. */
+export interface VmQuestion {
+  id: string;
+  text: string;
+  choices: string[];
+}
 /** Editable hardware of a VM, read from vCenter. */
 export interface VmHardware {
   poweredOn: boolean;
@@ -244,6 +250,8 @@ export interface VmHardware {
   disks: VmDisk[];
   nics: VmNic[];
   cdroms: VmCdrom[];
+  /** Pending VM question; absent when none. */
+  question?: VmQuestion;
 }
 
 /** One hardware change, validated again in main; device keys are re-checked against the VM. */
