@@ -1,5 +1,12 @@
 export const DEFAULT_PVE_PORT = 8006;
 
+/** Another node of the same cluster, learned from the entered node, always pinned on its fingerprint. */
+export interface HostFallback {
+  node: string;
+  address: string;
+  fingerprint: string;
+}
+
 export interface HostConfig {
   id: string;
   name: string;
@@ -7,6 +14,9 @@ export interface HostConfig {
   port: number;
   tokenId: string;
   tlsFingerprint?: string;
+  fallbacks?: HostFallback[];
+  /** Cluster node name of the entered address. */
+  primaryNode?: string;
 }
 
 export type HostDraft = Omit<HostConfig, "id"> & { id?: string; tokenSecret?: string };
@@ -16,6 +26,8 @@ export interface HostState {
   status: "connecting" | "up" | "down";
   error?: string;
   version?: string;
+  /** Name of the fallback node serving the host, when one is active. */
+  via?: string;
 }
 
 export type ResourceType = "node" | "qemu" | "lxc" | "storage";

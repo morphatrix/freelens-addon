@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { isPort, isTokenId } from "../../common/validate";
+import { isNodeName, isPort, isTokenId } from "../../common/validate";
 
-import type { HostConfig } from "../../common/types";
+import type { HostConfig, HostFallback } from "../../common/types";
 
-const FINGERPRINT = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
+export const FINGERPRINT = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
 
 /** Returns the whitelisted fields of a valid entry, or undefined. Nothing else is carried over. */
 function parseHost(raw: unknown): HostConfig | undefined {
@@ -21,10 +21,38 @@ function parseHost(raw: unknown): HostConfig | undefined {
   return pick({ ...h } as unknown as HostConfig);
 }
 
+const MAX_FALLBACKS = 64;
+
+/** Keeps the valid entries of a raw fallback list; an invalid one is dropped. */
+function cleanFallbacks(raw: unknown): HostFallback[] {
+  if (!Array.isArray(raw)) return [];
+  const out: HostFallback[] = [];
+  for (const e of raw) {
+    if (out.length >= MAX_FALLBACKS) break;
+    if (typeof e !== "object" || e === null) continue;
+    const { node, address, fingerprint } = e as Record<string, unknown>;
+    if (!isNodeName(node)) continue;
+    if (typeof address !== "string" || !address || address.length > 255) continue;
+    if (typeof fingerprint !== "string" || !FINGERPRINT.test(fingerprint)) continue;
+    out.push({ node, address, fingerprint });
+  }
+  return out;
+}
+
 /** Whitelist of the persisted fields. */
 function pick(h: HostConfig): HostConfig {
   const { id, name, address, port, tokenId, tlsFingerprint } = h;
-  return { id, name, address, port, tokenId, ...(tlsFingerprint ? { tlsFingerprint } : {}) };
+  const fallbacks = cleanFallbacks(h.fallbacks);
+  return {
+    id,
+    name,
+    address,
+    port,
+    tokenId,
+    ...(tlsFingerprint ? { tlsFingerprint } : {}),
+    ...(fallbacks.length ? { fallbacks } : {}),
+    ...(isNodeName(h.primaryNode) ? { primaryNode: h.primaryNode } : {}),
+  };
 }
 
 /**
@@ -79,18 +107,33 @@ export class HostRegistry {
     const host = pick(h);
     return this.change(() =>
       this.get(host.id) ? this.hosts.map((x) => (x.id === host.id ? host : x)) : [...this.hosts, host],
-    );
+    ).then(() => undefined);
   }
 
   delete(id: string): Promise<void> {
-    return this.change(() => this.hosts.filter((h) => h.id !== id));
+    return this.change(() => this.hosts.filter((h) => h.id !== id)).then(() => undefined);
   }
 
-  private change(compute: () => HostConfig[]): Promise<void> {
+  /** Stores the learned cluster nodes. Resolves false, without writing, when the host is unknown or nothing changed. */
+  setLearned(id: string, primaryNode: string | undefined, fallbacks: HostFallback[]): Promise<boolean> {
+    return this.change(() => {
+      const current = this.get(id);
+      if (!current) return undefined;
+      const { fallbacks: _f, primaryNode: _p, ...rest } = current;
+      const next = pick({ ...rest, ...(primaryNode ? { primaryNode } : {}), fallbacks });
+      if (JSON.stringify(next) === JSON.stringify(current)) return undefined;
+      return this.hosts.map((h) => (h.id === id ? next : h));
+    });
+  }
+
+  /** compute returns the new list, or undefined for no change (nothing is written, resolves false). */
+  private change(compute: () => HostConfig[] | undefined): Promise<boolean> {
     const run = this.queue.then(async () => {
       const next = compute();
+      if (!next) return false;
       await this.write(next);
       this.hosts = next;
+      return true;
     });
     this.queue = run.catch(() => undefined);
     return run;
