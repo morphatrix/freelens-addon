@@ -55,13 +55,25 @@ function harness(
     get: (id: string) => hosts.get(id),
     save: async (h: HostConfig) => void hosts.set(h.id, h),
     delete: async (id: string) => void hosts.delete(id),
-    setLearned: vi.fn(async (id: string, primaryNode: string | undefined, fallbacks: HostConfig["fallbacks"]) => {
-      const h = hosts.get(id);
-      if (!h) return false;
-      const { fallbacks: _f, primaryNode: _p, ...rest } = h;
-      hosts.set(id, { ...rest, ...(primaryNode ? { primaryNode } : {}), ...(fallbacks?.length ? { fallbacks } : {}) });
-      return true;
-    }),
+    setLearned: vi.fn(
+      async (
+        id: string,
+        expected: Pick<HostConfig, "address" | "port" | "tokenId">,
+        primaryNode: string | undefined,
+        fallbacks: HostConfig["fallbacks"],
+      ) => {
+        const h = hosts.get(id);
+        if (!h) return false;
+        if (h.address !== expected.address || h.port !== expected.port || h.tokenId !== expected.tokenId) return false;
+        const { fallbacks: _f, primaryNode: _p, ...rest } = h;
+        hosts.set(id, {
+          ...rest,
+          ...(primaryNode ? { primaryNode } : {}),
+          ...(fallbacks?.length ? { fallbacks } : {}),
+        });
+        return true;
+      },
+    ),
   } as unknown as IpcDeps["registry"];
   const secretStore = {
     getTokenSecret: async (id: string) => {
@@ -92,7 +104,8 @@ function harness(
   };
   const closeDetachedConsoles = vi.fn();
   const consoleDetach = vi.fn(async () => undefined);
-  const transports = createTransports(registry, secretStore, createTransport);
+  const warn = vi.fn();
+  const transports = createTransports(registry, secretStore, createTransport, warn);
   const deps: IpcDeps = {
     closeDetachedConsoles,
     consoleDetach,
@@ -127,6 +140,7 @@ function harness(
     consoleDetach,
     registry,
     transports,
+    warn,
   };
 }
 
@@ -1382,7 +1396,12 @@ describe("failover wiring", () => {
     await h.call(IPC.hostsSave, draft());
     expect(h.transports.active("gen-id")).toBeUndefined();
     await h.transports.maintain("gen-id");
-    expect(h.registry.setLearned).toHaveBeenCalledWith("gen-id", "pve1", [PVE2]);
+    expect(h.registry.setLearned).toHaveBeenCalledWith(
+      "gen-id",
+      { address: "10.0.0.20", port: 8006, tokenId: "root@pam!freelens" },
+      "pve1",
+      [PVE2],
+    );
     expect(h.hosts.get("gen-id")).toMatchObject({ primaryNode: "pve1", fallbacks: [PVE2] });
     expect(h.transports.active("gen-id")).toMatchObject({ address: "10.0.0.20", primary: true });
 
@@ -1391,6 +1410,7 @@ describe("failover wiring", () => {
     const t = await h.transports.get("gen-id");
     await t.request("GET", "/version");
     expect(h.transports.active("gen-id")).toEqual({ node: "pve2", address: "10.0.0.21", primary: false });
+    expect(h.transports.warning("gen-id")).toBeUndefined();
 
     // On a fallback, maintain does not learn, it tries the entered node.
     const learned = vi.mocked(h.registry.setLearned).mock.calls.length;
@@ -1428,6 +1448,61 @@ describe("failover wiring", () => {
     await expect(Promise.all([a, b])).resolves.toEqual([undefined, undefined]);
     expect(statusReads).toBe(1);
     await expect(h.transports.maintain("unknown")).resolves.toBeUndefined();
+  });
+
+  it("maintain logs a failure with the host id and message only", async () => {
+    const h = harness({
+      request: (_m, p) => {
+        if (p === "/cluster/status") return [{ type: "node", name: "pve1", ip: "10.0.0.20", online: 1, local: 1 }];
+        return { version: "8.2" };
+      },
+    });
+    await h.call(IPC.hostsSave, draft());
+    // The registry write fails with a message quoting a fingerprint: logged without it.
+    vi.mocked(h.registry.setLearned).mockRejectedValueOnce(new Error(`ecriture refusee ${FP2}`));
+    await h.transports.maintain("gen-id");
+    expect(h.warn.mock.calls).toEqual([["failover maintenance failed for host gen-id: ecriture refusee ***"]]);
+    // The secret cannot be read: logged, and the secret value never appears.
+    h.transports.invalidate("gen-id");
+    h.secrets.delete("gen-id");
+    await h.transports.maintain("gen-id");
+    expect(h.warn.mock.calls[1]).toEqual([
+      "failover maintenance failed for host gen-id: no token secret for host gen-id",
+    ]);
+    expect(h.warn.mock.calls.flat().join("\n")).not.toContain(SECRET);
+    // A maintenance that succeeds logs nothing.
+    const ok = harness();
+    await ok.call(IPC.hostsSave, draft());
+    await ok.transports.maintain("gen-id");
+    expect(ok.warn).not.toHaveBeenCalled();
+  });
+
+  it("maintain does not learn into an endpoint re-pointed during the read", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const h = harness({
+      request: async (_m, p) => {
+        if (p === "/cluster/status") {
+          await gate;
+          return [
+            { type: "node", name: "pve1", ip: "10.0.0.20", online: 1, local: 1 },
+            { type: "node", name: "pve2", ip: "10.0.0.21", online: 1, local: 0 },
+          ];
+        }
+        if (p === "/nodes/pve2/certificates/info") return [{ filename: "pve-ssl.pem", fingerprint: FP2 }];
+        return { version: "8.2" };
+      },
+    });
+    await h.call(IPC.hostsSave, draft());
+    const run = h.transports.maintain("gen-id");
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    await h.call(IPC.hostsSave, draft({ id: "gen-id", address: "10.0.0.30", tokenSecret: "new" }));
+    release();
+    await run;
+    expect(h.registry.setLearned).toHaveBeenCalledTimes(1);
+    await expect(vi.mocked(h.registry.setLearned).mock.results[0].value).resolves.toBe(false);
+    expect(h.hosts.get("gen-id")).toMatchObject({ address: "10.0.0.30" });
+    expect(h.hosts.get("gen-id")).not.toHaveProperty("fallbacks");
   });
 
   it("hostAddress follows the active node", async () => {

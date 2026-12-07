@@ -28,6 +28,8 @@ export interface HostState {
   version?: string;
   /** Name of the fallback node serving the host, when one is active. */
   via?: string;
+  /** Certificate changes seen on the host's other nodes while it is up, in French (e.g. "pve2 : certificat change"). */
+  warning?: string;
 }
 
 export type ResourceType = "node" | "qemu" | "lxc" | "storage";

@@ -124,12 +124,29 @@ describe("HostRegistry fallbacks", () => {
   it("setLearned writes only on change", async () => {
     const reg = new HostRegistry(file, () => undefined);
     await reg.save(host());
-    expect(await reg.setLearned("pve1", "pve1", [fb])).toBe(true);
+    expect(await reg.setLearned("pve1", host(), "pve1", [fb])).toBe(true);
     const before = (await stat(file)).mtimeMs;
     await new Promise((r) => setTimeout(r, 20));
-    expect(await reg.setLearned("pve1", "pve1", [fb])).toBe(false);
+    expect(await reg.setLearned("pve1", host(), "pve1", [fb])).toBe(false);
     expect((await stat(file)).mtimeMs).toBe(before);
-    expect(await reg.setLearned("nope", "pve1", [fb])).toBe(false);
+    expect(await reg.setLearned("nope", host(), "pve1", [fb])).toBe(false);
     expect(reg.get("pve1")?.fallbacks).toEqual([fb]);
+  });
+
+  it("setLearned does not write over an endpoint change queued before it", async () => {
+    const reg = new HostRegistry(file, () => undefined);
+    await reg.save(host());
+    // Both queued while the learning read the old endpoint: the re-point runs first.
+    const moved = reg.save(host({ address: "10.9.9.9" }));
+    const learned = reg.setLearned("pve1", host(), "pve1", [fb]);
+    await moved;
+    await expect(learned).resolves.toBe(false);
+    expect(reg.get("pve1")).toEqual(host({ address: "10.9.9.9" }));
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual([host({ address: "10.9.9.9" })]);
+    for (const over of [{ port: 8007 }, { tokenId: "other@pam!x" }]) {
+      await reg.save(host(over));
+      expect(await reg.setLearned("pve1", host(), "pve1", [fb])).toBe(false);
+      expect(reg.get("pve1")).not.toHaveProperty("fallbacks");
+    }
   });
 });

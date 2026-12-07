@@ -18,6 +18,8 @@ export interface HostWatcherDeps {
   maintain?(hostId: string): Promise<void>;
   /** Name of the fallback node serving the host, undefined on the entered node. */
   via?(hostId: string): string | undefined;
+  /** Certificate changes seen on the host's other nodes, undefined when there is none. */
+  warning?(hostId: string): string | undefined;
 }
 
 const SELECTED_INTERVAL_MS = 5000;
@@ -257,7 +259,7 @@ export class HostWatcher {
       }
       if (!this.current(rt, gen)) return;
       this.setUp(rt, version);
-      // After the reads, so the state is not held back; the active node may change, so via is read again.
+      // After the reads, so the state is not held back; the active node may change, so via and warning are read again.
       if (await this.maintain(rt)) {
         if (this.current(rt, gen) && rt.state.status === "up") this.setUp(rt, version);
       }
@@ -275,7 +277,14 @@ export class HostWatcher {
   private setUp(rt: Runtime, version: string | undefined): void {
     const id = rt.host.id;
     const via = this.deps.via?.(id);
-    this.setState(rt, { hostId: id, status: "up", ...(version ? { version } : {}), ...(via ? { via } : {}) });
+    const warning = this.deps.warning?.(id);
+    this.setState(rt, {
+      hostId: id,
+      status: "up",
+      ...(version ? { version } : {}),
+      ...(via ? { via } : {}),
+      ...(warning ? { warning } : {}),
+    });
   }
 
   /** Runs the maintenance when due (first success, then every 5 min). True when it ran. Never throws. */

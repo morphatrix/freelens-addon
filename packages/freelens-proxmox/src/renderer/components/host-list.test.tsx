@@ -6,7 +6,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("@freelensapp/extensions", () => ({
   Renderer: {
     Component: {
-      Icon: () => <span />,
+      Icon: ({ material, tooltip, style }: { material?: string; tooltip?: string; style?: object }) => (
+        <span data-material={material} title={tooltip} style={style} />
+      ),
       Menu: ({ children }: { children?: unknown }) => <div>{children as never}</div>,
       MenuItem: ({ children }: { children?: unknown }) => <div>{children as never}</div>,
       ConfirmDialog: { open: vi.fn() },
@@ -43,5 +45,40 @@ describe("HostList", () => {
   it("shows nothing when the entered node is active", () => {
     render(<HostList store={hostStore({ status: "up" })} onAdd={() => {}} onEdit={() => {}} />);
     expect(screen.queryByText(/via/)).toBeNull();
+  });
+
+  const statusIcon = (container: HTMLElement) => container.querySelector('[data-material="circle"]') as HTMLElement;
+
+  it("shows a certificate warning in the status tooltip with the warning color", () => {
+    const { container } = render(
+      <HostList
+        store={hostStore({ status: "up", via: "pve3", warning: "pve2 : certificat change" })}
+        onAdd={() => {}}
+        onEdit={() => {}}
+      />,
+    );
+    const icon = statusIcon(container);
+    expect(icon.title).toBe("pve2 : certificat change");
+    expect(icon.style.color).toBe("var(--colorWarning)");
+  });
+
+  it("keeps the success color and status tooltip without a warning", () => {
+    const { container } = render(<HostList store={hostStore({ status: "up" })} onAdd={() => {}} onEdit={() => {}} />);
+    const icon = statusIcon(container);
+    expect(icon.title).toBe("up");
+    expect(icon.style.color).toBe("var(--colorSuccess)");
+  });
+
+  it("a down host keeps its error and color even with a stale warning", () => {
+    const { container } = render(
+      <HostList
+        store={hostStore({ status: "down", error: "connect ECONNREFUSED", warning: "pve2 : certificat change" })}
+        onAdd={() => {}}
+        onEdit={() => {}}
+      />,
+    );
+    const icon = statusIcon(container);
+    expect(icon.title).toBe("connect ECONNREFUSED");
+    expect(icon.style.color).toBe("var(--colorError)");
   });
 });

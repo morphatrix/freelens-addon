@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { failureKind, PveError } from "./client";
 import { createFailoverTransport, DOWN_COOLDOWN_MS, PROBE_TIMEOUT_MS } from "./failover";
 
@@ -92,6 +92,10 @@ function setup(list: NodeEndpoint[] = fallbacks) {
 const primaryDown = (kind: FailureKind) => (call: Call) => (call.probe ? fail("connect") : fail(kind));
 
 describe("createFailoverTransport", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("uses the entered node while it answers", async () => {
     const { c, t } = setup();
     await expect(t.request("GET", "/nodes")).resolves.toBe("10.0.0.1/nodes");
@@ -206,8 +210,8 @@ describe("createFailoverTransport", () => {
     c.behaviour.set("10.0.0.1", primaryDown("connect"));
     const results = await Promise.all([t.request("GET", "/a"), t.request("GET", "/b"), t.request("GET", "/c")]);
     expect(results).toEqual(["10.0.0.2/a", "10.0.0.2/b", "10.0.0.2/c"]);
-    expect(c.calls.filter((x) => x.probe)).toHaveLength(1);
-    expect(c.on("10.0.0.3", true)).toHaveLength(0);
+    // One scan: every candidate probed once, in parallel, whatever the number of waiters.
+    expect(c.calls.filter((x) => x.probe).map((x) => x.address)).toEqual(["10.0.0.2", "10.0.0.3"]);
     expect(c.on("10.0.0.1")).toHaveLength(3);
   });
 
@@ -236,6 +240,116 @@ describe("createFailoverTransport", () => {
     c.behaviour.set("10.0.0.1", ok);
     await expect(t.request("GET", "/nodes")).resolves.toBe("10.0.0.1/nodes");
     expect(t.active().primary).toBe(true);
+  });
+
+  it("scans 20 black-holed fallbacks in one probe round, then fails fast for 60 s from the scan end", async () => {
+    vi.useFakeTimers();
+    const c = cluster();
+    const list: NodeEndpoint[] = Array.from({ length: 20 }, (_, i) => ({
+      node: `pve${i + 2}`,
+      address: `10.0.1.${i + 2}`,
+      tlsFingerprint: `AA:${i + 2}`,
+    }));
+    // Every probe hangs until its 3 s timeout; the entered node refuses requests at once.
+    const blackHole = () =>
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new PveError("timeout apres 3000 ms", undefined, "connect")), PROBE_TIMEOUT_MS),
+      );
+    c.behaviour.set("10.0.0.1", (call) => (call.probe ? blackHole() : fail("connect")));
+    for (const f of list) c.behaviour.set(f.address, blackHole);
+    const t = createFailoverTransport({
+      primary: { node: "pve1", address: "10.0.0.1" },
+      fallbacks: list,
+      port: 8006,
+      tokenId: "root@pam!app",
+      secret: "s3cret",
+      create: c.create,
+      now: () => Date.now(),
+    });
+    /** Starts a request and returns how long it waited (ms) once settled, with its failure kind. */
+    const timed = (start = Date.now()) => {
+      const out: { ms?: number; kind?: FailureKind } = {};
+      void t.request("GET", "/cluster/resources").catch((e: unknown) => {
+        out.ms = Date.now() - start;
+        out.kind = failureKind(e);
+      });
+      return out;
+    };
+
+    const first = timed();
+    await vi.advanceTimersByTimeAsync(PROBE_TIMEOUT_MS);
+    expect(first.kind).toBe("connect");
+    expect(first.ms).toBeLessThanOrEqual(PROBE_TIMEOUT_MS);
+    // One round: the 20 fallbacks probed once each, in parallel.
+    expect(c.calls.filter((x) => x.probe)).toHaveLength(20);
+    const scanEnd = Date.now();
+    const before = c.calls.length;
+
+    // One request every 5 s: all fail at once with no transport call until 60 s after the scan end.
+    while (Date.now() + 5000 < scanEnd + DOWN_COOLDOWN_MS) {
+      await vi.advanceTimersByTimeAsync(5000);
+      const r = timed();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(r).toEqual({ ms: 0, kind: "connect" });
+    }
+    expect(c.calls.length).toBe(before);
+
+    // Then one new scan of every node, entered node first, again one probe round.
+    await vi.advanceTimersByTimeAsync(scanEnd + DOWN_COOLDOWN_MS - Date.now());
+    const again = timed();
+    const joined = timed();
+    await vi.advanceTimersByTimeAsync(PROBE_TIMEOUT_MS);
+    expect(again.ms).toBeLessThanOrEqual(PROBE_TIMEOUT_MS);
+    expect(joined.ms).toBeLessThanOrEqual(PROBE_TIMEOUT_MS);
+    const scan = c.calls.slice(before);
+    expect(scan.every((x) => x.probe)).toBe(true);
+    expect(scan.map((x) => x.address)).toEqual(["10.0.0.1", ...list.map((f) => f.address)]);
+  });
+
+  it("prefers the first candidate in order when several answer", async () => {
+    const { c, t } = setup();
+    c.behaviour.set("10.0.0.1", primaryDown("connect"));
+    // pve2 answers last but comes first in the list.
+    c.behaviour.set("10.0.0.2", (call) => (call.probe ? new Promise((r) => setTimeout(() => r("8.3"), 20)) : ok(call)));
+    await expect(t.request("GET", "/nodes")).resolves.toBe("10.0.0.2/nodes");
+    expect(c.on("10.0.0.3", true)).toHaveLength(1);
+    expect(t.active().node).toBe("pve2");
+  });
+
+  it("reports a changed certificate in the warning while another node serves", async () => {
+    const { c, t } = setup();
+    expect(t.warning()).toBeUndefined();
+    c.behaviour.set("10.0.0.1", primaryDown("connect"));
+    c.behaviour.set("10.0.0.2", () => fail("tls", "certificat change, empreinte BB"));
+    await expect(t.request("GET", "/nodes")).resolves.toBe("10.0.0.3/nodes");
+    expect(t.warning()).toBe("pve2 : certificat change");
+
+    // The entered node comes back with a certificate that does not match: no return, and said so.
+    c.behaviour.set("10.0.0.1", () => fail("tls", "certificat change, empreinte CC"));
+    await expect(t.tryPrimary()).resolves.toBe(false);
+    expect(t.active().node).toBe("pve3");
+    expect(t.warning()).toBe("pve1 : certificat change, retour impossible ; pve2 : certificat change");
+
+    // The entered node answers with its certificate again: its note goes.
+    c.behaviour.set("10.0.0.1", ok);
+    await expect(t.tryPrimary()).resolves.toBe(true);
+    expect(t.warning()).toBe("pve2 : certificat change");
+
+    // pve2 answers with its pin in a later scan: cleared.
+    c.behaviour.set("10.0.0.2", ok);
+    c.behaviour.set("10.0.0.1", primaryDown("connect"));
+    c.advance(DOWN_COOLDOWN_MS);
+    await expect(t.request("GET", "/nodes")).resolves.toBe("10.0.0.2/nodes");
+    expect(t.warning()).toBeUndefined();
+
+    // A node dropped by setFallbacks takes its note with it.
+    const s = setup();
+    s.c.behaviour.set("10.0.0.1", primaryDown("connect"));
+    s.c.behaviour.set("10.0.0.2", () => fail("tls"));
+    await s.t.request("GET", "/nodes");
+    expect(s.t.warning()).toBe("pve2 : certificat change");
+    s.t.setFallbacks([fallbacks[1]]);
+    expect(s.t.warning()).toBeUndefined();
   });
 
   it("never replays websockets but switches for the next one", async () => {

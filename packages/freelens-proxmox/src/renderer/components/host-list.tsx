@@ -34,6 +34,8 @@ export function ViaNode({ via }: { via?: string }) {
 function HostItem({ host, state, selected, onSelect, onEdit, onDelete }: HostItemProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const id = domId(host.id);
+  // A certificate change seen on another node: the host serves, but the user must know.
+  const warned = state?.status === "up" && !!state.warning;
   return (
     <>
       <div
@@ -52,8 +54,8 @@ function HostItem({ host, state, selected, onSelect, onEdit, onDelete }: HostIte
         <Icon
           material="circle"
           size={10}
-          style={{ color: hostStatusColor(state?.status) }}
-          tooltip={state?.error ?? state?.status ?? "connecting"}
+          style={{ color: warned ? "var(--colorWarning)" : hostStatusColor(state?.status) }}
+          tooltip={state?.error ?? (warned ? state.warning : undefined) ?? state?.status ?? "connecting"}
         />
         <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{host.name}</span>
         <ViaNode via={state?.via} />

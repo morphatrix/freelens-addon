@@ -54,7 +54,7 @@ export default class ProxmoxMain extends Main.LensExtension {
     const registry = new HostRegistry(join(await this.getExtensionFileFolder(), "hosts.json"), warn);
     await registry.load();
     const secrets = new HostSecrets(Common.Credentials.forExtension(this));
-    const transports = createTransports(registry, secrets);
+    const transports = createTransports(registry, secrets, undefined, warn);
     const index = new SearchIndex();
     const watcher = new HostWatcher({
       hosts: () => registry.list(),
@@ -66,6 +66,7 @@ export default class ProxmoxMain extends Main.LensExtension {
         const a = transports.active(id);
         return a && !a.primary ? (a.node ?? a.address) : undefined;
       },
+      warning: transports.warning,
     });
     this.watcher = watcher;
     const consoles = new ConsoleManager({ transport: transports.get, emit });

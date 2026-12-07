@@ -5,7 +5,7 @@ import tls from "node:tls";
 import zlib from "node:zlib";
 import WebSocket from "ws";
 import { MAX_FRAME_BYTES } from "../../common/validate";
-import { defaultCa, normalizeFingerprint, serverName } from "./tls";
+import { defaultCa, normalizeFingerprint, serverName, urlHost } from "./tls";
 import type { ClientRequest } from "node:http";
 import type { Duplex } from "node:stream";
 
@@ -44,7 +44,13 @@ function trackHandshake(req: ClientRequest | null | undefined): { done: boolean 
   return state;
 }
 
-/** Tags a transport error as a PveError. Without a completed handshake nothing was sent: connect. */
+/**
+ * Tags a transport error as a PveError. Without a completed handshake nothing was sent: connect.
+ * This holds only because every request opens its own socket (agent: false, or createConnection
+ * for a pinned node): the handshake tracked is this request's own. A keep-alive agent would reuse
+ * a socket whose handshake is long done, or fail a stale one after the bytes left, and the
+ * failover would replay a POST/PUT/DELETE tagged connect that may have reached the server.
+ */
 function classify(e: unknown, handshakeDone: boolean): PveError {
   if (e instanceof PveError && e.kind) return e;
   const code = e instanceof Error ? ((e as NodeJS.ErrnoException).code ?? "") : "";
@@ -130,7 +136,8 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
     return socket;
   };
 
-  // Shared by REST and websocket so both verify the server the same way.
+  // Shared by REST and websocket so both verify the server the same way. Never a keep-alive agent:
+  // the connect classification, and so the replay of mutations, relies on a fresh socket per request.
   const tlsOptions = (): https.RequestOptions => {
     if (pin) return { servername, createConnection: pinnedConnection };
     return { servername, ca: opts.ca ?? defaultCa(), rejectUnauthorized: true, agent: false };
@@ -141,7 +148,7 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
       if (pinInvalid) return Promise.reject(new PveError("empreinte invalide"));
       return new Promise<WebSocket>((resolve, reject) => {
         let settled = false;
-        const ws = new WebSocket(`wss://${opts.address}:${opts.port}/api2/json${path}`, protocols, {
+        const ws = new WebSocket(`wss://${urlHost(opts.address)}:${opts.port}/api2/json${path}`, protocols, {
           headers: { Authorization: authorization },
           handshakeTimeout: timeoutMs,
           maxPayload: MAX_FRAME_BYTES,

@@ -460,6 +460,7 @@ describe("HostWatcher fallback maintenance", () => {
     hosts: HostConfig[],
     transports: Record<string, PveTransport>,
     via?: () => string | undefined,
+    warning?: () => string | undefined,
   ) {
     const clock = { now: 1_000_000 };
     const maintain = vi.fn(async (_id: string) => undefined);
@@ -473,6 +474,7 @@ describe("HostWatcher fallback maintenance", () => {
       now: () => clock.now,
       maintain,
       ...(via ? { via } : {}),
+      ...(warning ? { warning } : {}),
     });
     return { w, clock, maintain, index, transport };
   }
@@ -558,6 +560,31 @@ describe("HostWatcher fallback maintenance", () => {
     via = undefined;
     await vi.advanceTimersByTimeAsync(5000);
     expect(w.states()[0]).toEqual({ hostId: "a", status: "up", version: "8.2" });
+    w.stop();
+  });
+
+  it("reports a certificate warning in the up state, also while another node serves", async () => {
+    const a = table(selectedAnswers);
+    let warning: string | undefined = "pve2 : certificat change";
+    const { w } = maintainSetup(
+      [host("a")],
+      { a: a.t },
+      () => "pve3",
+      () => warning,
+    );
+    w.start();
+    w.select("a");
+    await flush();
+    expect(w.states()[0]).toEqual({
+      hostId: "a",
+      status: "up",
+      version: "8.2",
+      via: "pve3",
+      warning: "pve2 : certificat change",
+    });
+    warning = undefined;
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(w.states()[0]).toEqual({ hostId: "a", status: "up", version: "8.2", via: "pve3" });
     w.stop();
   });
 });

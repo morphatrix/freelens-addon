@@ -673,3 +673,47 @@ describe("failure kinds", () => {
     expect(failureKind("x")).toBeUndefined();
   });
 });
+
+describe("IPv6 literal address", () => {
+  let v6: https.Server;
+  let v6port: number;
+  const seen: { url?: string; host?: string }[] = [];
+  let wss: WebSocketServer;
+
+  beforeAll(async () => {
+    v6 = https.createServer({ cert, key }, (req, res) => {
+      seen.push({ url: req.url, host: req.headers.host });
+      json(res, 200, { data: { version: "8.3" } });
+    });
+    wss = new WebSocketServer({ noServer: true });
+    v6.on("upgrade", (req, socket, head) => {
+      seen.push({ url: req.url, host: req.headers.host });
+      wss.handleUpgrade(req, socket, head, (ws) => ws.send("hello"));
+    });
+    await new Promise<void>((r) => v6.listen(0, "::1", r));
+    v6port = (v6.address() as AddressInfo).port;
+  });
+
+  afterAll(async () => {
+    for (const c of wss.clients) c.terminate();
+    wss.close();
+    v6.closeAllConnections();
+    await new Promise<void>((r) => v6.close(() => r()));
+  });
+
+  // A learned fallback: pinned on its fingerprint, addressed by its corosync IPv6.
+  const v6transport = () =>
+    createHttpsTransport({ address: "::1", port: v6port, tokenId: "a@pve!x", secret: "s3cret", tlsFingerprint: fp() });
+
+  it("reaches REST and websocket endpoints on an IPv6 fallback", async () => {
+    seen.length = 0;
+    await expect(v6transport().request("GET", "/version")).resolves.toEqual({ version: "8.3" });
+    const ws = await v6transport().openWebSocket("/nodes/n1/vncwebsocket?port=5900");
+    expect(ws.readyState).toBe(1);
+    ws.close();
+    expect(seen).toEqual([
+      { url: "/api2/json/version", host: `[::1]:${v6port}` },
+      { url: "/api2/json/nodes/n1/vncwebsocket?port=5900", host: `[::1]:${v6port}` },
+    ]);
+  });
+});

@@ -25,6 +25,8 @@ export interface FailoverTransport extends PveTransport {
   setFallbacks(fallbacks: NodeEndpoint[]): void;
   /** Probes the entered node (3 s); if it answers it becomes active. Returns true when the entered node is active afterwards. */
   tryPrimary(): Promise<boolean>;
+  /** Certificate changes seen on nodes that are not serving, in French; undefined when there is none. */
+  warning(): string | undefined;
 }
 
 export interface FailoverOptions {
@@ -47,6 +49,8 @@ interface Entry {
   probe?: PveTransport;
   downUntil: number;
   lastError?: PveError;
+  /** The last probe of this node failed on its certificate; cleared when it answers again. */
+  certChanged?: boolean;
 }
 
 const label = (e: Entry) => e.endpoint.node ?? e.endpoint.address;
@@ -62,8 +66,10 @@ export function createFailoverTransport(o: FailoverOptions): FailoverTransport {
   let fallbacks: Entry[] = [];
   let active: Entry = primary;
   let scan: Promise<Entry> | null = null;
-  /** Set when the last scan found no node; requests fail with it until the entered node's cooldown ends. */
+  /** Set when the last scan found no node; requests fail with it until exhaustedUntil. */
   let exhausted: PveError | null = null;
+  /** End of the fail-fast window, counted from the end of the scan that found no node. */
+  let exhaustedUntil = 0;
 
   const build = (e: Entry, probe: boolean): PveTransport =>
     o.create({
@@ -92,15 +98,19 @@ export function createFailoverTransport(o: FailoverOptions): FailoverTransport {
     e.downUntil = now() + DOWN_COOLDOWN_MS;
   };
 
-  const probeOk = async (e: Entry): Promise<boolean> => {
+  /** Probes a node (3 s) and records its certificate state; never throws. */
+  const probe = async (e: Entry): Promise<{ ok: true } | { ok: false; err: unknown }> => {
     try {
       await prober(e).request("GET", "/version");
-      return true;
+      e.certChanged = false;
+      return { ok: true };
     } catch (err) {
       e.lastError = toPveError(err);
-      return false;
+      e.certChanged = failureKind(err) === "tls";
+      return { ok: false, err };
     }
   };
+  const probeOk = async (e: Entry): Promise<boolean> => (await probe(e)).ok;
 
   const setFallbackList = (list: NodeEndpoint[]) => {
     const previous = new Map(fallbacks.map((e) => [e.endpoint.address, e]));
@@ -121,22 +131,28 @@ export function createFailoverTransport(o: FailoverOptions): FailoverTransport {
   };
   setFallbackList(o.fallbacks);
 
-  /** Probes candidates in order (entered node first) and activates the first that answers. */
+  /**
+   * Probes every candidate at once, so a scan lasts one probe timeout whatever the node count,
+   * and activates the first in candidate order (entered node first) that answered.
+   */
   const runScan = async (failed: Entry | undefined, ignoreCooldown: boolean): Promise<Entry> => {
+    const at = now();
+    const candidates = [primary, ...fallbacks].filter((c) => c !== failed && (ignoreCooldown || c.downUntil <= at));
+    const probes = candidates.map((c) =>
+      probe(c).then((r) => {
+        if (r.ok) c.downUntil = 0;
+        else markDown(c, r.err);
+        return r.ok;
+      }),
+    );
     const mismatches: Entry[] = [];
-    for (const c of [primary, ...fallbacks]) {
-      if (c === failed) continue;
-      if (!ignoreCooldown && c.downUntil > now()) continue;
-      try {
-        await prober(c).request("GET", "/version");
-      } catch (err) {
-        if (!c.primary && failureKind(err) === "tls") mismatches.push(c);
-        markDown(c, err);
+    for (const [i, c] of candidates.entries()) {
+      if (!(await probes[i])) {
+        if (!c.primary && c.certChanged) mismatches.push(c);
         continue;
       }
       // setFallbacks may have dropped this node while it was probed.
       if (!c.primary && !fallbacks.includes(c)) continue;
-      c.downUntil = 0;
       active = c;
       exhausted = null;
       return c;
@@ -146,6 +162,7 @@ export function createFailoverTransport(o: FailoverOptions): FailoverTransport {
     const err = new PveError(`${base.message}${suffix}`, base.status, base.kind);
     err.cause = base;
     exhausted = err;
+    exhaustedUntil = now() + DOWN_COOLDOWN_MS;
     throw err;
   };
 
@@ -162,7 +179,7 @@ export function createFailoverTransport(o: FailoverOptions): FailoverTransport {
   const current = async (): Promise<Entry> => {
     if (scan) return scan;
     if (exhausted) {
-      if (now() < primary.downUntil) throw exhausted;
+      if (now() < exhaustedUntil) throw exhausted;
       return startScan(undefined, true);
     }
     return active;
@@ -234,6 +251,12 @@ export function createFailoverTransport(o: FailoverOptions): FailoverTransport {
       active = primary;
       exhausted = null;
       return true;
+    },
+    warning() {
+      const notes: string[] = [];
+      if (primary.certChanged) notes.push(`${label(primary)} : certificat change, retour impossible`);
+      for (const e of fallbacks) if (e.certChanged) notes.push(`${label(e)} : certificat change`);
+      return notes.length ? notes.join(" ; ") : undefined;
     },
     requestRaw,
     async request<T>(method: Method, path: string, params?: Record<string, string | number | boolean>): Promise<T> {

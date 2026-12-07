@@ -114,11 +114,22 @@ export class HostRegistry {
     return this.change(() => this.hosts.filter((h) => h.id !== id)).then(() => undefined);
   }
 
-  /** Stores the learned cluster nodes. Resolves false, without writing, when the host is unknown or nothing changed. */
-  setLearned(id: string, primaryNode: string | undefined, fallbacks: HostFallback[]): Promise<boolean> {
+  /**
+   * Stores the learned cluster nodes for the endpoint they were read from. Resolves false, without
+   * writing, when the host is unknown, nothing changed, or the host no longer has the expected
+   * endpoint (checked in the queue, so a re-point queued before it wins).
+   */
+  setLearned(
+    id: string,
+    expected: Pick<HostConfig, "address" | "port" | "tokenId">,
+    primaryNode: string | undefined,
+    fallbacks: HostFallback[],
+  ): Promise<boolean> {
     return this.change(() => {
       const current = this.get(id);
       if (!current) return undefined;
+      const { address, port, tokenId } = expected;
+      if (current.address !== address || current.port !== port || current.tokenId !== tokenId) return undefined;
       const { fallbacks: _f, primaryNode: _p, ...rest } = current;
       const next = pick({ ...rest, ...(primaryNode ? { primaryNode } : {}), fallbacks });
       if (JSON.stringify(next) === JSON.stringify(current)) return undefined;

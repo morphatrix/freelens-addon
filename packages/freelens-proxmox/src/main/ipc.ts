@@ -112,6 +112,7 @@ export interface IpcDeps {
 }
 
 const FINGERPRINT = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
+const FINGERPRINT_ANY = /([0-9A-F]{2}:){31}[0-9A-F]{2}/gi;
 const LOG_LIMIT = 500;
 const MAX_GUEST_NAME = 200;
 const MAX_SEARCH_LIMIT = 200;
@@ -126,6 +127,7 @@ export function createTransports(
   registry: HostRegistry,
   secrets: HostSecrets,
   create: (opts: HttpsTransportOptions) => PveTransport = createHttpsTransport,
+  warn: (message: string) => void = () => undefined,
 ) {
   const cache = new Map<string, Promise<FailoverTransport>>();
   /** The built transports, for the synchronous active() read. */
@@ -178,18 +180,21 @@ export function createTransports(
     const learned = await learnFallbacks(t, host.fallbacks ?? []);
     // Learning only from the entered node, and only for the endpoint it was read for.
     if (!learned || !t.active().primary) return;
-    const now = registry.get(hostId);
-    if (!now || !sameEndpoint(now, host)) return;
-    await registry.setLearned(hostId, learned.primaryNode, learned.fallbacks);
+    // The endpoint is checked again inside the registry queue: a re-point queued meanwhile wins.
+    const expected = { address: host.address, port: host.port, tokenId: host.tokenId };
+    if (!(await registry.setLearned(hostId, expected, learned.primaryNode, learned.fallbacks))) return;
     ready.get(hostId)?.setFallbacks(learned.fallbacks.map(toEndpoint));
   };
 
-  /** One maintenance at a time per host; errors are swallowed. */
+  /** One maintenance at a time per host; errors are logged (host id and message only) and swallowed. */
   const maintain = (hostId: string): Promise<void> => {
     const running = maintaining.get(hostId);
     if (running) return running;
     const run = runMaintain(hostId)
-      .catch(() => undefined)
+      .catch((e: unknown) => {
+        // Messages may quote a certificate fingerprint (pin mismatch): keep it out of the log.
+        warn(`failover maintenance failed for host ${hostId}: ${messageOf(e).replace(FINGERPRINT_ANY, "***")}`);
+      })
       .finally(() => {
         if (maintaining.get(hostId) === run) maintaining.delete(hostId);
       });
@@ -202,6 +207,8 @@ export function createTransports(
     invalidate,
     /** The node serving the host; undefined until its transport is built. */
     active: (hostId: string): ActiveNode | undefined => ready.get(hostId)?.active(),
+    /** Certificate changes seen on the host's other nodes; undefined until its transport is built. */
+    warning: (hostId: string): string | undefined => ready.get(hostId)?.warning(),
     maintain,
   };
 }
