@@ -1,9 +1,11 @@
 import { buildTree } from "../common/inventory";
+import { entriesFromInventory } from "../common/search";
 import { IPC } from "../common/types";
 import { createInventoryView, fetchInventory, fetchRecentTasks } from "./vim/inventory";
 import { VimFault } from "./vim/soap";
 
 import type { HostConfig, HostState, VsObject, VsTask } from "../common/types";
+import type { SearchIndex } from "./search-index";
 import type { VimSession } from "./vim/session";
 
 /** What the watcher needs of a VimSession, including its anti-lockout flags. */
@@ -27,11 +29,14 @@ export interface HostWatcherDeps {
   setTimer?(fn: () => void, ms: number): unknown;
   clearTimer?(handle: unknown): void;
   api?: WatcherApi;
+  index?: Pick<SearchIndex, "set" | "drop" | "indexedAt">;
+  now?(): number;
 }
 
 const SELECTED_INTERVAL_MS = 5000;
 const OTHER_INTERVAL_MS = 30000;
 const MAX_TASKS = 50;
+export const INDEX_INTERVAL_MS = 300_000;
 
 const CURRENT_TIME = `<CurrentTime><_this type="ServiceInstance">ServiceInstance</_this></CurrentTime>`;
 
@@ -51,6 +56,10 @@ interface Runtime {
   gen: number;
   inflight: boolean;
   rerun: boolean;
+  forceIndex: boolean;
+  /** Bumped at each force request, to tell a request made during a read from the one that read serves. */
+  forceSeq: number;
+  indexTriedAt?: number;
   timer?: unknown;
   tasks: Map<string, VsTask>;
 }
@@ -86,11 +95,13 @@ export class HostWatcher {
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
   private readonly clearTimer: (handle: unknown) => void;
   private readonly api: WatcherApi;
+  private readonly now: () => number;
 
   constructor(private readonly deps: HostWatcherDeps) {
     this.setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
     this.clearTimer = deps.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
     this.api = deps.api ?? defaultApi;
+    this.now = deps.now ?? Date.now;
   }
 
   start(): void {
@@ -122,6 +133,7 @@ export class HostWatcher {
   /** Takes the host list into account (added, changed, deleted hosts) and polls everything now. */
   async refresh(): Promise<void> {
     this.sync();
+    for (const rt of this.runtimes.values()) this.forceIndex(rt);
     await Promise.all(
       [...this.runtimes.values()].map((rt) => {
         if (rt.inflight) {
@@ -177,6 +189,7 @@ export class HostWatcher {
       this.clearTimer(rt.timer);
       rt.gen++;
       this.runtimes.delete(id);
+      this.deps.index?.drop(id);
       if (this.selected === id) this.selected = undefined;
       changed = true;
     }
@@ -191,6 +204,8 @@ export class HostWatcher {
           gen: 0,
           inflight: false,
           rerun: false,
+          forceIndex: true,
+          forceSeq: 0,
           tasks: new Map(),
         };
         this.runtimes.set(host.id, created);
@@ -200,6 +215,8 @@ export class HostWatcher {
         rt.host = host;
         rt.key = key;
         rt.gen++;
+        this.forceIndex(rt);
+        this.deps.index?.drop(host.id);
         rt.tasks = new Map();
         rt.state = { hostId: host.id, status: "connecting" };
         this.schedule(rt);
@@ -277,6 +294,26 @@ export class HostWatcher {
     return this.api.inventory(s, view);
   }
 
+  private forceIndex(rt: Runtime): void {
+    rt.forceIndex = true;
+    rt.forceSeq++;
+  }
+
+  private indexDue(rt: Runtime, index: Pick<SearchIndex, "indexedAt">): boolean {
+    if (rt.forceIndex) return true;
+    const at = index.indexedAt(rt.host.id);
+    const last = Math.max(at ?? -Infinity, rt.indexTriedAt ?? -Infinity);
+    return this.now() - last >= INDEX_INTERVAL_MS;
+  }
+
+  /** Stores a read; the force flag is cleared only if no refresh set it again while the read was in flight. */
+  private storeIndex(rt: Runtime, id: string, objs: VsObject[], seq: number): void {
+    const index = this.deps.index;
+    if (!index) return;
+    index.set(id, entriesFromInventory(id, objs), this.now());
+    if (rt.forceSeq === seq) rt.forceIndex = false;
+  }
+
   private async poll(rt: Runtime): Promise<void> {
     if (rt.inflight || !this.running || rt.state.status === "auth") return;
     rt.inflight = true;
@@ -293,13 +330,23 @@ export class HostWatcher {
       }
       if (!s.sessionKey()) await s.login();
       const sc = await s.serviceContent();
+      const index = this.deps.index;
       if (this.selected === id) {
+        const seq = rt.forceSeq;
         const objs = await this.inventory(s);
         if (!this.current(rt, gen) || this.selected !== id) return;
+        this.storeIndex(rt, id, objs, seq);
         this.safeEmit(IPC.evInventory, id, objs, buildTree(objs));
         const tasks = await this.api.tasks(s);
         if (!this.current(rt, gen) || this.selected !== id) return;
         this.safeEmit(IPC.evTasks, id, this.mergeTasks(rt, tasks));
+      } else if (index && this.indexDue(rt, index)) {
+        rt.indexTriedAt = this.now();
+        rt.forceIndex = false;
+        const seq = rt.forceSeq;
+        const objs = await this.inventory(s);
+        if (!this.current(rt, gen)) return;
+        this.storeIndex(rt, id, objs, seq);
       } else {
         await this.api.currentTime(s);
       }

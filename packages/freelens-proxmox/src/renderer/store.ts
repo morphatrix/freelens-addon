@@ -2,6 +2,7 @@ import { action, computed, observable, runInAction } from "mobx";
 import { IPC } from "../common/types";
 import { errorMessage } from "./format";
 
+import type { SearchEntry, SearchResult } from "../common/search";
 import type { GuestAction, HostConfig, HostState, PveResource, PveTask, ResourceType } from "../common/types";
 
 type HostId = string;
@@ -31,6 +32,8 @@ export class ProxmoxStore {
   @observable accessor hostsLoaded = false;
   @observable accessor loadError: string | null = null;
   @observable accessor watchError: string | null = null;
+  /** Resource to select once the list of its host arrives (opened from the search field). */
+  @observable accessor pendingOpen: { hostId: HostId; id: string } | null = null;
 
   private ipc?: IpcLike;
 
@@ -99,6 +102,7 @@ export class ProxmoxStore {
   /** Main polls the selected host only; whatever was shown for the previous one is dropped. */
   @action select(id: HostId | null): void {
     this.selectedHostId = id;
+    this.pendingOpen = null;
     this.resources = [];
     this.tasks = [];
     this.selectedResourceId = null;
@@ -123,6 +127,29 @@ export class ProxmoxStore {
 
   @action selectResource(id: string | null): void {
     this.selectedResourceId = id;
+  }
+
+  async searchVms(query: string): Promise<SearchResult> {
+    if (!this.ipc) return { hits: [], total: 0, hosts: [] };
+    return await this.ipc.invoke(IPC.vmSearch, query);
+  }
+
+  /** Selects the hit, switching host first when needed; the resource is picked once that host's list arrives. */
+  @action openSearchHit(hit: SearchEntry): void {
+    if (!this.hosts.some((h) => h.id === hit.hostId)) return;
+    this.filter = "";
+    this.typeFilter = "all";
+    if (hit.hostId === this.selectedHostId) {
+      if (this.resources.some((r) => r.id === hit.id)) {
+        this.pendingOpen = null;
+        this.selectedResourceId = hit.id;
+      } else {
+        this.pendingOpen = { hostId: hit.hostId, id: hit.id };
+      }
+      return;
+    }
+    this.select(hit.hostId);
+    this.pendingOpen = { hostId: hit.hostId, id: hit.id };
   }
 
   @action setFilter(filter: string): void {
@@ -154,6 +181,11 @@ export class ProxmoxStore {
   @action private setResources(hostId: HostId, list: PveResource[]): void {
     if (hostId !== this.selectedHostId) return;
     this.resources = list;
+    const pending = this.pendingOpen;
+    if (pending !== null && pending.hostId === hostId) {
+      this.pendingOpen = null;
+      if (list.some((r) => r.id === pending.id)) this.selectedResourceId = pending.id;
+    }
     if (this.selectedResourceId !== null && !list.some((r) => r.id === this.selectedResourceId)) {
       this.selectedResourceId = null;
     }

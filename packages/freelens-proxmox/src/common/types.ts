@@ -269,6 +269,7 @@ export const IPC = {
   hostsTest: "hosts:test",
   watchSelect: "watch:select",
   watchRefresh: "watch:refresh",
+  vmSearch: "vm:search",
   guestAction: "guest:action",
   guestConfig: "guest:config",
   guestConfigSet: "guest:config-set",

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IPC } from "../common/types";
 import { VsphereStore } from "./store";
 
+import type { SearchEntry } from "../common/search";
 import type { HostConfig, HostState, TreeNode, VsObject, VsTask } from "../common/types";
 import type { IpcLike } from "./store";
 
@@ -385,5 +386,92 @@ describe("VsphereStore", () => {
     expect(store.consoleUnavailable(vm2)).toBe("VM éteinte");
     runInAction(() => (store.privileges = { "vm-1": { "VirtualMachine.Interact.ConsoleInteract": false } }));
     expect(store.consoleUnavailable(vm1)).toBe("droit manquant : VirtualMachine.Interact.ConsoleInteract");
+  });
+
+  describe("openSearchHit", () => {
+    const hit = (hostId: string, id = "vm-1", kind: SearchEntry["kind"] = "vm"): SearchEntry => ({
+      hostId,
+      id,
+      name: "web",
+      kind,
+    });
+
+    it("selects the object on the current host and resets the filters", async () => {
+      const { ipc, store } = await setup();
+      ipc.emit(IPC.evInventory, "a", objects, tree);
+      store.setFilter("zz");
+      store.setTypeFilter("host");
+      store.selectTreeNode("domain-c1");
+      store.openSearchHit(hit("a"));
+      expect(store.selectedId).toBe("vm-1");
+      expect(store.filter).toBe("");
+      expect(store.typeFilter).toBe("all");
+      expect(store.selectedTreeId).toBeNull();
+      expect(store.pendingOpen).toBeNull();
+    });
+
+    it("opens a template", async () => {
+      const { ipc, store } = await setup();
+      ipc.emit(IPC.evInventory, "a", [{ id: "vm-7", kind: "vm", name: "tpl", template: true }], []);
+      store.openSearchHit(hit("a", "vm-7", "template"));
+      expect(store.selectedId).toBe("vm-7");
+    });
+
+    it("switches host and selects the object once its inventory arrives", async () => {
+      const { ipc, store } = await setup();
+      store.openSearchHit(hit("b", "vm-3"));
+      expect(store.selectedHostId).toBe("b");
+      expect(store.pendingOpen).toEqual({ hostId: "b", id: "vm-3" });
+      ipc.emit(IPC.evInventory, "b", objects, tree);
+      expect(store.selectedId).toBe("vm-3");
+      expect(store.pendingOpen).toBeNull();
+    });
+
+    it("gives up when the received inventory lacks the object", async () => {
+      const { ipc, store } = await setup();
+      store.openSearchHit(hit("b", "vm-99"));
+      ipc.emit(IPC.evInventory, "b", objects, tree);
+      expect(store.pendingOpen).toBeNull();
+      expect(store.selectedId).toBeNull();
+    });
+
+    it("a second hit on the selected host before its inventory arrives is applied when it arrives", async () => {
+      const { ipc, store } = await setup();
+      store.openSearchHit(hit("b", "vm-3"));
+      store.openSearchHit(hit("b", "vm-1"));
+      expect(store.pendingOpen).toEqual({ hostId: "b", id: "vm-1" });
+      ipc.emit(IPC.evInventory, "b", objects, tree);
+      expect(store.selectedId).toBe("vm-1");
+      expect(store.pendingOpen).toBeNull();
+    });
+
+    it("a manual select cancels the pending open", async () => {
+      const { store } = await setup();
+      store.openSearchHit(hit("b"));
+      store.select("a");
+      expect(store.pendingOpen).toBeNull();
+    });
+
+    it("does nothing for an unknown host", async () => {
+      const { store } = await setup();
+      store.openSearchHit(hit("absent"));
+      expect(store.selectedHostId).toBe("a");
+      expect(store.pendingOpen).toBeNull();
+    });
+  });
+
+  describe("searchVms", () => {
+    it("returns an empty result without IPC", async () => {
+      const store = new VsphereStore();
+      expect(await store.searchVms("web")).toEqual({ hits: [], total: 0, hosts: [] });
+    });
+
+    it("asks main over vm:search", async () => {
+      const { ipc, store } = await setup();
+      const result = { hits: [], total: 3, hosts: [] };
+      ipc.replies[IPC.vmSearch] = result;
+      expect(await store.searchVms("web")).toBe(result);
+      expect(ipc.invokes).toContainEqual([IPC.vmSearch, "web"]);
+    });
   });
 });

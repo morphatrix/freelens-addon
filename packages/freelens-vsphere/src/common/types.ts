@@ -481,6 +481,7 @@ export const IPC = {
   hostsUnblock: "hosts:unblock",
   watchSelect: "watch:select",
   watchRefresh: "watch:refresh",
+  vmSearch: "vm:search",
   hostsTrustVmca: "hosts:trust-vmca",
   vmAction: "vm:action",
   hostAction: "host:action",

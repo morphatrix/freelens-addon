@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { entriesFromInventory } from "../common/search";
 import { IPC } from "../common/types";
+import { SearchIndex } from "./search-index";
 import { VimFault } from "./vim/soap";
-import { HostWatcher } from "./watcher";
+import { HostWatcher, INDEX_INTERVAL_MS } from "./watcher";
 
 import type { HostConfig, HostState, TreeNode, VsObject, VsTask } from "../common/types";
 import type { ServiceContent } from "./vim/session";
-import type { WatchedSession, WatcherApi } from "./watcher";
+import type { HostWatcherDeps, WatchedSession, WatcherApi } from "./watcher";
 
 const host = (id: string): HostConfig => ({
   id,
@@ -87,7 +89,12 @@ const flush = async () => {
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
-function setup(hosts: HostConfig[], sessions: Record<string, WatchedSession>, apis: Record<string, WatcherApi>) {
+function setup(
+  hosts: HostConfig[],
+  sessions: Record<string, WatchedSession>,
+  apis: Record<string, WatcherApi>,
+  extra: Partial<HostWatcherDeps> = {},
+) {
   const emitted: [string, ...unknown[]][] = [];
   let current = "";
   const w = new HostWatcher({
@@ -103,13 +110,18 @@ function setup(hosts: HostConfig[], sessions: Record<string, WatchedSession>, ap
       tasks: (s) => apis[current]!.tasks(s),
       currentTime: (s) => apis[current]!.currentTime(s),
     },
+    ...extra,
   });
   const on = (ch: string) => emitted.filter((e) => e[0] === ch).map((e) => e.slice(1));
   return { w, emitted, on };
 }
 
 /** Watcher with one api per host, routed by the session object (robust to interleaved polls). */
-function setupBySession(hosts: HostConfig[], pairs: Record<string, { s: WatchedSession; a: WatcherApi }>) {
+function setupBySession(
+  hosts: HostConfig[],
+  pairs: Record<string, { s: WatchedSession; a: WatcherApi }>,
+  extra: Partial<HostWatcherDeps> = {},
+) {
   const emitted: [string, ...unknown[]][] = [];
   const route = (s: WatchedSession) => Object.values(pairs).find((p) => p.s === s)!.a;
   const w = new HostWatcher({
@@ -122,6 +134,7 @@ function setupBySession(hosts: HostConfig[], pairs: Record<string, { s: WatchedS
       tasks: (s) => route(s).tasks(s),
       currentTime: (s) => route(s).currentTime(s),
     },
+    ...extra,
   });
   const on = (ch: string) => emitted.filter((e) => e[0] === ch).map((e) => e.slice(1));
   return { w, on };
@@ -520,5 +533,178 @@ describe("HostWatcher", () => {
     const n = a.log.length;
     await vi.advanceTimersByTimeAsync(120_000);
     expect(a.log.length).toBe(n);
+  });
+
+  describe("search index", () => {
+    const objs: VsObject[] = [
+      { id: "host-1", kind: "host", name: "esx1" },
+      { id: "vm-1", kind: "vm", name: "web-1", host: "host-1", powerState: "poweredOn" },
+    ];
+    const spyIndex = () => {
+      const real = new SearchIndex();
+      return {
+        real,
+        set: vi.spyOn(real, "set"),
+        drop: vi.spyOn(real, "drop"),
+      };
+    };
+    const reads = (log: string[]) => log.filter((l) => l.startsWith("inventory")).length;
+
+    it("feeds the index at each poll of the selected host", async () => {
+      const a = api({ inventory: () => objs });
+      const ix = spyIndex();
+      const { w } = setup([host("a")], { a: session() }, { a: a.a }, { index: ix.real });
+      w.start();
+      w.select("a");
+      await flush();
+      expect(ix.set).toHaveBeenCalledWith("a", entriesFromInventory("a", objs), Date.now());
+      w.stop();
+    });
+
+    it("reads the inventory of a non-selected host once per INDEX_INTERVAL_MS, instead of CurrentTime", async () => {
+      const a = api({ inventory: () => objs });
+      const ix = spyIndex();
+      const { w, on } = setup([host("a")], { a: session() }, { a: a.a }, { index: ix.real });
+      w.start();
+      await flush();
+      expect(reads(a.log)).toBe(1);
+      expect(a.log).not.toContain("time");
+      expect(on(IPC.evInventory)).toEqual([]);
+      expect(on(IPC.evTasks)).toEqual([]);
+      expect(ix.set).toHaveBeenCalledWith("a", entriesFromInventory("a", objs), Date.now());
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(reads(a.log)).toBe(1);
+      expect(a.log.filter((l) => l === "time")).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(INDEX_INTERVAL_MS - 30_000);
+      expect(reads(a.log)).toBe(2);
+      expect(on(IPC.evInventory)).toEqual([]);
+      expect(w.states()[0]?.status).toBe("up");
+      w.stop();
+    });
+
+    it("refresh forces a new index read", async () => {
+      const a = api();
+      const ix = spyIndex();
+      const { w } = setup([host("a")], { a: session() }, { a: a.a }, { index: ix.real });
+      w.start();
+      await flush();
+      expect(reads(a.log)).toBe(1);
+      await w.refresh();
+      expect(reads(a.log)).toBe(2);
+      w.stop();
+    });
+
+    it("a refresh during a background read is not lost", async () => {
+      const a = api({ manual: true });
+      const ix = spyIndex();
+      const { w } = setup([host("a")], { a: session() }, { a: a.a }, { index: ix.real });
+      w.start();
+      await flush();
+      a.pending.shift()!.resolve();
+      await flush();
+      expect(a.log.at(-1)).toMatch(/^inventory/);
+      void w.refresh();
+      a.pending.shift()!.resolve();
+      await flush();
+      expect(reads(a.log)).toBe(2);
+      w.stop();
+    });
+
+    it("drops the index of a deleted or reconfigured host", async () => {
+      const hosts = [host("a"), host("b")];
+      const a = api();
+      const b = api();
+      const ix = spyIndex();
+      const { w } = setupBySession(
+        hosts,
+        { a: { s: session(), a: a.a }, b: { s: session(), a: b.a } },
+        { index: ix.real },
+      );
+      w.start();
+      await flush();
+      hosts[0] = { ...hosts[0]!, address: "other.lan" };
+      await w.refresh();
+      expect(ix.drop).toHaveBeenCalledWith("a");
+      expect(ix.drop.mock.invocationCallOrder[0]!).toBeLessThan(ix.set.mock.invocationCallOrder.at(-1)!);
+      hosts.pop();
+      await w.refresh();
+      expect(ix.drop).toHaveBeenCalledWith("b");
+      w.stop();
+    });
+
+    it("a failed background read puts the host down and keeps the index", async () => {
+      let fail = false;
+      const a = api({
+        inventory: () => {
+          if (fail) throw new Error("boom");
+          return objs;
+        },
+      });
+      const ix = spyIndex();
+      const { w } = setup([host("a")], { a: session() }, { a: a.a }, { index: ix.real });
+      w.start();
+      await flush();
+      fail = true;
+      await w.refresh();
+      expect(w.states()[0]).toMatchObject({ status: "down", error: "boom" });
+      expect(ix.drop).not.toHaveBeenCalled();
+      expect(ix.real.indexedAt("a")).toBeDefined();
+      w.stop();
+    });
+
+    it("after a failed background read, the next poll does CurrentTime only and the read is retried at +300 s", async () => {
+      const a = api({
+        inventory: () => {
+          throw new Error("boom");
+        },
+      });
+      const ix = spyIndex();
+      const { w } = setup([host("a")], { a: session() }, { a: a.a }, { index: ix.real });
+      w.start();
+      await flush();
+      expect(reads(a.log)).toBe(1);
+      expect(w.states()[0]?.status).toBe("down");
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(reads(a.log)).toBe(1);
+      expect(a.log.filter((l) => l === "time")).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(INDEX_INTERVAL_MS - 60_000);
+      expect(reads(a.log)).toBe(1);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(reads(a.log)).toBe(2);
+      w.stop();
+    });
+
+    it("a host in auth with a due index gets no request at all", async () => {
+      const s = session();
+      s.authRefused = true;
+      s.loginBlocked = true;
+      s.loginError = "identifiants refuses";
+      const a = api();
+      const ix = spyIndex();
+      const { w } = setup([host("a")], { a: s }, { a: a.a }, { index: ix.real });
+      w.start();
+      await flush();
+      await w.refresh();
+      await vi.advanceTimersByTimeAsync(INDEX_INTERVAL_MS * 2);
+      expect(a.log).toEqual([]);
+      expect(s.login).not.toHaveBeenCalled();
+      expect(s.call).not.toHaveBeenCalled();
+      expect(ix.set).not.toHaveBeenCalled();
+      expect(w.states()[0]?.status).toBe("auth");
+      w.stop();
+    });
+
+    it("no extra login across 11 background polls spanning an index due date", async () => {
+      const s = session();
+      const a = api();
+      const ix = spyIndex();
+      const { w } = setup([host("a")], { a: s }, { a: a.a }, { index: ix.real });
+      w.start();
+      await flush();
+      await vi.advanceTimersByTimeAsync(10 * 30_000);
+      expect(reads(a.log)).toBe(2);
+      expect(s.login).toHaveBeenCalledTimes(1);
+      w.stop();
+    });
   });
 });

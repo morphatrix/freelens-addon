@@ -9,6 +9,7 @@ import { AuthStateStore } from "./hosts/auth-state";
 import { HostRegistry } from "./hosts/registry";
 import { HostSecrets } from "./hosts/secrets";
 import { CONSOLE_BLOCKED, createSessions, registerHandlers, tlsOf } from "./ipc";
+import { SearchIndex } from "./search-index";
 import { TransferManager } from "./vim/transfer";
 import { HostWatcher } from "./watcher";
 
@@ -144,13 +145,15 @@ export default class VsphereMain extends Main.LensExtension {
     this.transfers = transfers;
     const detached = new DetachedConsoles({ electron: detachedElectron, consoles, dir: import.meta.dirname });
     this.detached = detached;
-    const watcher = new HostWatcher({ hosts: () => registry.list(), session: sessions.get, emit });
+    const index = new SearchIndex();
+    const watcher = new HostWatcher({ hosts: () => registry.list(), session: sessions.get, emit, index });
     this.watcher = watcher;
     registerHandlers(ipc, {
       registry,
       secrets,
       sessions,
       watcher,
+      index,
       consoles,
       transfers: { manager: transfers, dialogs: transferDialogs },
       cancelTransfers: (hostId) => transfers.cancelHost(hostId),

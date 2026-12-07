@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { moRefType } from "../common/inventory";
+import { DEFAULT_LIMIT } from "../common/search";
 import {
   ACTION_PRIVILEGE,
   ALARM_PRIVILEGE,
@@ -55,6 +56,7 @@ import type { AuthStateStore } from "./hosts/auth-state";
 import type { HostRegistry } from "./hosts/registry";
 import type { HostSecrets } from "./hosts/secrets";
 import type { StorageTransfers } from "./ipc-storage";
+import type { SearchIndex } from "./search-index";
 import type { VimCaller } from "./vim/inventory";
 import type { LoginBlock } from "./vim/session";
 import type { SoapTransport, SoapTransportOptions } from "./vim/soap";
@@ -76,6 +78,7 @@ export interface IpcDeps {
   secrets: Secrets;
   sessions: Sessions;
   watcher: Pick<HostWatcher, "states" | "select" | "refresh" | "unblock" | "invalidate">;
+  index: Pick<SearchIndex, "query">;
   probeTls?: (address: string, port: number, opts: { extraCa?: string }) => Promise<TlsProbe>;
   negotiate?: Negotiate;
   createTransport?: CreateTransport;
@@ -106,6 +109,9 @@ export const CONSOLE_BLOCKED = "connexion bloquee";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PEM_CERT = /-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+?-----END CERTIFICATE-----/g;
+const MAX_SEARCH_LIMIT = 200;
+const searchLimit = (v: unknown): number =>
+  typeof v === "number" && Number.isInteger(v) ? Math.min(MAX_SEARCH_LIMIT, Math.max(1, v)) : DEFAULT_LIMIT;
 const MAX_NAME = 100;
 const MAX_EXTRA_CA = 64 * 1024;
 const MAX_PASSWORD = 1024;
@@ -578,6 +584,9 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
   on(IPC.watchRefresh, () => {
     refresh();
   });
+  on(IPC.vmSearch, (q: unknown, limit: unknown) =>
+    deps.index.query(typeof q === "string" ? q : "", searchLimit(limit), watcher.states()),
+  );
 
   const taskRefOf = (resp: XmlNode): string => {
     const ref = child(resp, "returnval")?.text?.trim();

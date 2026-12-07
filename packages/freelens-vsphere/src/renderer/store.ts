@@ -2,6 +2,7 @@ import { action, computed, observable, observableRef, reaction, runInAction } fr
 import { ACTION_PRIVILEGE, CONSOLE_DETACHED, CONSOLE_HOST_CHANGED, CONSOLE_PRIVILEGE, IPC } from "../common/types";
 import { errorMessage } from "./format";
 
+import type { SearchEntry, SearchResult } from "../common/search";
 import type {
   HostAction,
   HostConfig,
@@ -61,6 +62,8 @@ export class VsphereStore {
   @observable accessor hostsLoaded = false;
   @observable accessor loadError: string | null = null;
   @observable accessor watchError: string | null = null;
+  /** Object to select once the inventory of its host arrives (opened from the search field). */
+  @observable accessor pendingOpen: { hostId: HostId; id: string } | null = null;
   /** Console tabs of every vCenter, kept when another one is selected. */
   @observableRef accessor consoleTabs: ConsoleTab[] = [];
   /** Active tab of the bottom panel: "tasks", "events" or the key of a console tab. */
@@ -352,6 +355,7 @@ export class VsphereStore {
   @action select(id: HostId | null): void {
     if (id === this.selectedHostId) return;
     this.selectedHostId = id;
+    this.pendingOpen = null;
     this.objects = [];
     this.tree = [];
     this.tasks = [];
@@ -376,6 +380,30 @@ export class VsphereStore {
 
   @action selectObject(id: string | null): void {
     this.selectedId = id;
+  }
+
+  async searchVms(query: string): Promise<SearchResult> {
+    if (!this.ipc) return { hits: [], total: 0, hosts: [] };
+    return await this.ipc.invoke(IPC.vmSearch, query);
+  }
+
+  /** Selects the hit, switching vCenter first when needed; the object is picked once that inventory arrives. */
+  @action openSearchHit(hit: SearchEntry): void {
+    if (!this.hosts.some((h) => h.id === hit.hostId)) return;
+    this.filter = "";
+    this.typeFilter = "all";
+    this.selectedTreeId = null;
+    if (hit.hostId === this.selectedHostId) {
+      if (this.byId.has(hit.id)) {
+        this.pendingOpen = null;
+        this.selectedId = hit.id;
+      } else {
+        this.pendingOpen = { hostId: hit.hostId, id: hit.id };
+      }
+      return;
+    }
+    this.select(hit.hostId);
+    this.pendingOpen = { hostId: hit.hostId, id: hit.id };
   }
 
   @action selectTreeNode(id: string | null): void {
@@ -433,6 +461,11 @@ export class VsphereStore {
     if (hostId !== this.selectedHostId) return;
     this.objects = objs;
     this.tree = tree;
+    const pending = this.pendingOpen;
+    if (pending !== null && pending.hostId === hostId) {
+      this.pendingOpen = null;
+      if (this.byId.has(pending.id)) this.selectedId = pending.id;
+    }
     if (this.selectedId !== null && !this.byId.has(this.selectedId)) this.selectedId = null;
     if (this.selectedTreeId !== null && !this.treeIndex.nodes.has(this.selectedTreeId)) this.selectedTreeId = null;
   }

@@ -40,6 +40,13 @@ function harness(opts: { probe?: TlsProbe | Error; request?: (m: string, p: stri
     stopGuest: vi.fn(),
   };
   const watcher = { states: vi.fn(() => []), select: vi.fn(), refresh: vi.fn(async () => undefined) };
+  const index = {
+    query: vi.fn((_q: string, _l: number, hosts: { hostId: string }[]) => ({
+      hits: [],
+      total: 0,
+      hosts: hosts.map((h) => ({ hostId: h.hostId, indexedAt: null, stale: false })),
+    })),
+  };
   const registry = {
     list: () => [...hosts.values()],
     get: (id: string) => hosts.get(id),
@@ -77,6 +84,7 @@ function harness(opts: { probe?: TlsProbe | Error; request?: (m: string, p: stri
     secrets: secretStore,
     transports: createTransports(registry, secretStore, createTransport),
     watcher: watcher as unknown as IpcDeps["watcher"],
+    index: { query: index.query } as unknown as IpcDeps["index"],
     consoles,
     probeTls: async () => {
       const p = opts.probe ?? tlsOk();
@@ -89,7 +97,19 @@ function harness(opts: { probe?: TlsProbe | Error; request?: (m: string, p: stri
   registerHandlers({ handle: (ch, fn) => void handlers.set(ch, fn) }, deps);
   const call = (ch: string, ...a: unknown[]) => handlers.get(ch)!(undefined, ...a);
   const callFrom = (e: unknown, ch: string, ...a: unknown[]) => handlers.get(ch)!(e, ...a);
-  return { call, callFrom, hosts, secrets, requests, created, watcher, consoles, closeDetachedConsoles, consoleDetach };
+  return {
+    call,
+    callFrom,
+    hosts,
+    secrets,
+    requests,
+    created,
+    watcher,
+    index,
+    consoles,
+    closeDetachedConsoles,
+    consoleDetach,
+  };
 }
 
 const draft = (over: Partial<HostDraft> = {}): HostDraft => ({
@@ -99,6 +119,25 @@ const draft = (over: Partial<HostDraft> = {}): HostDraft => ({
   tokenId: "root@pam!freelens",
   tokenSecret: SECRET,
   ...over,
+});
+
+describe("vmSearch", () => {
+  it("renvoie un resultat vide pour une requete non chaine", async () => {
+    const h = harness();
+    h.watcher.states.mockReturnValue([{ hostId: "h1", status: "up" }] as never);
+    const r = await h.call(IPC.vmSearch, 42);
+    expect(r).toEqual({ hits: [], total: 0, hosts: [{ hostId: "h1", indexedAt: null, stale: false }] });
+    expect(h.index.query).toHaveBeenCalledWith("", 50, [{ hostId: "h1", status: "up" }]);
+  });
+
+  it("borne la limite entre 1 et 200, defaut 50", async () => {
+    const h = harness();
+    await h.call(IPC.vmSearch, "web", 1000);
+    await h.call(IPC.vmSearch, "web", 0);
+    await h.call(IPC.vmSearch, "web", 2.5);
+    await h.call(IPC.vmSearch, "web");
+    expect(h.index.query.mock.calls.map((c) => c[1])).toEqual([200, 1, 50, 50]);
+  });
 });
 
 describe("hostsSave", () => {

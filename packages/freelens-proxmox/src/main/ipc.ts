@@ -12,6 +12,7 @@ import {
   isOstype,
   isScsihw,
 } from "../common/config-keys";
+import { DEFAULT_LIMIT } from "../common/search";
 import { parseSnapshots } from "../common/snapshots";
 import { CONSOLE_DETACHED, IPC } from "../common/types";
 import {
@@ -76,6 +77,7 @@ import type { ConsoleManager, ConsoleOwner } from "./consoles";
 import type { HostRegistry } from "./hosts/registry";
 import type { HostSecrets } from "./hosts/secrets";
 import type { HttpsTransportOptions, PveTransport } from "./pve/client";
+import type { SearchIndex } from "./search-index";
 import type { HostWatcher } from "./watcher";
 
 export interface IpcHandlerRegistrar {
@@ -86,6 +88,7 @@ export interface IpcDeps {
   registry: HostRegistry;
   secrets: HostSecrets;
   watcher: Pick<HostWatcher, "states" | "select" | "refresh">;
+  index: Pick<SearchIndex, "query">;
   transports: Transports;
   consoles: Pick<
     ConsoleManager,
@@ -107,6 +110,9 @@ export interface IpcDeps {
 const FINGERPRINT = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
 const LOG_LIMIT = 500;
 const MAX_GUEST_NAME = 200;
+const MAX_SEARCH_LIMIT = 200;
+const searchLimit = (v: unknown): number =>
+  typeof v === "number" && Number.isInteger(v) ? Math.min(MAX_SEARCH_LIMIT, Math.max(1, v)) : DEFAULT_LIMIT;
 const isSize = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 1000;
 
 export type Transports = ReturnType<typeof createTransports>;
@@ -295,6 +301,9 @@ export function registerHandlers(ipc: IpcHandlerRegistrar, deps: IpcDeps): void 
   on(IPC.watchRefresh, () => {
     refresh();
   });
+  on(IPC.vmSearch, (q: unknown, limit: unknown) =>
+    deps.index.query(typeof q === "string" ? q : "", searchLimit(limit), watcher.states()),
+  );
 
   on(
     IPC.guestAction,
