@@ -9,13 +9,53 @@ import { defaultCa, normalizeFingerprint, serverName } from "./tls";
 import type { ClientRequest } from "node:http";
 import type { Duplex } from "node:stream";
 
+/**
+ * connect: the request bytes were never sent (safe to replay). timeout and reset: the TLS
+ * handshake was done, so the request may have reached the server. tls: certificate or pin
+ * rejected. http: the server answered (non-2xx, invalid body, body cap).
+ */
+export type FailureKind = "connect" | "timeout" | "reset" | "tls" | "http";
+
 export class PveError extends Error {
   status?: number;
-  constructor(message: string, status?: number) {
+  kind?: FailureKind;
+  constructor(message: string, status?: number, kind?: FailureKind) {
     super(message);
     this.name = "PveError";
     this.status = status;
+    this.kind = kind;
   }
+}
+
+export function failureKind(e: unknown): FailureKind | undefined {
+  return e instanceof PveError ? e.kind : undefined;
+}
+
+const TLS_CODE = /^(CERT_|ERR_TLS_|UNABLE_TO_|DEPTH_ZERO_SELF_SIGNED_CERT$|SELF_SIGNED_CERT_IN_CHAIN$|ERR_SSL_)/;
+
+/** Tracks whether the TLS handshake completed on the request socket (or the pinned socket). */
+function trackHandshake(req: ClientRequest | null | undefined): { done: boolean } {
+  const state = { done: false };
+  req?.on("socket", (socket) => {
+    socket.once("secureConnect", () => {
+      state.done = true;
+    });
+  });
+  return state;
+}
+
+/** Tags a transport error. Without a completed handshake nothing was sent: connect. */
+function classify(e: unknown, handshakeDone: boolean): Error {
+  const err = e instanceof Error ? e : new PveError(String(e));
+  if (err instanceof PveError && err.kind) return err;
+  const code = (err as NodeJS.ErrnoException).code ?? "";
+  const kind: FailureKind = TLS_CODE.test(code) ? "tls" : handshakeDone ? "reset" : "connect";
+  if (err instanceof PveError) {
+    err.kind = kind;
+    return err;
+  }
+  (err as PveError).kind = kind;
+  return err;
 }
 
 export interface PveTransport {
@@ -83,7 +123,7 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
       if (got === pin) {
         socket.uncork();
       } else {
-        socket.destroy(new PveError(`certificat change, empreinte ${got}`));
+        socket.destroy(new PveError(`certificat change, empreinte ${got}`, undefined, "tls"));
       }
     });
     return socket;
@@ -106,12 +146,18 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
           maxPayload: MAX_FRAME_BYTES,
           ...tlsOptions(),
         });
+        const hs = trackHandshake((ws as unknown as { _req?: ClientRequest })._req);
         const fail = (e: unknown) => {
           if (settled) return;
           settled = true;
           ws.terminate();
           const msg = e instanceof Error ? e.message : String(e);
-          reject(e instanceof PveError ? e : new PveError(msg.replaceAll(opts.secret, "***")));
+          if (e instanceof PveError && e.kind) return reject(e);
+          const wrapped = e instanceof PveError ? e : new PveError(msg.replaceAll(opts.secret, "***"));
+          const code = e instanceof Error ? ((e as NodeJS.ErrnoException).code ?? "") : "";
+          const handshakeTimeout = msg === "Opening handshake has timed out";
+          wrapped.kind = TLS_CODE.test(code) ? "tls" : !hs.done ? "connect" : handshakeTimeout ? "timeout" : "reset";
+          reject(wrapped);
         };
         ws.once("open", () => {
           if (settled) return;
@@ -123,7 +169,7 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
         });
         ws.on("error", fail);
         ws.once("unexpected-response", (_req, res) => {
-          fail(new PveError(`HTTP ${res.statusCode ?? 0}`, res.statusCode));
+          fail(new PveError(`HTTP ${res.statusCode ?? 0}`, res.statusCode, "http"));
         });
       });
     },
@@ -158,14 +204,18 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
         }
         let settled = false;
         let req: ClientRequest | undefined;
+        let hs = { done: false };
         const fail = (e: unknown) => {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
           req?.destroy();
-          reject(e instanceof Error ? e : new PveError(String(e)));
+          reject(classify(e, hs.done));
         };
-        const timer = setTimeout(() => fail(new PveError(`timeout apres ${timeoutMs} ms`)), timeoutMs);
+        const timer = setTimeout(
+          () => fail(new PveError(`timeout apres ${timeoutMs} ms`, undefined, hs.done ? "timeout" : "connect")),
+          timeoutMs,
+        );
 
         const options: https.RequestOptions = {
           host: opts.address,
@@ -180,7 +230,7 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
           let size = 0;
           res.on("data", (d: Buffer) => {
             size += d.length;
-            if (size > maxBody) return fail(new PveError("reponse trop volumineuse"));
+            if (size > maxBody) return fail(new PveError("reponse trop volumineuse", undefined, "http"));
             chunks.push(d);
           });
           res.on("error", fail);
@@ -198,7 +248,7 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
                 parsed = undefined;
               }
               if (status >= 200 && status < 300) {
-                if (!parsed) return fail(new PveError("reponse invalide", status));
+                if (!parsed) return fail(new PveError("reponse invalide", status, "http"));
                 settled = true;
                 clearTimeout(timer);
                 const { data, ...extra } = parsed;
@@ -207,11 +257,11 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
               }
               const msg = typeof parsed?.message === "string" ? parsed.message.trim() : "";
               const reason = typeof res.statusMessage === "string" ? res.statusMessage.trim() : "";
-              fail(new PveError(msg || reason || `HTTP ${status}`, status));
+              fail(new PveError(msg || reason || `HTTP ${status}`, status, "http"));
             };
             if (String(res.headers["content-encoding"] ?? "").toLowerCase() === "gzip") {
               zlib.gunzip(raw, { maxOutputLength: maxBody }, (err, out) => {
-                if (err) return fail(new PveError("reponse invalide", status));
+                if (err) return fail(new PveError("reponse invalide", status, "http"));
                 finish(out.toString("utf8"));
               });
             } else {
@@ -219,6 +269,7 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
             }
           });
         });
+        hs = trackHandshake(req);
         req.on("error", fail);
         req.end(body);
       });
@@ -247,18 +298,20 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
         let req: ClientRequest | undefined;
         let stream: fs.ReadStream | undefined;
         let timer: NodeJS.Timeout | undefined;
-        const onAbort = () => fail(new PveError("envoi annule"));
+        let hs = { done: false };
+        const onAbort = () => fail(new PveError("envoi annule"), true);
         const cleanup = () => {
           clearTimeout(timer);
           signal.removeEventListener("abort", onAbort);
         };
-        const fail = (e: unknown) => {
+        // local: abort or file problem, not a transport failure, so no kind.
+        const fail = (e: unknown, local = false) => {
           if (settled) return;
           settled = true;
           cleanup();
           stream?.destroy();
           req?.destroy();
-          reject(e instanceof Error ? e : new PveError(String(e)));
+          reject(local ? (e instanceof Error ? e : new PveError(String(e))) : classify(e, hs.done));
         };
         // Idle timeout while sending, re-armed on every chunk. Once the body is out, PVE may
         // work for a long time (copying the file into storage) before answering.
@@ -266,7 +319,10 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
         const arm = () => {
           clearTimeout(timer);
           const ms = bodySent ? uploadResponseTimeout : timeoutMs;
-          timer = setTimeout(() => fail(new PveError(`timeout apres ${ms} ms`)), ms);
+          timer = setTimeout(
+            () => fail(new PveError(`timeout apres ${ms} ms`, undefined, hs.done ? "timeout" : "connect")),
+            ms,
+          );
         };
         signal.addEventListener("abort", onAbort, { once: true });
         arm();
@@ -290,7 +346,7 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
             res.on("data", (d: Buffer) => {
               arm();
               size += d.length;
-              if (size > maxBody) return fail(new PveError("reponse trop volumineuse"));
+              if (size > maxBody) return fail(new PveError("reponse trop volumineuse", undefined, "http"));
               chunks.push(d);
             });
             res.on("error", fail);
@@ -312,15 +368,16 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
               }
               const msg = typeof parsed?.message === "string" ? parsed.message.trim() : "";
               const reason = typeof res.statusMessage === "string" ? res.statusMessage.trim() : "";
-              fail(new PveError(msg || reason || `HTTP ${status}`, status));
+              fail(new PveError(msg || reason || `HTTP ${status}`, status, "http"));
             });
           },
         );
+        hs = trackHandshake(req);
         req.on("error", fail);
         req.write(preamble);
         let sent = 0;
         stream = fs.createReadStream(file.path);
-        stream.on("error", fail);
+        stream.on("error", (e) => fail(e, true));
         stream.on("data", (d) => {
           arm();
           sent += (d as Buffer).length;
@@ -328,7 +385,7 @@ export function createHttpsTransport(opts: HttpsTransportOptions): PveTransport 
         });
         stream.on("end", () => {
           if (settled) return;
-          if (sent !== file.size) return fail(new PveError("fichier modifie pendant l envoi"));
+          if (sent !== file.size) return fail(new PveError("fichier modifie pendant l envoi"), true);
           bodySent = true;
           arm();
           req?.end(epilogue);

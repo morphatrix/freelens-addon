@@ -4,14 +4,16 @@ import fs from "node:fs";
 import https from "node:https";
 import os from "node:os";
 import path from "node:path";
+import net from "node:net";
 import { gzipSync } from "node:zlib";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { WebSocketServer } from "ws";
 import { MAX_FRAME_BYTES } from "../../common/validate";
-import { createHttpsTransport, PveError } from "./client";
+import { createHttpsTransport, failureKind, PveError } from "./client";
 import { probeTls } from "./tls";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Duplex } from "node:stream";
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: string) => void;
 
@@ -553,5 +555,109 @@ describe("requestRaw, gzip and upload", () => {
         new AbortController().signal,
       ),
     ).rejects.toThrow(/timeout/);
+  });
+});
+
+describe("failure kinds", () => {
+  const closedPort = async () => {
+    const s = net.createServer();
+    await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+    const p = (s.address() as AddressInfo).port;
+    await new Promise<void>((r) => s.close(() => r()));
+    return p;
+  };
+  const transport = (extra: Record<string, unknown> = {}) => createHttpsTransport({ ...base(), ...extra });
+  const hangSockets: Duplex[] = [];
+
+  afterEach(() => {
+    for (const s of hangSockets.splice(0)) s.destroy();
+  });
+
+  it("tags a refused connection as connect", async () => {
+    const t = createHttpsTransport({ ...base(), address: "127.0.0.1", port: await closedPort() });
+    await expect(t.request("GET", "/version")).rejects.toMatchObject({ kind: "connect" });
+  });
+
+  it("tags a connect timeout as connect", async () => {
+    const raw = net.createServer((s) => hangSockets.push(s));
+    await new Promise<void>((r) => raw.listen(0, "127.0.0.1", r));
+    try {
+      const t = createHttpsTransport({
+        ...base(),
+        address: "127.0.0.1",
+        port: (raw.address() as AddressInfo).port,
+        timeoutMs: 200,
+      });
+      await expect(t.request("POST", "/x")).rejects.toMatchObject({ kind: "connect" });
+    } finally {
+      for (const s of hangSockets.splice(0)) s.destroy();
+      await new Promise<void>((r) => raw.close(() => r()));
+    }
+  });
+
+  it("tags a response timeout as timeout", async () => {
+    handler = () => {};
+    await expect(transport({ timeoutMs: 200 }).request("GET", "/slow")).rejects.toMatchObject({ kind: "timeout" });
+  });
+
+  it("tags a reset after the handshake as reset", async () => {
+    handler = (req) => req.socket.destroy();
+    await expect(transport().request("POST", "/reset")).rejects.toMatchObject({ kind: "reset" });
+  });
+
+  it("tags a pin mismatch as tls", async () => {
+    handler = (_req, res) => json(res, 200, { data: 1 });
+    const { ca: _ca, ...o } = base();
+    const other = fp().replace(/^../, (h) => (h === "AA" ? "BB" : "AA"));
+    await expect(createHttpsTransport({ ...o, tlsFingerprint: other }).request("GET", "/version")).rejects.toMatchObject(
+      { kind: "tls" },
+    );
+  });
+
+  it("tags an untrusted certificate as tls", async () => {
+    await expect(transport({ ca: [] }).request("GET", "/version")).rejects.toMatchObject({ kind: "tls" });
+  });
+
+  it("tags an HTTP error as http", async () => {
+    handler = (_req, res) => json(res, 500, { data: null, message: "boom" });
+    await expect(transport().request("GET", "/fail500")).rejects.toMatchObject({ kind: "http", status: 500 });
+  });
+
+  it("tags the body cap as http", async () => {
+    handler = (_req, res) => json(res, 200, { data: "x".repeat(5000) });
+    await expect(transport({ maxBodyBytes: 1000 }).request("GET", "/big")).rejects.toMatchObject({ kind: "http" });
+  });
+
+  it("tags a refused websocket as connect", async () => {
+    const t = createHttpsTransport({ ...base(), address: "127.0.0.1", port: await closedPort() });
+    await expect(t.openWebSocket("/ws")).rejects.toMatchObject({ kind: "connect" });
+  });
+
+  it("tags an untrusted certificate on a websocket as tls", async () => {
+    await expect(transport({ ca: [] }).openWebSocket("/ws")).rejects.toMatchObject({ kind: "tls" });
+  });
+
+  it("tags a refused upload as connect", async () => {
+    const f = path.join(dir, "kind-up.bin");
+    fs.writeFileSync(f, "abc");
+    const t = createHttpsTransport({ ...base(), address: "127.0.0.1", port: await closedPort() });
+    await expect(
+      t.upload("/u", {}, { path: f, name: "a", size: 3 }, () => {}, new AbortController().signal),
+    ).rejects.toMatchObject({ kind: "connect" });
+  });
+
+  it("tags an upload reset after the handshake as reset", async () => {
+    handler = (req) => req.socket.destroy();
+    const f = path.join(dir, "kind-up2.bin");
+    fs.writeFileSync(f, "abc");
+    await expect(
+      transport().upload("/u", {}, { path: f, name: "a", size: 3 }, () => {}, new AbortController().signal),
+    ).rejects.toMatchObject({ kind: "reset" });
+  });
+
+  it("failureKind reads the kind of a PveError only", () => {
+    expect(failureKind(new PveError("x", undefined, "reset"))).toBe("reset");
+    expect(failureKind(new Error("x"))).toBeUndefined();
+    expect(failureKind("x")).toBeUndefined();
   });
 });
