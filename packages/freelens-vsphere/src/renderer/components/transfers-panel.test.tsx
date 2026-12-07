@@ -17,10 +17,12 @@ vi.mock("@freelensapp/extensions", () => ({
 }));
 
 import { IPC } from "../../common/types";
+import { resetTransfers, startTransferListener } from "../transfers-store";
 import { percentOf, TransfersPanel } from "./transfers-panel";
 
 afterEach(() => {
   cleanup();
+  resetTransfers();
 });
 
 function setup() {
@@ -35,9 +37,10 @@ function setup() {
       };
     },
   };
+  const stop = startTransferListener(ipc);
   const r = render(<TransfersPanel ipc={ipc} />);
   const emit = (ev: unknown) => act(() => listeners[0]?.({}, ev));
-  return { invoke, listeners, emit, r };
+  return { invoke, listeners, emit, r, stop };
 }
 
 describe("TransfersPanel", () => {
@@ -62,10 +65,23 @@ describe("TransfersPanel", () => {
     expect(screen.getByTestId("transfer-t2")).toBeTruthy();
   });
 
-  it("removes its listener on unmount", () => {
-    const { listeners, r } = setup();
+  it("keeps the list when the panel is unmounted, and shows an end reported meanwhile", () => {
+    const { ipc, emit, r } = (() => {
+      const x = setup();
+      return { ...x, ipc: x.r };
+    })();
+    emit({ id: "t1", name: "a.iso", done: 1, total: 2, state: "running" });
+    ipc.unmount();
+    emit({ id: "t1", name: "a.iso", done: 1, total: 2, state: "error", error: "erreur HTTP 500" });
+    expect(r.container.textContent).toBe("");
+    const again = render(<TransfersPanel ipc={{ invoke: vi.fn(), listen: () => () => undefined }} />);
+    expect(again.getByTestId("transfer-t1").textContent).toContain("Erreur");
+  });
+
+  it("the single listener is removed by its disposer", () => {
+    const { listeners, stop } = setup();
     expect(listeners).toHaveLength(1);
-    r.unmount();
+    stop();
     expect(listeners).toHaveLength(0);
   });
 

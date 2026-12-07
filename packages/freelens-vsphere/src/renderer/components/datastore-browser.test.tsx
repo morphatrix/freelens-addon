@@ -32,12 +32,14 @@ vi.mock("@freelensapp/extensions", () => ({
 }));
 
 import { DS_PRIVILEGE, IPC } from "../../common/types";
+import { resetTransfers, startTransferListener } from "../transfers-store";
 import { DatastoreBrowser, IsoPicker, isoPathOf, sortEntries } from "./datastore-browser";
 
 import type { DsEntry, DsListing } from "../../common/types";
 
 afterEach(() => {
   cleanup();
+  resetTransfers();
   confirmOpen.mockReset();
   notifyError.mockReset();
   notifyOk.mockReset();
@@ -71,6 +73,9 @@ function setup(handler: Handler, privs: Record<string, boolean> = {}) {
       return () => {
         listeners.splice(listeners.indexOf(l), 1);
       };
+    },
+    emit: (ev: unknown) => {
+      for (const l of listeners) l({}, ev);
     },
   };
   return { invoke, listeners, ipc };
@@ -168,14 +173,10 @@ describe("DatastoreBrowser", () => {
     await waitFor(() => expect(invoke).toHaveBeenCalledWith(IPC.dsMkdir, "h", "datastore-1", "alpha/new"));
   });
 
-  it("asks before replacing an existing file, then uploads again with overwrite", async () => {
-    let calls = 0;
+  it("asks before replacing, then confirms by token without choosing the file again; cancel sends nothing", async () => {
     const { invoke, ipc } = setup((ch, ...a) => {
-      if (ch === IPC.dsUpload) {
-        calls++;
-        if (calls === 1) throw new Error("un fichier nomme x.iso existe deja");
-        return { id: "t1", name: "x.iso" };
-      }
+      if (ch === IPC.dsUpload) return { exists: "x.iso", token: "tok" };
+      if (ch === IPC.dsUploadConfirm) return { id: "t1", name: "x.iso" };
       return browse(ch, ...a);
     });
     render(<DatastoreBrowser ipc={ipc} hostId="h" ds={ds} />);
@@ -188,24 +189,45 @@ describe("DatastoreBrowser", () => {
     };
     expect(opts.message.props.children).toBe("Remplacer x.iso ?");
     expect(notifyError).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalledWith(IPC.dsUploadConfirm, "tok");
     await opts.ok();
-    expect(invoke).toHaveBeenLastCalledWith(IPC.dsUpload, "h", "datastore-1", "", true);
+    expect(invoke).toHaveBeenLastCalledWith(IPC.dsUploadConfirm, "tok");
+    expect(invoke.mock.calls.filter((c) => c[0] === IPC.dsUpload)).toHaveLength(1);
+    expect(invoke.mock.calls.filter((c) => c[0] === IPC.dsUpload)[0]).toEqual([IPC.dsUpload, "h", "datastore-1", ""]);
   });
 
-  it("reloads when an upload it started is done, and removes its listener on unmount", async () => {
-    const { invoke, listeners, ipc } = setup((ch, ...a) =>
-      ch === IPC.dsUpload ? { id: "t9", name: "x.iso" } : browse(ch, ...a),
-    );
-    const r = render(<DatastoreBrowser ipc={ipc} hostId="h" ds={ds} />);
+  it("reloads when an upload it started is done, also when the end came before the reply", async () => {
+    const { invoke, ipc } = setup((ch, ...a) => (ch === IPC.dsUpload ? { id: "t9", name: "x" } : browse(ch, ...a)));
+    const stop = startTransferListener(ipc);
+    const count = () => invoke.mock.calls.filter((c) => c[0] === IPC.dsBrowse).length;
+    render(<DatastoreBrowser ipc={ipc} hostId="h" ds={ds} />);
     await screen.findByText("alpha");
     fireEvent.click(screen.getByText("Téléverser"));
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith(IPC.dsUpload, "h", "datastore-1", "", undefined));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith(IPC.dsUpload, "h", "datastore-1", ""));
+    const before = count();
+    ipc.emit({ id: "other", name: "o", done: 1, total: 1, state: "done" });
+    ipc.emit({ id: "t9", name: "x", done: 1, total: 1, state: "done" });
+    await waitFor(() => expect(count()).toBe(before + 1));
+    stop();
+  });
+
+  it("reloads when the done event preceded the upload reply", async () => {
+    let ipcRef: ReturnType<typeof setup>["ipc"] | undefined;
+    const { invoke, ipc } = setup((ch, ...a) => {
+      if (ch === IPC.dsUpload) {
+        ipcRef?.emit({ id: "t8", name: "x", done: 1, total: 1, state: "done" });
+        return { id: "t8", name: "x" };
+      }
+      return browse(ch, ...a);
+    });
+    ipcRef = ipc;
+    const stop = startTransferListener(ipc);
+    render(<DatastoreBrowser ipc={ipc} hostId="h" ds={ds} />);
+    await screen.findByText("alpha");
     const before = invoke.mock.calls.filter((c) => c[0] === IPC.dsBrowse).length;
-    listeners[0]?.({}, { id: "other", done: 1, total: 1, state: "done" });
-    listeners[0]?.({}, { id: "t9", done: 1, total: 1, state: "done" });
+    fireEvent.click(screen.getByText("Téléverser"));
     await waitFor(() => expect(invoke.mock.calls.filter((c) => c[0] === IPC.dsBrowse).length).toBe(before + 1));
-    r.unmount();
-    expect(listeners).toHaveLength(0);
+    stop();
   });
 
   it("downloads a file and not a folder", async () => {
@@ -273,5 +295,19 @@ describe("IsoPicker", () => {
     await screen.findByText("alpha");
     fireEvent.click(screen.getByTestId("ds-b.iso").querySelector("button") as HTMLButtonElement);
     expect(onPick).toHaveBeenCalledWith("[ds1] b.iso");
+  });
+
+  it("clears its error and list when the host changes", async () => {
+    const { ipc } = setup((ch, _h, ref) => {
+      if (ch !== IPC.hostVisible) return null;
+      if (ref === "host-1") throw new Error("session fermee");
+      return { datastores: ["datastore-1"], networks: [] };
+    });
+    const map = new Map([["datastore-1", ds]]);
+    const r = render(<IsoPicker ipc={ipc} hostId="h" hostRef="host-1" datastores={map} onPick={vi.fn()} />);
+    await screen.findByText("Session fermée, réessayez.");
+    r.rerender(<IsoPicker ipc={ipc} hostId="h" hostRef="host-2" datastores={map} onPick={vi.fn()} />);
+    await screen.findByText("Choisir un datastore");
+    expect(screen.queryByText("Session fermée, réessayez.")).toBeNull();
   });
 });

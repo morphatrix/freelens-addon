@@ -14,6 +14,9 @@ const RP = (inner: string) =>
 
 function setup(vmx: string[] = [], tr?: Partial<StorageTransfers> & { started?: unknown[]; address?: string }) {
   const handlers = new Map<string, (...a: any[]) => Promise<unknown>>();
+  const clock = { t: 0 };
+  const owners = [{ send: () => undefined }, { send: () => undefined }];
+  let who = 0;
   const bodies: string[] = [];
   const answer = (b: string): string => {
     if (b.startsWith("<SearchDatastore_Task>")) return `<R><returnval type="Task">${REF}</returnval></R>`;
@@ -87,8 +90,9 @@ function setup(vmx: string[] = [], tr?: Partial<StorageTransfers> & { started?: 
             dialogs: tr.dialogs as never,
             endpoint: () => ({ address: tr.address ?? "vc", port: 443 }),
             newId: () => "tid",
+            now: () => clock.t,
             onFrom: (ch: string, fn: (...a: any[]) => unknown) =>
-              handlers.set(ch, async (...a) => fn({ send: () => undefined }, ...a)),
+              handlers.set(ch, async (...a) => fn(owners[who], ...a)),
           } as StorageTransfers,
         }
       : {}),
@@ -98,7 +102,14 @@ function setup(vmx: string[] = [], tr?: Partial<StorageTransfers> & { started?: 
     if (!h) throw new Error(`pas de handler ${ch}`);
     return h(...a);
   };
-  return { call, bodies };
+  return {
+    call,
+    bodies,
+    clock,
+    as: (i: number) => {
+      who = i;
+    },
+  };
 }
 
 describe("storage handlers", () => {
@@ -150,16 +161,24 @@ describe("storage handlers", () => {
 });
 
 describe("transfer handlers", () => {
-  it("upload: dialog in main, existing name refused unless overwrite, job built from vCenter names", async () => {
+  it("upload: existing name returns a token, confirming starts that exact file without a second dialog", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ds-up-"));
     const f = path.join(tmp, "test");
     fs.writeFileSync(f, "x");
     const started: any[] = [];
-    const dialogs = { open: async () => f, save: async () => undefined };
+    let opened = 0;
+    const dialogs = {
+      open: async () => {
+        opened++;
+        return f;
+      },
+      save: async () => undefined,
+    };
     const t = setup([], { started, dialogs: dialogs as never });
-    await expect(t.call(IPC.dsUpload, "h1", "datastore-13", "")).rejects.toThrow("un fichier nomme test existe deja");
+    expect(await t.call(IPC.dsUpload, "h1", "datastore-13", "")).toEqual({ exists: "test", token: "tid" });
     expect(started).toHaveLength(0);
-    expect(await t.call(IPC.dsUpload, "h1", "datastore-13", "", true)).toEqual({ id: "tid", name: "test" });
+    expect(await t.call(IPC.dsUploadConfirm, "tid")).toEqual({ id: "tid", name: "test" });
+    expect(opened).toBe(1);
     expect(started[0]).toMatchObject({
       method: "PUT",
       path: "/folder/test?dcPath=Datacenter&dsName=Datastore",
@@ -167,7 +186,42 @@ describe("transfer handlers", () => {
       localPath: f,
       size: 1,
     });
+    await expect(t.call(IPC.dsUploadConfirm, "tid")).rejects.toThrow("confirmation expiree");
     await expect(t.call(IPC.dsUpload, "h1", "datastore-13", "../x")).rejects.toThrow("chemin de datastore invalide");
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("upload token: refused after 2 minutes, from another view, once discarded or forged", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ds-up-"));
+    const f = path.join(tmp, "test");
+    fs.writeFileSync(f, "x");
+    const started: any[] = [];
+    const dialogs = { open: async () => f, save: async () => undefined };
+    const t = setup([], { started, dialogs: dialogs as never });
+    await t.call(IPC.dsUpload, "h1", "datastore-13", "");
+    t.clock.t = 2 * 60_000 + 1;
+    await expect(t.call(IPC.dsUploadConfirm, "tid")).rejects.toThrow("confirmation expiree");
+    t.clock.t = 0;
+    await t.call(IPC.dsUpload, "h1", "datastore-13", "");
+    t.as(1);
+    await expect(t.call(IPC.dsUploadConfirm, "tid")).rejects.toThrow("confirmation expiree");
+    t.as(0);
+    await t.call(IPC.dsUpload, "h1", "datastore-13", "");
+    await t.call(IPC.dsUploadDiscard, "tid");
+    await expect(t.call(IPC.dsUploadConfirm, "tid")).rejects.toThrow("confirmation expiree");
+    await expect(t.call(IPC.dsUploadConfirm, "forged")).rejects.toThrow("confirmation expiree");
+    expect(started).toHaveLength(0);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it("upload of a new name starts at once", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "ds-up-"));
+    const f = path.join(tmp, "fresh.iso");
+    fs.writeFileSync(f, "x");
+    const started: any[] = [];
+    const t = setup([], { started, dialogs: { open: async () => f, save: async () => undefined } as never });
+    expect(await t.call(IPC.dsUpload, "h1", "datastore-13", "")).toEqual({ id: "tid", name: "fresh.iso" });
+    expect(started).toHaveLength(1);
     fs.rmSync(tmp, { recursive: true, force: true });
   });
 

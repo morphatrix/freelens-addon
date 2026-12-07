@@ -14,10 +14,12 @@ import {
 } from "./vim/datastore";
 import { datacenterPath, EXPIRED, transferPath } from "./vim/transfer";
 
-import type { DsListing, TransferStart } from "../common/types";
+import type { DsListing, TransferStart, UploadConflict } from "../common/types";
 import type { VimCaller } from "./vim/inventory";
 import type { TransferEndpoint, TransferManager, TransferOwner } from "./vim/transfer";
 
+const PENDING_TTL_MS = 2 * 60_000;
+const MAX_PENDING = 8;
 const CHANGED = "hote modifie pendant l operation";
 
 /** File dialogs, in main: the renderer never gives a local path. Each returns undefined when the user cancels. */
@@ -31,6 +33,7 @@ export interface StorageTransfers {
   dialogs: TransferDialogs;
   endpoint: (hostId: string) => TransferEndpoint;
   newId?: () => string;
+  now?: () => number;
   /** The same on as the other handlers, with the sender webContents first. */
   onFrom: (ch: string, fn: (owner: TransferOwner | undefined, ...a: any[]) => unknown) => void;
 }
@@ -38,6 +41,8 @@ export interface StorageTransfers {
 type StorageSession = Pick<VimCaller, "call" | "serviceContent" | "sessionKey"> & {
   transferCookie?: () => string | undefined;
 };
+
+type Pair = { s: StorageSession; ep: TransferEndpoint };
 
 export interface StorageDeps {
   on: (ch: string, fn: (...a: any[]) => unknown) => void;
@@ -100,6 +105,64 @@ export function registerStorageHandlers(deps: StorageDeps): void {
     return c;
   };
 
+  const now = transfers.now ?? Date.now;
+  /** Local files chosen for an upload whose name exists: one-time, bound to the view, host, datastore and folder. */
+  const pending = new Map<
+    string,
+    { owner: TransferOwner; hostId: string; dsId: string; dir: string; local: string; at: number; before: Pair }
+  >();
+  const sweep = () => {
+    const t = now();
+    for (const [k, v] of pending) if (t - v.at > PENDING_TTL_MS) pending.delete(k);
+    while (pending.size >= MAX_PENDING) {
+      const first = pending.keys().next();
+      if (first.done) break;
+      pending.delete(first.value);
+    }
+  };
+  const startUpload = async (
+    o: TransferOwner,
+    hostId: string,
+    dsId: string,
+    dir: string,
+    local: string,
+    before: Pair,
+    checkName: boolean,
+  ): Promise<TransferStart | UploadConflict> => {
+    const { s, ds, dcPath } = await prepare(hostId, dsId);
+    if (before.s !== s) throw new Error(CHANGED);
+    const name = basename(local);
+    const rel = relPathOf(dir === "" ? name : `${dir}/${name}`, { allowRoot: false });
+    const st = statSync(local, { throwIfNoEntry: false });
+    if (!st?.isFile()) throw new Error("le fichier local n est pas un fichier");
+    if (checkName) {
+      const listing = await browseDatastore(s, ds, dir);
+      if (listing.entries.some((e) => e.name === name)) {
+        sweep();
+        const token = newId();
+        pending.set(token, { owner: o, hostId, dsId, dir, local, at: now(), before });
+        return { exists: name, token };
+      }
+      if (listing.truncated) throw new Error("dossier trop volumineux pour verifier l existence du fichier");
+    }
+    const after = await pair(hostId);
+    if (!samePair(before, after)) throw new Error(CHANGED);
+    const id = newId();
+    manager.start({
+      id,
+      name,
+      hostId,
+      owner: o,
+      endpoint: after.ep,
+      cookie: cookieOf(after.s),
+      path: transferPath(rel, dcPath, ds.name),
+      method: "PUT",
+      localPath: local,
+      size: st.size,
+    });
+    return { id, name };
+  };
+
   onFrom(
     IPC.dsUpload,
     async (
@@ -107,43 +170,37 @@ export function registerStorageHandlers(deps: StorageDeps): void {
       hostId: string,
       dsId: string,
       dirPath: string,
-      overwrite?: boolean,
-    ): Promise<TransferStart | null> => {
+    ): Promise<TransferStart | UploadConflict | null> => {
       const o = need(owner);
       knownHost(hostId);
       const dir = relPathOf(dirPath, { allowRoot: true });
-      const { s, ds, dcPath } = await prepare(hostId, dsId);
+      const { s } = await prepare(hostId, dsId);
       const before = await pair(hostId);
       if (before.s !== s) throw new Error(CHANGED);
       const local = await dialogs.open(o);
       if (!local) return null;
-      const name = basename(local);
-      const rel = relPathOf(dir === "" ? name : `${dir}/${name}`, { allowRoot: false });
-      const st = statSync(local, { throwIfNoEntry: false });
-      if (!st?.isFile()) throw new Error("le fichier local n est pas un fichier");
-      const listing = await browseDatastore(s, ds, dir);
-      if (overwrite !== true) {
-        if (listing.entries.some((e) => e.name === name)) throw new Error(`un fichier nomme ${name} existe deja`);
-        if (listing.truncated) throw new Error("dossier trop volumineux pour verifier l existence du fichier");
-      }
-      const after = await pair(hostId);
-      if (!samePair(before, after)) throw new Error(CHANGED);
-      const id = newId();
-      manager.start({
-        id,
-        name,
-        hostId,
-        owner: o,
-        endpoint: after.ep,
-        cookie: cookieOf(after.s),
-        path: transferPath(rel, dcPath, ds.name),
-        method: "PUT",
-        localPath: local,
-        size: st.size,
-      });
-      return { id, name };
+      return startUpload(o, hostId, dsId, dir, local, before, true);
     },
   );
+
+  onFrom(IPC.dsUploadConfirm, async (owner: TransferOwner | undefined, token: unknown): Promise<TransferStart> => {
+    const o = need(owner);
+    const p = typeof token === "string" ? pending.get(token) : undefined;
+    // One time: taken out before anything is awaited.
+    if (typeof token === "string") pending.delete(token);
+    if (!p || p.owner !== o || now() - p.at > PENDING_TTL_MS) throw new Error("confirmation expiree");
+    knownHost(p.hostId);
+    const before = await pair(p.hostId);
+    if (!samePair(p.before, before)) throw new Error(CHANGED);
+    const res = await startUpload(o, p.hostId, p.dsId, p.dir, p.local, before, false);
+    if ("exists" in res) throw new Error("confirmation expiree");
+    return res;
+  });
+
+  onFrom(IPC.dsUploadDiscard, (owner: TransferOwner | undefined, token: unknown) => {
+    if (typeof token !== "string") return;
+    if (pending.get(token)?.owner === owner) pending.delete(token);
+  });
 
   onFrom(
     IPC.dsDownload,

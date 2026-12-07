@@ -2,7 +2,8 @@ import { Renderer } from "@freelensapp/extensions";
 import { useEffect, useRef, useState } from "react";
 import { DS_PRIVILEGE, IPC } from "../../common/types";
 import { isDsSegment } from "../../common/validate";
-import { errorMessage, formatBytes, formatDate, uiError } from "../format";
+import { formatBytes, formatDate, uiError } from "../format";
+import { findTransfer, onTransferDone } from "../transfers-store";
 import { confirmText } from "./confirm";
 
 import type {
@@ -10,8 +11,8 @@ import type {
   DsListing,
   HostVisible,
   Privileges,
-  TransferEvent,
   TransferStart,
+  UploadConflict,
   VsObject,
 } from "../../common/types";
 import type { IpcLike } from "../store";
@@ -46,7 +47,6 @@ const KIND_ICON: Record<DsEntry["kind"], string> = {
   other: "📄",
 };
 
-const EXISTS = /^un fichier nomme (.+) existe deja$/;
 const DELETE_REFRESH_MS = 2000;
 
 /** Folders first, then by name. */
@@ -110,10 +110,10 @@ export function DatastoreBrowser({ ipc, hostId, ds, onPick, onTask }: DatastoreB
     };
   }, [ipc, hostId, ds.id]);
 
-  // An upload started here ends: show the new file. The listener is removed with the effect.
+  // An upload started here ends: show the new file. The subscription is removed with the effect.
   useEffect(() => {
-    const off = ipc.listen(IPC.evTransfer, (_e, ev: TransferEvent) => {
-      if (ev?.state === "done" && started.current.delete(ev.id)) setTick((n) => n + 1);
+    const off = onTransferDone((ev) => {
+      if (started.current.delete(ev.id)) setTick((n) => n + 1);
     });
     const pending = timers.current;
     return () => {
@@ -155,23 +155,27 @@ export function DatastoreBrowser({ ipc, hostId, ds, onPick, onTask }: DatastoreB
       await ipc.invoke(IPC.dsDownload, hostId, ds.id, e.path);
     });
 
-  const upload = (overwrite: boolean): Promise<void> =>
+  const watch = (t: TransferStart) => {
+    // The end may have been reported before the reply reached this view.
+    if (findTransfer(t.id)?.state === "done") setTick((n) => n + 1);
+    else started.current.add(t.id);
+  };
+
+  const upload = (): Promise<void> =>
     guard(async () => {
-      try {
-        const t: TransferStart | null = await ipc.invoke(
-          IPC.dsUpload,
-          hostId,
-          ds.id,
-          path,
-          overwrite ? true : undefined,
+      const res: TransferStart | UploadConflict | null = await ipc.invoke(IPC.dsUpload, hostId, ds.id, path);
+      if (res === null) return;
+      if ("exists" in res) {
+        const { exists, token } = res;
+        // Escape or a click outside may not call cancel: the token then expires in main.
+        confirmText(`Remplacer ${exists} ?`, "Remplacer", () =>
+          guard(async () => {
+            watch(await ipc.invoke(IPC.dsUploadConfirm, token));
+          }),
         );
-        if (t !== null) started.current.add(t.id);
-      } catch (e) {
-        const m = EXISTS.exec(errorMessage(e));
-        if (m === null || overwrite) throw e;
-        const name = m[1] ?? "";
-        confirmText(`Remplacer ${name} ?`, "Remplacer", () => upload(true));
+        return;
       }
+      watch(res);
     });
 
   const remove = (e: DsEntry) =>
@@ -227,7 +231,7 @@ export function DatastoreBrowser({ ipc, hostId, ds, onPick, onTask }: DatastoreB
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
         <Button label="Rafraîchir" disabled={busy} onClick={() => setTick((n) => n + 1)} />
         {!pick && btn("Nouveau dossier", () => setNewName(""), DS_PRIVILEGE.fileManagement)}
-        {!pick && btn("Téléverser", () => void upload(false), DS_PRIVILEGE.fileManagement)}
+        {!pick && btn("Téléverser", () => void upload(), DS_PRIVILEGE.fileManagement)}
       </div>
       {newName !== null && (
         <form
@@ -325,6 +329,9 @@ export function IsoPicker({
 
   useEffect(() => {
     let live = true;
+    setVisible(null);
+    setError(null);
+    setDsId("");
     if (hostRef === undefined) {
       setError("Hôte de la VM inconnu");
       return;

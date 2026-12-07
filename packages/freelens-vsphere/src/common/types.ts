@@ -323,6 +323,12 @@ export interface TransferStart {
   name: string;
 }
 
+/** dsUpload when the chosen file already exists in the folder: the renderer confirms, then sends the token back. */
+export interface UploadConflict {
+  exists: string;
+  token: string;
+}
+
 export type TransferState = "running" | "done" | "error" | "cancelled";
 
 /** Progress of a datastore upload or download, sent only to the view that started it; total is 0 when unknown. */
@@ -421,6 +427,8 @@ export const IPC = {
   dsMkdir: "ds:mkdir",
   dsDelete: "ds:delete",
   dsUpload: "ds:upload",
+  dsUploadConfirm: "ds:upload-confirm",
+  dsUploadDiscard: "ds:upload-discard",
   dsDownload: "ds:download",
   transferCancel: "transfer:cancel",
   hostNetwork: "net:host",

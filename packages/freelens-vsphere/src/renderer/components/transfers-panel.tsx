@@ -1,8 +1,8 @@
 import { Renderer } from "@freelensapp/extensions";
 import { observer } from "mobx-react";
-import { useEffect, useState } from "react";
 import { IPC } from "../../common/types";
 import { formatBytes, uiError } from "../format";
+import { clearFinishedTransfers, transfersList } from "../transfers-store";
 
 import type { TransferEvent } from "../../common/types";
 import type { IpcLike } from "../store";
@@ -27,25 +27,9 @@ const STATE_COLOR: Record<TransferEvent["state"], string | undefined> = {
 export const percentOf = (e: Pick<TransferEvent, "done" | "total">): number | undefined =>
   e.total > 0 ? Math.min(100, Math.floor((e.done / e.total) * 100)) : undefined;
 
-const MAX_LISTED = 20;
-
-/** Uploads and downloads of the datastore browsers, fed by the events of main; nothing is drawn without a transfer. */
+/** Uploads and downloads of the datastore browsers, from the store fed by the extension; nothing is drawn without one. */
 export const TransfersPanel = observer(({ ipc }: { ipc: IpcLike }) => {
-  const [list, setList] = useState<TransferEvent[]>([]);
-
-  useEffect(() => {
-    const off = ipc.listen(IPC.evTransfer, (_e, ev: TransferEvent) => {
-      if (typeof ev !== "object" || ev === null || typeof ev.id !== "string") return;
-      setList((cur) => {
-        const i = cur.findIndex((t) => t.id === ev.id);
-        if (i < 0) return [ev, ...cur].slice(0, MAX_LISTED);
-        const next = cur.slice();
-        next[i] = ev;
-        return next;
-      });
-    });
-    return off;
-  }, [ipc]);
+  const list = transfersList();
 
   if (list.length === 0) return null;
 
@@ -60,7 +44,7 @@ export const TransfersPanel = observer(({ ipc }: { ipc: IpcLike }) => {
         <Button
           label="Effacer les terminés"
           disabled={!list.some((t) => t.state !== "running")}
-          onClick={() => setList((cur) => cur.filter((t) => t.state === "running"))}
+          onClick={() => clearFinishedTransfers()}
         />
       </div>
       {list.map((t) => {

@@ -204,6 +204,20 @@ const UI_ERRORS: Record<string, string> = {
   "identifiant de datastore invalide": "Identifiant de datastore invalide.",
   "suppression refusee: une VM enregistree utilise ce fichier ou ce dossier":
     "Suppression refusée : une VM enregistrée utilise ce fichier ou ce dossier.",
+  "fichier introuvable": "Fichier introuvable.",
+  "un dossier ne se telecharge pas": "Un dossier ne se télécharge pas.",
+  "dossier trop volumineux pour verifier l existence du fichier":
+    "Dossier trop volumineux pour vérifier l’existence du fichier.",
+  "le fichier local n est pas un fichier": "Le fichier local n’est pas un fichier.",
+  "datastore introuvable": "Datastore introuvable.",
+  "navigateur de datastore introuvable": "Navigateur de datastore introuvable.",
+  "suppression refusee: fichiers d une VM du datastore illisibles":
+    "Suppression refusée : les fichiers des VM du datastore sont illisibles.",
+  "delai depasse en attendant vCenter": "Délai dépassé en attendant le vCenter.",
+  "trop de transferts en cours": "Trop de transferts en cours.",
+  "gestionnaire de fichiers indisponible sur ce serveur": "Gestionnaire de fichiers indisponible sur ce serveur.",
+  "confirmation expiree": "Confirmation expirée : recommencez le téléversement.",
+  "hote modifie pendant l operation": "Hôte modifié pendant l’opération.",
   "session expiree ou droit manquant": "Session expirée ou droit manquant.",
 };
 
@@ -216,6 +230,7 @@ const UI_PATTERNS: [RegExp, (m: RegExpMatchArray) => string][] = [
   [new RegExp(`^${CONSOLE_REFUSED_PREFIX} \\(HTTP (\\d+)\\)$`), (m) => `Console refusée par l’ESXi (HTTP ${m[1]})`],
   [/^connexion impossible: (.+)$/, (m) => `Connexion impossible : ${m[1]}`],
   [/^ESXi muet \((.+)\)$/, () => "L’ESXi ne répond pas sur la console"],
+  [/^un fichier nomme (.+) existe deja$/, (m) => `Un fichier nommé ${m[1]} existe déjà.`],
   [/^timeout apres (\d+) ms$/, (m) => `Délai dépassé (${m[1]} ms)`],
 ];
 

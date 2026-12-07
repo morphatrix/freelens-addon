@@ -324,6 +324,12 @@ export const VmHardwareSection = observer(({ store, ipc, hostId, vm, onTask }: V
             Chemin de l’ISO
             <input placeholder="[datastore] chemin/fichier.iso" value={f1} onChange={(e) => setF1(e.target.value)} />
           </label>
+          {f1.trim() !== "" && !isIsoPath(f1.trim()) && (
+            <div style={{ color: "var(--colorWarning)", marginBottom: 8 }}>
+              Chemin refusé : il doit être de la forme [datastore] dossier/fichier.iso, sans « .. » ni caractère de
+              contrôle.
+            </div>
+          )}
           <div style={rowStyle}>
             <button type="button" disabled={busy} onClick={() => setBrowsing((b) => !b)}>
               {browsing ? "Fermer le navigateur" : "Parcourir…"}
