@@ -12,6 +12,7 @@ import { JobsPanel } from "../components/jobs-panel";
 import { ResourceDetails } from "../components/resource-details";
 import { ResourceTable } from "../components/resource-table";
 import { TasksPanel } from "../components/tasks-panel";
+import { VmSearch } from "../components/vm-search";
 import { VncView } from "../components/vnc-view";
 import { errorMessage } from "../format";
 import { ProxmoxStore } from "../store";
@@ -213,7 +214,12 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
 
   return (
     <div style={root}>
-      <HostList store={store} onAdd={() => openHostForm()} onEdit={(h) => openHostForm(h)} />
+      <div style={{ width: 240, flexShrink: 0, height: "100%", display: "flex", flexDirection: "column" }}>
+        <VmSearch store={store} />
+        <div style={{ flex: 1, minHeight: 0 }}>
+          <HostList store={store} onAdd={() => openHostForm()} onEdit={(h) => openHostForm(h)} />
+        </div>
+      </div>
       <div style={{ flex: 1, minWidth: 0, height: "100%", display: "flex", flexDirection: "column" }}>
         <div
           style={{

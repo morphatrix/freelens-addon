@@ -24,5 +24,15 @@ declare const classNames: {
   readonly formLabel: "formLabel";
   readonly formActions: "formActions";
   readonly denseRow: "denseRow";
+  readonly searchBox: "searchBox";
+  readonly searchInput: "searchInput";
+  readonly searchList: "searchList";
+  readonly searchRow: "searchRow";
+  readonly searchRowActive: "searchRowActive";
+  readonly searchRowStale: "searchRowStale";
+  readonly searchName: "searchName";
+  readonly searchMeta: "searchMeta";
+  readonly searchFooter: "searchFooter";
+  readonly searchEmpty: "searchEmpty";
 };
 export = classNames;

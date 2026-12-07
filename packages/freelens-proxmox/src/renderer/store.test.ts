@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { IPC } from "../common/types";
 import { ProxmoxStore } from "./store";
 
+import type { SearchEntry } from "../common/search";
 import type { HostConfig, HostState, PveResource, PveTask } from "../common/types";
 import type { IpcLike } from "./store";
 
@@ -129,5 +130,76 @@ describe("ProxmoxStore", () => {
     const upid = await store.guestAction(res("qemu", "vm", 100), "start");
     expect(upid).toBe("UPID:x");
     expect(ipc.invokes).toContainEqual([IPC.guestAction, "a", "pve1", "qemu", 100, "start"]);
+  });
+
+  describe("openSearchHit", () => {
+    const hit = (hostId: string, id = "qemu/100"): SearchEntry => ({
+      hostId,
+      id,
+      name: "web",
+      kind: "qemu",
+      node: "pve1",
+      vmid: 100,
+      status: "running",
+    });
+
+    it("selects the resource on the current host", async () => {
+      const { ipc, store } = await setup();
+      ipc.emit(IPC.evResources, "a", [res("qemu", "web", 100)]);
+      store.setFilter("zz");
+      store.setTypeFilter("lxc");
+      store.openSearchHit(hit("a"));
+      expect(store.selectedResourceId).toBe("qemu/100");
+      expect(store.filter).toBe("");
+      expect(store.typeFilter).toBe("all");
+      expect(store.pendingOpen).toBeNull();
+    });
+
+    it("switches host and selects the resource once its list arrives", async () => {
+      const { ipc, store } = await setup();
+      store.openSearchHit(hit("b"));
+      expect(store.selectedHostId).toBe("b");
+      expect(store.pendingOpen).toEqual({ hostId: "b", id: "qemu/100" });
+      ipc.emit(IPC.evResources, "b", [res("qemu", "web", 100)]);
+      expect(store.selectedResourceId).toBe("qemu/100");
+      expect(store.pendingOpen).toBeNull();
+    });
+
+    it("gives up when the received list lacks the resource", async () => {
+      const { ipc, store } = await setup();
+      store.openSearchHit(hit("b"));
+      ipc.emit(IPC.evResources, "b", [res("qemu", "other", 101)]);
+      expect(store.pendingOpen).toBeNull();
+      expect(store.selectedResourceId).toBeNull();
+    });
+
+    it("a manual select cancels the pending open", async () => {
+      const { store } = await setup();
+      store.openSearchHit(hit("b"));
+      store.select("a");
+      expect(store.pendingOpen).toBeNull();
+    });
+
+    it("does nothing for an unknown host", async () => {
+      const { store } = await setup();
+      store.openSearchHit(hit("absent"));
+      expect(store.selectedHostId).toBe("a");
+      expect(store.pendingOpen).toBeNull();
+    });
+  });
+
+  describe("searchVms", () => {
+    it("returns an empty result without IPC", async () => {
+      const store = new ProxmoxStore();
+      expect(await store.searchVms("web")).toEqual({ hits: [], total: 0, hosts: [] });
+    });
+
+    it("asks main over vm:search", async () => {
+      const { ipc, store } = await setup();
+      const result = { hits: [], total: 3, hosts: [] };
+      ipc.replies[IPC.vmSearch] = result;
+      expect(await store.searchVms("web")).toBe(result);
+      expect(ipc.invokes).toContainEqual([IPC.vmSearch, "web"]);
+    });
   });
 });
