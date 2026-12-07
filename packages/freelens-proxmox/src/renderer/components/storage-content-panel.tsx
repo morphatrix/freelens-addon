@@ -90,13 +90,12 @@ export function StorageContentPanel({ ipc, hostId, resource: r, resources, tasks
   const close = () => setDialog(null);
   return (
     <div style={{ marginTop: 16 }}>
-      <h5 style={{ margin: "0 0 8px" }}>Contenu</h5>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}>
-        {kinds.includes("iso") && <Button label="Téléverser une ISO" onClick={() => setDialog("iso")} />}
+        {kinds.includes("iso") && <Button outlined label="Téléverser une ISO" onClick={() => setDialog("iso")} />}
         {(kinds.includes("iso") || kinds.includes("vztmpl")) && (
-          <Button label="Télécharger depuis une URL" onClick={() => setDialog("url")} />
+          <Button outlined label="Télécharger depuis une URL" onClick={() => setDialog("url")} />
         )}
-        {kinds.includes("vztmpl") && <Button label="Templates" onClick={() => setDialog("apl")} />}
+        {kinds.includes("vztmpl") && <Button outlined label="Templates" onClick={() => setDialog("apl")} />}
       </div>
       {load.status === "loading" && (
         <div>
@@ -123,6 +122,7 @@ export function StorageContentPanel({ ipc, hostId, resource: r, resources, tasks
                           const blocker = deleteBlocker(it, vmids);
                           return (
                             <Button
+                              accent
                               label="Supprimer"
                               disabled={busy !== null || blocker !== null}
                               tooltip={blocker ?? undefined}

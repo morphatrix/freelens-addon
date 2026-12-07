@@ -142,8 +142,9 @@ function UsersView({ p }: { p: P }) {
                     <td style={cell}>{u.groups.join(", ") || "-"}</td>
                     <td style={cell}>{u.comment ?? "-"}</td>
                     <td style={{ ...cell, whiteSpace: "nowrap" }}>
-                      <Button label="Modifier" onClick={() => setForm({ key: Date.now(), user: u })} />{" "}
+                      <Button outlined label="Modifier" onClick={() => setForm({ key: Date.now(), user: u })} />{" "}
                       <Button
+                        accent
                         label="Supprimer"
                         disabled={self}
                         tooltip={self ? SELF_REASON : undefined}
@@ -238,8 +239,9 @@ function GroupsView({ p }: { p: P }) {
                   <td style={cell}>{g.members.join(", ") || "-"}</td>
                   <td style={cell}>{g.comment ?? "-"}</td>
                   <td style={{ ...cell, whiteSpace: "nowrap" }}>
-                    <Button label="Modifier" onClick={() => setForm({ key: Date.now(), group: g })} />{" "}
+                    <Button outlined label="Modifier" onClick={() => setForm({ key: Date.now(), group: g })} />{" "}
                     <Button
+                      accent
                       label="Supprimer"
                       disabled={groupHasSelf(p.hostTokenId, g.members)}
                       tooltip={groupHasSelf(p.hostTokenId, g.members) ? SELF_REASON : undefined}
@@ -353,12 +355,14 @@ function RolesView({ p }: { p: P }) {
                     <td style={{ ...cell, wordBreak: "break-word" }}>{r.privs.join(", ") || "-"}</td>
                     <td style={{ ...cell, whiteSpace: "nowrap" }}>
                       <Button
+                        outlined
                         label="Modifier"
                         disabled={reason !== undefined}
                         tooltip={reason}
                         onClick={() => setForm({ key: Date.now(), role: r })}
                       />{" "}
                       <Button
+                        accent
                         label="Supprimer"
                         disabled={reason !== undefined}
                         tooltip={reason}
@@ -497,6 +501,7 @@ function TokensView({ p }: { p: P }) {
                       <td style={cell}>{t.comment ?? "-"}</td>
                       <td style={cell}>
                         <Button
+                          accent
                           label="Supprimer"
                           disabled={self}
                           tooltip={self ? SELF_REASON : undefined}
@@ -673,6 +678,7 @@ function AclView({ p }: { p: P }) {
                       <td style={cell}>{r.propagate ? "Oui" : "Non"}</td>
                       <td style={cell}>
                         <Button
+                          accent
                           label="Supprimer"
                           disabled={e === undefined || self}
                           tooltip={self ? SELF_REASON : undefined}
@@ -728,7 +734,13 @@ export function AccessTab(p: P) {
     <div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
         {SUBS.map(([k, label]) => (
-          <Button key={`access-sub:${k}`} primary={sub === k} label={label} onClick={() => setSub(k)} />
+          <Button
+            key={`access-sub:${k}`}
+            primary={sub === k}
+            outlined={!(sub === k)}
+            label={label}
+            onClick={() => setSub(k)}
+          />
         ))}
       </div>
       <div key={`${p.hostId}:${sub}`}>

@@ -48,7 +48,7 @@ export function TokenSecretDialog({ token, onClose }: TokenSecretDialogProps) {
         </code>
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
           <Button label="Copier" primary onClick={copy} />
-          <Button label="Fermer" onClick={close} />
+          <Button outlined label="Fermer" onClick={close} />
         </div>
       </div>
     </Dialog>

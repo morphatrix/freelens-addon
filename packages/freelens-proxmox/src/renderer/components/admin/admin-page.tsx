@@ -59,6 +59,7 @@ export function AdminPage({ ipc, hostId, hostTokenId, nodes, onTask, open, onClo
               <Button
                 key={`admin-tab:${t.key}`}
                 primary={t.key === tab.key}
+                outlined={!(t.key === tab.key)}
                 label={t.label}
                 onClick={() => setActive(t.key)}
               />

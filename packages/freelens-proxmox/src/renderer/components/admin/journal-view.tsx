@@ -25,8 +25,8 @@ export function JournalView({ p, node }: { p: AdminTabProps; node: string }) {
         <div style={{ flex: 1 }}>
           <Input placeholder="Filtrer les lignes chargées" value={filter} onChange={setFilter} />
         </div>
-        <Button label="Actualiser" onClick={reload} />
-        <Button label="Plus" disabled={count >= MAX} onClick={() => setCount((c) => Math.min(MAX, c * 2))} />
+        <Button outlined label="Actualiser" onClick={reload} />
+        <Button outlined label="Plus" disabled={count >= MAX} onClick={() => setCount((c) => Math.min(MAX, c * 2))} />
       </div>
       <LoadView load={load}>
         {(lines) => {

@@ -107,7 +107,6 @@ export function SnapshotsSection({ ipc, hostId, resource: r, tasks, onTask }: Sn
   const idle = busy === null;
   return (
     <div style={{ marginTop: 16 }}>
-      <h5 style={{ margin: "0 0 8px" }}>Snapshots</h5>
       {load.status === "loading" && (
         <div>
           <Spinner /> Chargement des snapshots...
@@ -139,8 +138,8 @@ export function SnapshotsSection({ ipc, hostId, resource: r, tasks, onTask }: Sn
                   <td style={{ ...cell, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{s.description}</td>
                   <td style={cell}>{s.vmstate ? "Oui" : "Non"}</td>
                   <td style={{ ...cell, whiteSpace: "nowrap" }}>
-                    <Button label="Revenir" disabled={!idle} onClick={() => operate("rollback", s)} />{" "}
-                    <Button label="Supprimer" disabled={!idle} onClick={() => operate("delete", s)} />
+                    <Button outlined label="Revenir" disabled={!idle} onClick={() => operate("rollback", s)} />{" "}
+                    <Button accent label="Supprimer" disabled={!idle} onClick={() => operate("delete", s)} />
                   </td>
                 </tr>
               ))}
@@ -150,7 +149,7 @@ export function SnapshotsSection({ ipc, hostId, resource: r, tasks, onTask }: Sn
       {opError !== null && <div style={errorStyle}>{opError}</div>}
       {!creating ? (
         <div style={{ marginTop: 8 }}>
-          <Button label="Prendre un snapshot" disabled={!idle} onClick={() => setCreating(true)} />
+          <Button outlined label="Prendre un snapshot" disabled={!idle} onClick={() => setCreating(true)} />
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
@@ -171,7 +170,7 @@ export function SnapshotsSection({ ipc, hostId, resource: r, tasks, onTask }: Sn
               disabled={!idle || !nameOk || !descOk}
               onClick={() => void create()}
             />
-            <Button label="Annuler" disabled={!idle} onClick={() => setCreating(false)} />
+            <Button outlined label="Annuler" disabled={!idle} onClick={() => setCreating(false)} />
           </div>
         </div>
       )}

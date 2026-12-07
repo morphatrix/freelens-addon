@@ -190,7 +190,12 @@ export function RestoreButton({ disabled, ...props }: RestoreButtonProps) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button label="Restaurer" disabled={disabled || props.entry.kind === undefined} onClick={() => setOpen(true)} />
+      <Button
+        outlined
+        label="Restaurer"
+        disabled={disabled || props.entry.kind === undefined}
+        onClick={() => setOpen(true)}
+      />
       {open && <RestoreDialog {...props} onClose={() => setOpen(false)} />}
     </>
   );

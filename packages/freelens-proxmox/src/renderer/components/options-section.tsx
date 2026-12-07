@@ -38,7 +38,6 @@ export function OptionsSection({ ctx, readOnly }: OptionsSectionProps) {
   const [spec, setSpec] = useState<FieldSpec | null>(null);
   return (
     <div style={{ marginTop: 16 }}>
-      <h5 style={{ margin: "0 0 8px" }}>Options</h5>
       {OPTIONS(type)
         .filter((o) => type === "qemu" || !o.qemuOnly)
         .map((o) => {
@@ -48,7 +47,7 @@ export function OptionsSection({ ctx, readOnly }: OptionsSectionProps) {
             <Row
               key={`option:${o.key}`}
               label={o.label}
-              actions={readOnly ? undefined : <Button label="Modifier" onClick={() => setSpec(o)} />}
+              actions={readOnly ? undefined : <Button outlined label="Modifier" onClick={() => setSpec(o)} />}
             >
               <span style={{ whiteSpace: "pre-wrap" }}>
                 {o.kind === "bool" ? (agentIsOn(v) ? "Oui" : "Non") : v === undefined || v === "" ? "-" : v}

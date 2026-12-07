@@ -82,7 +82,7 @@ export function TaskLog({ ipc, target }: { ipc: IpcLike; target: TaskTarget }) {
       {status?.status === "running" && <div>En cours…</div>}
       {status?.status === "stopped" && <div style={{ color: exitColor }}>{status.exitstatus ?? "terminée"}</div>}
       {error !== null && <div style={{ color: "var(--colorError)" }}>{error}</div>}
-      {gaveUp && <Button label="Réessayer" onClick={() => setAttempt((n) => n + 1)} />}
+      {gaveUp && <Button outlined label="Réessayer" onClick={() => setAttempt((n) => n + 1)} />}
     </div>
   );
 }

@@ -101,6 +101,7 @@ export function UrlDownloadDialog({ ipc, hostId, node, storage, contents, onClos
               <Checkbox label="Vérifier les certificats" value={verify} onChange={setVerify} />
               <div>
                 <Button
+                  outlined
                   label="Interroger l’URL"
                   disabled={url.trim() === "" || checking}
                   waiting={checking}

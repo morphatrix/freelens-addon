@@ -64,10 +64,12 @@ function GroupsView({ p }: { p: AdminTabProps }) {
                       <td style={cell}>{g.comment ?? "-"}</td>
                       <td style={{ ...cell, whiteSpace: "nowrap" }}>
                         <Button
+                          outlined
                           label={open === g.group ? "Masquer" : "Règles"}
                           onClick={() => setOpen(open === g.group ? null : g.group)}
                         />{" "}
                         <Button
+                          accent
                           label="Supprimer"
                           onClick={() =>
                             confirmDeleteIn(

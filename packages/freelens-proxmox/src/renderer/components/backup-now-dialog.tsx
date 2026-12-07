@@ -162,6 +162,7 @@ export function BackupNowButton({ ipc, hostId, resource: r, onTask }: BackupNowB
   return (
     <>
       <Button
+        outlined
         label="Sauvegarder maintenant"
         waiting={storages === null && error === null}
         disabled={storages === null || none}

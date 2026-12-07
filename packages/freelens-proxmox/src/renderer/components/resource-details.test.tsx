@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@freelensapp/extensions", () => {
   const box = ({ children }: { children?: unknown }) => <div>{children as never}</div>;
@@ -14,6 +14,7 @@ vi.mock("@freelensapp/extensions", () => {
           open ? <div>{children as never}</div> : null,
         DrawerItem: box,
         Notifications: { error: vi.fn() },
+        Icon: () => <span />,
         Checkbox: box,
         Input: box,
         Spinner: () => <span />,
@@ -27,11 +28,16 @@ vi.mock("@freelensapp/extensions", () => {
   };
 });
 
+import { SECTIONS_KEY } from "./collapsible-section";
 import { ResourceDetails } from "./resource-details";
 
 import type { PveResource } from "../../common/types";
 
+beforeEach(() => window.localStorage.clear());
 afterEach(cleanup);
+
+const openSections = (...ids: string[]) =>
+  window.localStorage.setItem(SECTIONS_KEY, JSON.stringify(Object.fromEntries(ids.map((id) => [id, true]))));
 
 const vm: PveResource = { id: "qemu/101", type: "qemu", node: "pve", name: "web", status: "running", vmid: 101 };
 
@@ -110,6 +116,7 @@ describe("ResourceDetails", () => {
   });
 
   it("renders one Matériel and one Options section, also after updates", async () => {
+    openSections("hardware", "options");
     const p = props(ipcWith());
     const view = render(<ResourceDetails resource={vm} {...p} />);
     for (let i = 0; i < 4; i++) view.rerender(<ResourceDetails resource={{ ...vm, cpu: i }} {...p} />);
@@ -119,6 +126,7 @@ describe("ResourceDetails", () => {
   });
 
   it("shows no edit button for a template", async () => {
+    openSections("hardware", "options");
     render(<ResourceDetails resource={{ ...vm, status: "stopped", template: true }} {...props(ipcWith())} />);
     expect(await screen.findByText("Matériel")).toBeTruthy();
     expect(screen.queryAllByText("Modifier")).toHaveLength(0);
@@ -126,6 +134,7 @@ describe("ResourceDetails", () => {
   });
 
   it("offers edit buttons for a VM", async () => {
+    openSections("hardware", "options");
     render(<ResourceDetails resource={vm} {...props(ipcWith())} />);
     await screen.findByText("Matériel");
     expect(screen.getAllByText("Modifier").length).toBeGreaterThan(0);

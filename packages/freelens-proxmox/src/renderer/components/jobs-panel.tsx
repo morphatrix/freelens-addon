@@ -138,12 +138,13 @@ function JobsContent({ ipc, hostId, resources }: { ipc: IpcLike; hostId: string;
                   <td style={cell}>{formatTime(j.nextRun)}</td>
                   <td style={{ ...cell, whiteSpace: "nowrap" }}>
                     <Button
+                      outlined
                       label="Modifier"
                       disabled={!idle || editBlock(j) !== undefined}
                       tooltip={editBlock(j)}
                       onClick={() => setForm({ key: Date.now(), job: j })}
                     />{" "}
-                    <Button label="Supprimer" disabled={!idle} onClick={() => remove(j)} />
+                    <Button accent label="Supprimer" disabled={!idle} onClick={() => remove(j)} />
                   </td>
                 </tr>
               ))}

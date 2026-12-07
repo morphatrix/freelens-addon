@@ -136,7 +136,6 @@ export function NetworkPanel({ ipc, hostId, resource: r, tasks, onTask }: Networ
 
   return (
     <div style={{ marginTop: 16 }}>
-      <h5 style={{ margin: "0 0 8px" }}>Réseau</h5>
       {load.status === "loading" && (
         <div>
           <Spinner /> Chargement du réseau...
@@ -151,12 +150,12 @@ export function NetworkPanel({ ipc, hostId, resource: r, tasks, onTask }: Networ
               <pre style={{ maxHeight: 200, overflow: "auto", margin: "4px 0" }}>{changes}</pre>
               <div style={{ display: "flex", gap: 8 }}>
                 <Button accent label="Appliquer" disabled={busy || loading} onClick={() => void apply()} />
-                <Button label="Annuler les changements" disabled={busy} onClick={revert} />
+                <Button outlined label="Annuler les changements" disabled={busy} onClick={revert} />
               </div>
             </div>
           )}
           <div style={{ marginBottom: 8 }}>
-            <Button label="Créer" disabled={busy} onClick={() => setDialog({})} />
+            <Button outlined label="Créer" disabled={busy} onClick={() => setDialog({})} />
           </div>
           <table style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead>
@@ -177,12 +176,12 @@ export function NetworkPanel({ ipc, hostId, resource: r, tasks, onTask }: Networ
                   <td style={cell}>{detail(i)}</td>
                   <td style={{ ...cell, whiteSpace: "nowrap" }}>
                     {EDITABLE.includes(i.type) && (
-                      <Button label="Modifier" disabled={busy} onClick={() => setDialog({ existing: i })} />
+                      <Button outlined label="Modifier" disabled={busy} onClick={() => setDialog({ existing: i })} />
                     )}
                     {REMOVABLE.includes(i.type) && (
                       <>
                         {" "}
-                        <Button label="Supprimer" disabled={busy} onClick={() => remove(i)} />
+                        <Button accent label="Supprimer" disabled={busy} onClick={() => remove(i)} />
                       </>
                     )}
                   </td>

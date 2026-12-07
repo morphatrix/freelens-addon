@@ -96,7 +96,8 @@ export function HardwareSection({ ctx, readOnly }: HardwareSectionProps) {
   const [busy, setBusy] = useState(false);
   const entry = (key: string) => config.entries.find((e) => e.key === key);
   const close = () => setDialog(null);
-  const edit = (d: Dialog) => (readOnly ? undefined : <Button label="Modifier" onClick={() => setDialog(d)} />);
+  const edit = (d: Dialog) =>
+    readOnly ? undefined : <Button outlined label="Modifier" onClick={() => setDialog(d)} />;
   const field = (spec: FieldSpec) => edit({ kind: "field", spec });
 
   // Values shown are the running ones; the pending ones come from Pending.
@@ -139,7 +140,6 @@ export function HardwareSection({ ctx, readOnly }: HardwareSectionProps) {
 
   return (
     <div style={{ marginTop: 16 }}>
-      <h5 style={{ margin: "0 0 8px" }}>Matériel</h5>
       <Row label="Processeur" actions={edit({ kind: "cpu" })}>
         {type === "qemu"
           ? `${effective(run, "sockets") ?? "1"} socket(s) x ${effective(run, "cores") ?? "1"} cœur(s)${effective(run, "cpu") ? `, ${effective(run, "cpu")}` : ""}`
@@ -165,6 +165,7 @@ export function HardwareSection({ ctx, readOnly }: HardwareSectionProps) {
               <>
                 {isDiskKey(type, d.key) && (
                   <Button
+                    outlined
                     label="Agrandir"
                     disabled={busy}
                     onClick={() => setDialog({ kind: "disk-resize", disk: d })}
@@ -172,6 +173,7 @@ export function HardwareSection({ ctx, readOnly }: HardwareSectionProps) {
                 )}
                 {d.key !== "rootfs" && isDiskKey(type, d.key) && (
                   <Button
+                    accent
                     label="Détacher"
                     disabled={busy}
                     onClick={() =>
@@ -194,6 +196,7 @@ export function HardwareSection({ ctx, readOnly }: HardwareSectionProps) {
           actions={
             readOnly ? undefined : (
               <Button
+                accent
                 label="Supprimer"
                 disabled={busy}
                 onClick={() =>
@@ -211,8 +214,8 @@ export function HardwareSection({ ctx, readOnly }: HardwareSectionProps) {
       ))}
       {!readOnly && (
         <div style={{ display: "flex", gap: 8, margin: "4px 0 8px" }}>
-          <Button label="Ajouter un disque" disabled={busy} onClick={() => setDialog({ kind: "disk-add" })} />
-          <Button label="Ajouter une carte réseau" onClick={() => setDialog({ kind: "net" })} />
+          <Button outlined label="Ajouter un disque" disabled={busy} onClick={() => setDialog({ kind: "disk-add" })} />
+          <Button outlined label="Ajouter une carte réseau" onClick={() => setDialog({ kind: "net" })} />
         </div>
       )}
       {type === "qemu" &&
@@ -223,8 +226,9 @@ export function HardwareSection({ ctx, readOnly }: HardwareSectionProps) {
             actions={
               readOnly ? undefined : (
                 <>
-                  <Button label="Changer d’ISO" onClick={() => setDialog({ kind: "cd", driveKey: d.key })} />
+                  <Button outlined label="Changer d’ISO" onClick={() => setDialog({ kind: "cd", driveKey: d.key })} />
                   <Button
+                    outlined
                     label="Éjecter"
                     disabled={busy || d.volume === "none"}
                     onClick={() => void mutate({ set: { [d.key]: "none,media=cdrom" }, del: [] })}
@@ -240,7 +244,7 @@ export function HardwareSection({ ctx, readOnly }: HardwareSectionProps) {
       {type === "qemu" && cds.length === 0 && !readOnly && (
         <Row
           label="CD"
-          actions={<Button label="Changer d’ISO" onClick={() => setDialog({ kind: "cd", driveKey: null })} />}
+          actions={<Button outlined label="Changer d’ISO" onClick={() => setDialog({ kind: "cd", driveKey: null })} />}
         >
           aucun lecteur
         </Row>

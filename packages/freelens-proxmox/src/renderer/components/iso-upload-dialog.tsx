@@ -107,7 +107,7 @@ export function IsoUploadDialog({ ipc, hostId, node, storage, onClose, onTask }:
           >
             <div style={column}>
               <div>
-                <Button label="Choisir un fichier" disabled={running} onClick={() => void choose()} />
+                <Button outlined label="Choisir un fichier" disabled={running} onClick={() => void choose()} />
               </div>
               {pick !== null && (
                 <div>

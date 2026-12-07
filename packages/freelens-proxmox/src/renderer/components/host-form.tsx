@@ -139,6 +139,7 @@ export function HostForm({ ipc, host, onClose, onSaved }: HostFormProps) {
             }}
             moreButtons={
               <Button
+                outlined
                 label="Tester"
                 waiting={testing}
                 disabled={!complete || testing}
@@ -206,7 +207,7 @@ export function HostForm({ ipc, host, onClose, onSaved }: HostFormProps) {
                     Certificat épinglé : <span style={code}>{f.tlsFingerprint}</span>
                   </div>
                   <div>
-                    <Button label="Retirer l'épinglage" onClick={() => update({ tlsFingerprint: "" })} />
+                    <Button accent label="Retirer l'épinglage" onClick={() => update({ tlsFingerprint: "" })} />
                   </div>
                 </div>
               )}

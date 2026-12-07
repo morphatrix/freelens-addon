@@ -9,6 +9,7 @@ import { FirewallSection } from "./admin/firewall-section";
 import { BackupNowButton } from "./backup-now-dialog";
 import { BackupsSection } from "./backups-section";
 import { CloneDialog, DestroyDialog, MigrateDialog } from "./clone-dialog";
+import { CollapsibleSection } from "./collapsible-section";
 import { type EditCtx, useGuestConfig } from "./config-dialogs";
 import { confirmAction, confirmTemplate } from "./confirm";
 import { HardwareSection } from "./hardware-section";
@@ -91,11 +92,11 @@ function GuestLifecycle({ ipc, hostId, resource: r, caps, protection, onTask }: 
   return (
     <div style={{ marginTop: 16 }}>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-        <Button label="Cloner" disabled={busy} onClick={() => setDialog("clone")} />
+        <Button outlined label="Cloner" disabled={busy} onClick={() => setDialog("clone")} />
         {r.status === "stopped" && r.template !== true && (
-          <Button label="Convertir en modèle" disabled={busy} onClick={toTemplate} />
+          <Button outlined label="Convertir en modèle" disabled={busy} onClick={toTemplate} />
         )}
-        {canMigrate && <Button label="Migrer" disabled={busy} onClick={() => setDialog("migrate")} />}
+        {canMigrate && <Button outlined label="Migrer" disabled={busy} onClick={() => setDialog("migrate")} />}
         <Button accent label="Supprimer" disabled={busy || blocker !== null} onClick={() => setDialog("destroy")} />
       </div>
       {blocker !== null && (
@@ -142,15 +143,17 @@ function GuestConfigSections({ ipc, hostId, resource: r, tasks, onTask }: GuestC
   const { load, caps, reload } = useGuestConfig(ipc, hostId, r, tasks);
   const protection = load.status === "ok" ? effective(load.config, "protection") === "1" : null;
   const lifecycle = (
-    <GuestLifecycle
-      key={`lifecycle:${hostId}/${r.id}`}
-      ipc={ipc}
-      hostId={hostId}
-      resource={r}
-      caps={caps}
-      protection={protection}
-      onTask={onTask}
-    />
+    <CollapsibleSection id="lifecycle" title="Cycle de vie" defaultOpen>
+      <GuestLifecycle
+        key={`lifecycle:${hostId}/${r.id}`}
+        ipc={ipc}
+        hostId={hostId}
+        resource={r}
+        caps={caps}
+        protection={protection}
+        onTask={onTask}
+      />
+    </CollapsibleSection>
   );
   if (load.status === "loading")
     return (
@@ -173,8 +176,12 @@ function GuestConfigSections({ ipc, hostId, resource: r, tasks, onTask }: GuestC
   return (
     <>
       {lifecycle}
-      <HardwareSection key={`hardware:${hostId}/${r.id}`} ctx={ctx} readOnly={readOnly} />
-      <OptionsSection key={`options:${hostId}/${r.id}`} ctx={ctx} readOnly={readOnly} />
+      <CollapsibleSection id="hardware" title="Matériel">
+        <HardwareSection key={`hardware:${hostId}/${r.id}`} ctx={ctx} readOnly={readOnly} />
+      </CollapsibleSection>
+      <CollapsibleSection id="options" title="Options">
+        <OptionsSection key={`options:${hostId}/${r.id}`} ctx={ctx} readOnly={readOnly} />
+      </CollapsibleSection>
     </>
   );
 }
@@ -251,16 +258,17 @@ export function ResourceDetails({
               <Button
                 key={a}
                 primary={a === "start" || a === "resume"}
+                outlined={!(a === "start" || a === "resume")}
                 label={actionLabel(a)}
                 disabled={busy}
                 onClick={() => trigger(r, a)}
               />
             ))}
             {r.type === "node" && r.status === "online" && (
-              <Button label="Shell" disabled={busy} onClick={() => onShell(r)} />
+              <Button outlined label="Shell" disabled={busy} onClick={() => onShell(r)} />
             )}
             {(r.type === "qemu" || r.type === "lxc") && r.status === "running" && (
-              <Button label="Console" disabled={busy} onClick={() => onConsole(r)} />
+              <Button outlined label="Console" disabled={busy} onClick={() => onConsole(r)} />
             )}
             {guest && hostId !== undefined && (
               <BackupNowButton
@@ -273,14 +281,16 @@ export function ResourceDetails({
             )}
           </div>
           {guest && hostId !== undefined && (
-            <SnapshotsSection
-              key={`snapshots:${hostId}/${r.id}`}
-              ipc={ipc}
-              hostId={hostId}
-              resource={r}
-              tasks={tasks}
-              onTask={onTask}
-            />
+            <CollapsibleSection id="snapshots" title="Snapshots">
+              <SnapshotsSection
+                key={`snapshots:${hostId}/${r.id}`}
+                ipc={ipc}
+                hostId={hostId}
+                resource={r}
+                tasks={tasks}
+                onTask={onTask}
+              />
+            </CollapsibleSection>
           )}
           {anyGuest && hostId !== undefined && (
             <GuestConfigSections
@@ -293,46 +303,54 @@ export function ResourceDetails({
             />
           )}
           {guest && hostId !== undefined && r.vmid !== undefined && (
-            <FirewallSection
-              key={`firewall:${hostId}/${r.id}`}
-              ipc={ipc}
-              hostId={hostId}
-              node={r.node}
-              type={r.type === "lxc" ? "lxc" : "qemu"}
-              vmid={r.vmid}
-            />
+            <CollapsibleSection id="firewall" title="Pare-feu">
+              <FirewallSection
+                key={`firewall:${hostId}/${r.id}`}
+                ipc={ipc}
+                hostId={hostId}
+                node={r.node}
+                type={r.type === "lxc" ? "lxc" : "qemu"}
+                vmid={r.vmid}
+              />
+            </CollapsibleSection>
           )}
           {hostId !== undefined && r.type === "storage" && (
-            <StorageContentPanel
-              key={`content:${hostId}/${r.id}`}
-              ipc={ipc}
-              hostId={hostId}
-              resource={r}
-              resources={resources}
-              tasks={tasks}
-              onTask={onTask}
-            />
+            <CollapsibleSection id="content" title="Contenu">
+              <StorageContentPanel
+                key={`content:${hostId}/${r.id}`}
+                ipc={ipc}
+                hostId={hostId}
+                resource={r}
+                resources={resources}
+                tasks={tasks}
+                onTask={onTask}
+              />
+            </CollapsibleSection>
           )}
           {hostId !== undefined && r.type === "node" && (
-            <NetworkPanel
-              key={`network:${hostId}/${r.id}`}
-              ipc={ipc}
-              hostId={hostId}
-              resource={r}
-              tasks={tasks}
-              onTask={onTask}
-            />
+            <CollapsibleSection id="network" title="Réseau">
+              <NetworkPanel
+                key={`network:${hostId}/${r.id}`}
+                ipc={ipc}
+                hostId={hostId}
+                resource={r}
+                tasks={tasks}
+                onTask={onTask}
+              />
+            </CollapsibleSection>
           )}
           {hostId !== undefined && (guest || (r.type === "storage" && r.content?.split(",").includes("backup"))) && (
-            <BackupsSection
-              key={`backups:${hostId}/${r.id}`}
-              ipc={ipc}
-              hostId={hostId}
-              resource={r}
-              resources={resources}
-              tasks={tasks}
-              onTask={onTask}
-            />
+            <CollapsibleSection id="backups" title="Sauvegardes">
+              <BackupsSection
+                key={`backups:${hostId}/${r.id}`}
+                ipc={ipc}
+                hostId={hostId}
+                resource={r}
+                resources={resources}
+                tasks={tasks}
+                onTask={onTask}
+              />
+            </CollapsibleSection>
           )}
         </div>
       )}

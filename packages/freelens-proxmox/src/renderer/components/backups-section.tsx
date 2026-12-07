@@ -109,7 +109,6 @@ export function BackupsSection({ ipc, hostId, resource: r, resources, tasks, onT
   const idle = busy === null;
   return (
     <div style={{ marginTop: 16 }}>
-      <h5 style={{ margin: "0 0 8px" }}>Sauvegardes</h5>
       {load.status === "loading" && (
         <div>
           <Spinner /> Chargement des sauvegardes...
@@ -158,7 +157,7 @@ export function BackupsSection({ ipc, hostId, resource: r, resources, tasks, onT
                     {!b.protected && isBackupVolid(b.volid) && (
                       <>
                         {" "}
-                        <Button label="Supprimer" disabled={!idle} onClick={() => remove(b)} />
+                        <Button accent label="Supprimer" disabled={!idle} onClick={() => remove(b)} />
                       </>
                     )}
                   </td>

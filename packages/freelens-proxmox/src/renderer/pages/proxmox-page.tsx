@@ -235,12 +235,28 @@ export const ProxmoxPage = observer(({ ipc }: ProxmoxPageProps) => {
               {host?.name ?? ""}
             </h2>
             {TYPE_FILTERS.map(([t, label]) => (
-              <Button key={t} primary={store.typeFilter === t} label={label} onClick={() => store.setTypeFilter(t)} />
+              <Button
+                key={t}
+                primary={store.typeFilter === t}
+                outlined={!(store.typeFilter === t)}
+                label={label}
+                onClick={() => store.setTypeFilter(t)}
+              />
             ))}
-            <Button label="Créer une VM" disabled={!host || nodes.length === 0} onClick={() => setCreating("vm")} />
-            <Button label="Créer un CT" disabled={!host || nodes.length === 0} onClick={() => setCreating("ct")} />
-            <Button label="Sauvegardes planifiées" disabled={!host} onClick={openWith(setJobsOpen)} />
-            <Button label="Administration" disabled={!host} onClick={openWith(setAdminOpen)} />
+            <Button
+              outlined
+              label="Créer une VM"
+              disabled={!host || nodes.length === 0}
+              onClick={() => setCreating("vm")}
+            />
+            <Button
+              outlined
+              label="Créer un CT"
+              disabled={!host || nodes.length === 0}
+              onClick={() => setCreating("ct")}
+            />
+            <Button outlined label="Sauvegardes planifiées" disabled={!host} onClick={openWith(setJobsOpen)} />
+            <Button outlined label="Administration" disabled={!host} onClick={openWith(setAdminOpen)} />
             <div style={{ flex: "0 1 220px", minWidth: 120 }}>
               <SearchInput value={store.filter} onChange={(v) => store.setFilter(v)} placeholder="Filtrer" />
             </div>

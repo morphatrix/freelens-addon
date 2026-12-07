@@ -219,7 +219,7 @@ function OptionsView({
           })}
         </tbody>
       </table>
-      <Button label="Modifier" onClick={() => setForm(Date.now())} />
+      <Button outlined label="Modifier" onClick={() => setForm(Date.now())} />
       {form !== null && (
         <OptionsDialog
           key={`fw-options-dialog:${form}`}
@@ -296,17 +296,20 @@ export function RulesView({
                       <td style={cell}>{r.comment ?? "-"}</td>
                       <td style={{ ...cell, whiteSpace: "nowrap" }}>
                         <Button
+                          outlined
                           label="Haut"
                           disabled={moveTarget(r.pos, "up", rules.length) === null}
                           onClick={() => move(rules, r, "up")}
                         />{" "}
                         <Button
+                          outlined
                           label="Bas"
                           disabled={moveTarget(r.pos, "down", rules.length) === null}
                           onClick={() => move(rules, r, "down")}
                         />{" "}
-                        <Button label="Modifier" onClick={() => setForm({ key: Date.now(), rule: r })} />{" "}
+                        <Button outlined label="Modifier" onClick={() => setForm({ key: Date.now(), rule: r })} />{" "}
                         <Button
+                          accent
                           label="Supprimer"
                           onClick={() =>
                             confirmDeleteIn(
@@ -434,8 +437,9 @@ function AliasesView({ p, scope, active }: { p: FwProps; scope: FwScope; active:
                     <td style={cell}>{a.cidr}</td>
                     <td style={cell}>{a.comment ?? "-"}</td>
                     <td style={{ ...cell, whiteSpace: "nowrap" }}>
-                      <Button label="Modifier" onClick={() => setForm({ key: Date.now(), alias: a })} />{" "}
+                      <Button outlined label="Modifier" onClick={() => setForm({ key: Date.now(), alias: a })} />{" "}
                       <Button
+                        accent
                         label="Supprimer"
                         onClick={() =>
                           confirmDeleteIn(
@@ -579,6 +583,7 @@ function IpsetEntries({ p, scope, name, active }: { p: FwProps; scope: FwScope; 
                     <td style={cell}>{e.comment ?? "-"}</td>
                     <td style={cell}>
                       <Button
+                        accent
                         label="Supprimer"
                         onClick={() =>
                           confirmDeleteIn(
@@ -599,7 +604,7 @@ function IpsetEntries({ p, scope, name, active }: { p: FwProps; scope: FwScope; 
                 ))}
               </tbody>
             </table>
-            <Button label="Ajouter une entrée" onClick={() => setForm(Date.now())} />
+            <Button outlined label="Ajouter une entrée" onClick={() => setForm(Date.now())} />
             {form !== null && (
               <EntryForm
                 active={active}
@@ -643,10 +648,12 @@ function IpsetsView({ p, scope, active }: { p: FwProps; scope: FwScope; active: 
                     {s.comment !== undefined ? ` (${s.comment})` : ""}
                   </span>
                   <Button
+                    outlined
                     label={open === s.name ? "Masquer" : "Entrées"}
                     onClick={() => setOpen(open === s.name ? null : s.name)}
                   />
                   <Button
+                    accent
                     label="Supprimer"
                     onClick={() =>
                       confirmDeleteIn(
@@ -729,7 +736,6 @@ export function FirewallSection({
 }: FwProps & { node: string; type: "qemu" | "lxc"; vmid: number }) {
   return (
     <div style={{ marginTop: 16 }}>
-      <h5 style={{ margin: "0 0 8px" }}>Pare-feu</h5>
       <FwProvider>
         <FirewallPanel ipc={ipc} hostId={hostId} scope={{ kind: "guest", node, type, vmid }} />
       </FwProvider>
