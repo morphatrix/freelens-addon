@@ -140,8 +140,12 @@ export class ProxmoxStore {
     this.filter = "";
     this.typeFilter = "all";
     if (hit.hostId === this.selectedHostId) {
-      this.pendingOpen = null;
-      if (this.resources.some((r) => r.id === hit.id)) this.selectedResourceId = hit.id;
+      if (this.resources.some((r) => r.id === hit.id)) {
+        this.pendingOpen = null;
+        this.selectedResourceId = hit.id;
+      } else {
+        this.pendingOpen = { hostId: hit.hostId, id: hit.id };
+      }
       return;
     }
     this.select(hit.hostId);

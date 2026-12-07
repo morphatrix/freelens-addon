@@ -394,8 +394,12 @@ export class VsphereStore {
     this.typeFilter = "all";
     this.selectedTreeId = null;
     if (hit.hostId === this.selectedHostId) {
-      this.pendingOpen = null;
-      if (this.byId.has(hit.id)) this.selectedId = hit.id;
+      if (this.byId.has(hit.id)) {
+        this.pendingOpen = null;
+        this.selectedId = hit.id;
+      } else {
+        this.pendingOpen = { hostId: hit.hostId, id: hit.id };
+      }
       return;
     }
     this.select(hit.hostId);

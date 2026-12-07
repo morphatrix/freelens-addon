@@ -435,6 +435,16 @@ describe("VsphereStore", () => {
       expect(store.selectedId).toBeNull();
     });
 
+    it("a second hit on the selected host before its inventory arrives is applied when it arrives", async () => {
+      const { ipc, store } = await setup();
+      store.openSearchHit(hit("b", "vm-3"));
+      store.openSearchHit(hit("b", "vm-1"));
+      expect(store.pendingOpen).toEqual({ hostId: "b", id: "vm-1" });
+      ipc.emit(IPC.evInventory, "b", objects, tree);
+      expect(store.selectedId).toBe("vm-1");
+      expect(store.pendingOpen).toBeNull();
+    });
+
     it("a manual select cancels the pending open", async () => {
       const { store } = await setup();
       store.openSearchHit(hit("b"));

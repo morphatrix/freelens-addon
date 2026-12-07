@@ -173,6 +173,16 @@ describe("ProxmoxStore", () => {
       expect(store.selectedResourceId).toBeNull();
     });
 
+    it("a second hit on the selected host before its list arrives is applied when it arrives", async () => {
+      const { ipc, store } = await setup();
+      store.openSearchHit(hit("b", "qemu/100"));
+      store.openSearchHit(hit("b", "qemu/101"));
+      expect(store.pendingOpen).toEqual({ hostId: "b", id: "qemu/101" });
+      ipc.emit(IPC.evResources, "b", [res("qemu", "web", 100), res("qemu", "other", 101)]);
+      expect(store.selectedResourceId).toBe("qemu/101");
+      expect(store.pendingOpen).toBeNull();
+    });
+
     it("a manual select cancels the pending open", async () => {
       const { store } = await setup();
       store.openSearchHit(hit("b"));
